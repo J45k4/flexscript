@@ -74,29 +74,47 @@ ensures (phase+1!=2) | (after==aa+32);
 ensures (phase+1<=1) | (bb==aa+16);
 ensures (phase+1<=2) | (cc==aa+32);
 lemma fn io_layout_triple_step(phase,anchor_limit,prior,live,after,a,b,c,aa,bb,cc) {
-    if phase<0 {assert phase+1<=0;}
-    else if phase==0 {
+    if phase<0 {assert phase+1<=0;return 0;}
+    if phase==0 {
         assert phase+1==1;
         assert aa==prior;
         assert after==aa+16;
-    }else if phase==1 {
+        return 0;
+    }
+    if phase==1 {
         assert phase+1==2;
         assert bb==prior;
         assert aa==a;
+        assert aa+16==a+16;
         assert bb==aa+16;
         assert after==aa+32;
-    }else if phase==2 {
+        return 0;
+    }
+    if phase==2 {
         assert phase+1==3;
         assert cc==prior;
         assert aa==a;
+        assert aa+16==a+16;
+        assert aa+32==a+32;
+        assert bb==b;
+        assert b==a+16;
+        assert bb==aa+16;
         assert cc==aa+32;
         assert after==aa+48;
-    }else {
-        assert phase>2;
-        assert phase+1>2;
-        assert aa==a && bb==b && cc==c;
-        assert after>=prior;
+        return 0;
     }
+    assert phase>2;
+    assert phase+1>2;
+    assert aa==a;
+    assert bb==b;
+    assert cc==c;
+    assert aa+16==a+16;
+    assert aa+32==a+32;
+    assert b==a+16;
+    assert c==a+32;
+    assert bb==aa+16;
+    assert cc==aa+32;
+    assert after>=prior;
 }
 
 requires phase>= -16777213 && phase<=16777215;
