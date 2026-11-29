@@ -10,21 +10,37 @@ import "project-projection.flex";
 import "project-legacy-solid.flex";
 import "studio/pcad-mechanical.flex";
 
+fn pc_first_part(rows) {
+    let row=pc_first(rows);
+    while row {
+        if m_eq(j_string(row,"type"),"part") {return row;}
+        if m_eq(j_string(row,"kind"),"folder") {
+            let nested=pc_first_part(j_get(row,"items"));
+            if nested {return nested;}
+        }
+        row=load64(row+24);
+    }
+    return 0;
+}
 fn cad_project_item(project) {
     if cad_project_is_studio(project) {return 0;}
-    let path=pc_first(j_get(project,"selectedPath"));
-    let index=-1;
-    if path && !load64(path+24) && j_kind(path)==1 {index=j_value(path);}
-    let row=pc_first(j_get(project,"items"));let first=0;let i=0;
-    while row {
-        if i==index && m_eq(j_string(row,"type"),"assembly") {return row;}
-        if m_eq(j_string(row,"type"),"part") {
-            if i==index {return row;}
-            if !first {first=row;}
+    let step=pc_first(j_get(project,"selectedPath"));
+    let items=j_get(project,"items");
+    let found=0;
+    while step && j_kind(step)==1 && j_kind(items)==3 {
+        let index=j_value(step);let row=pc_first(items);let i=0;
+        while row && i<index {i=i+1;row=load64(row+24);}
+        if !row {found=0;step=0;}
+        else {
+            step=load64(step+24);
+            if step {
+                if m_eq(j_string(row,"kind"),"folder") {items=j_get(row,"items");}
+                else {found=0;step=0;}
+            }else {found=row;}
         }
-        i=i+1;row=load64(row+24);
     }
-    return first;
+    if found && (m_eq(j_string(found,"type"),"part") || m_eq(j_string(found,"type"),"assembly")) {return found;}
+    return pc_first_part(j_get(project,"items"));
 }
 fn cad_project_part(project) {
     let item=cad_project_item(project);
@@ -264,20 +280,31 @@ fn pc_rebuild_part_projections(part) {
     let bodies=pc_walk_part_features(part,sources,j_array(),0,0,seen,1);
     return !cg_error && pc_refresh_unused_projections(part,bodies,sources,seen);
 }
+fn pc_items_have_projections(items) {
+    let row=pc_first(items);
+    while row {
+        if m_eq(j_string(row,"type"),"part") && pc_part_has_projections(row) {return 1;}
+        if m_eq(j_string(row,"kind"),"folder") && pc_items_have_projections(j_get(row,"items")) {return 1;}
+        row=load64(row+24);
+    }
+    return 0;
+}
+fn pc_rebuild_items_projections(items) {
+    let row=pc_first(items);
+    while row && !cg_error {
+        if m_eq(j_string(row,"type"),"part") && !pc_rebuild_part_projections(row) {return 0;}
+        if m_eq(j_string(row,"kind"),"folder") && !pc_rebuild_items_projections(j_get(row,"items")) {return 0;}
+        row=load64(row+24);
+    }
+    return !cg_error;
+}
 fn cad_project_rebuild_projections(project) {
     cg_begin();
     if j_integer(project,"version")!=4 || cad_project_is_studio(project) {return project;}
-    let items=j_get(project,"items");let part=pc_first(items);
-    while part && !(m_eq(j_string(part,"type"),"part") && pc_part_has_projections(part)) {
-        part=load64(part+24);
-    }
-    if !part {return project;}
-    let result=j_parse(j_encode(project));part=pc_first(j_get(result,"items"));
-    while part && !cg_error {
-        if m_eq(j_string(part,"type"),"part") && !pc_rebuild_part_projections(part) {return 0;}
-        part=load64(part+24);
-    }
-    if cg_error {return 0;}return result;
+    if !pc_items_have_projections(j_get(project,"items")) {return project;}
+    let result=j_parse(j_encode(project));
+    if !pc_rebuild_items_projections(j_get(result,"items")) {return 0;}
+    return result;
 }
 fn cad_project_feature_history(project) {
     cg_begin();let part=cad_project_part(project);
