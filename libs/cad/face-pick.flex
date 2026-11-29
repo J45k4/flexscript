@@ -169,15 +169,15 @@ fn cad_project_pick_edge_in(project,eye,direction,tolerance,id) {
     let ray=pc_pick_direction(eye,direction);if !ray {return 0;}
     if tolerance<=0 || tolerance>500000000 {return cg_fail("Invalid edge pick tolerance");}
     let bodies=pc_visible_bodies(pc_part_bodies(cad_project_part(project)),id);
-    let limit=(tolerance/1000)*(tolerance/1000);let depth=20000001;let best=0;let i=0;
+    let limit=(tolerance/1000)*(tolerance/1000);let depth=20000001;let best=0;let best_body=0;let i=0;
     while i<cg_count(bodies) && !cg_error {
-        let edges=pc_body_edges(load64(cg_at(bodies,i)+24));let j=0;
+        let body=cg_at(bodies,i);let edges=pc_body_edges(load64(body+24));let j=0;
         while j<cg_count(edges) && !cg_error {
             let e=cg_at(edges,j);let candidate=pc_edge_ray_candidate(e,eye,ray,limit);
             if candidate && (!best || load64(candidate)<limit || load64(candidate+8)<depth) {
                 let hit=pc_visible_hit(bodies,load64(candidate+16),ray);
-                if !hit || cg_dot(ray,cg_sub(load64(hit),load64(candidate+16)))/1000+6>=load64(candidate+8) {
-                    best=e;limit=load64(candidate);depth=load64(candidate+8);
+                if !hit || cg_dot(ray,cg_sub(load64(hit),load64(candidate+16)))/1000+350>=load64(candidate+8) {
+                    best=e;best_body=body;limit=load64(candidate);depth=load64(candidate+8);
                 }
             }
             j=j+1;
@@ -185,7 +185,29 @@ fn cad_project_pick_edge_in(project,eye,direction,tolerance,id) {
         i=i+1;
     }
     if cg_error {return 0;}if !best {return cg_fail("Click closer to a visible edge");}
-    if !load64(best+48) {return cg_fail("Only straight edges between planar faces can be finished");}
+    if !load64(best+48) {
+        let a=load64(best);let b=load64(best+8);
+        let mid=cg_v((load64(a)+load64(b))/2,(load64(a+8)+load64(b+8))/2,(load64(a+16)+load64(b+16))/2);
+        let target=m_take(40);store64(target,a);store64(target+8,b);
+        store64(target+16,load64(best+16));store64(target+24,load64(best+24));store64(target+32,mid);
+        let ch=pc_match_curved_edge(load64(best_body+24),target);
+        if !ch {return cg_fail("Only sharp edges can be finished");}
+        let pts=load64(ch);let nlist=load64(ch+8);let mlist=load64(ch+16);
+        let k=cg_count(nlist);let ms=load64(ch+48);
+        let pa=cg_at(pts,0);let pb=cg_at(pts,k);
+        let m0=cg_at(pts,ms);let m1=cg_at(pts,ms+1);
+        let cmid=cg_v((load64(m0)+load64(m1))/2,(load64(m0+8)+load64(m1+8))/2,(load64(m0+16)+load64(m1+16))/2);
+        let n0=cg_at(nlist,ms);let n1=cg_at(mlist,ms);
+        let ref=j_object();j_add(ref,"a",pcd_json_vector(pa));j_add(ref,"b",pcd_json_vector(pb));
+        let pair=j_array();j_add(ref,"normals",pair);
+        j_add(pair,0,pcd_json_vector(cg_v(load64(n0)/1000,load64(n0+8)/1000,load64(n0+16)/1000)));
+        j_add(pair,0,pcd_json_vector(cg_v(load64(n1)/1000,load64(n1+8)/1000,load64(n1+16)/1000)));
+        if !load64(ch+40) {
+            j_add(ref,"mid",pcd_json_vector(cmid));
+            j_add(ref,"curved",j_new(5,1));
+        }
+        return ref;
+    }
     let ref=j_object();j_add(ref,"a",pcd_json_vector(load64(best)));j_add(ref,"b",pcd_json_vector(load64(best+8)));
     let pair=j_array();j_add(ref,"normals",pair);i=0;
     while i<2 {
