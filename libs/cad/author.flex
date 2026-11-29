@@ -390,11 +390,60 @@ fn cad_project_world_sketch_paths(project,ids) {
 
 // Document items and occurrences are separate: repeated insertions retain
 // the same part ID and each occurrence receives its own instance ID.
-fn cad_project_add_item(project,kind) {
+fn pc_item_path_collect(items,target_id,path) {
+    let row=pc_first(items);let i=0;
+    while row {
+        if m_eq(j_string(row,"id"),target_id) {cg_push(path,i);return 1;}
+        if m_eq(j_string(row,"kind"),"folder") {
+            let mark=cg_count(path);cg_push(path,i);
+            if pc_item_path_collect(j_get(row,"items"),target_id,path) {return 1;}
+            store64(path,mark);
+        }
+        i=i+1;row=load64(row+24);
+    }
+    return 0;
+}
+fn pc_item_path_json(items,target_id) {
+    let path=cg_array();
+    if !pc_item_path_collect(items,target_id,path) {return 0;}
+    let out=j_array();let i=0;
+    while i<cg_count(path) {j_add(out,0,j_number(cg_at(path,i)));i=i+1;}
+    return out;
+}
+fn cad_project_add_folder(project,parent_id) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let items=j_get(updated,"items");
-    if j_kind(items)!=3 {return cg_fail("Expected project items");}
-    let prefix=m_cat("native-",m_cat(kind,"-"));let index=pc_free_index(items,prefix);
+    let updated=j_parse(j_encode(project));let root=j_get(updated,"items");
+    if j_kind(root)!=3 {return cg_fail("Expected project items");}
+    let container=root;
+    if parent_id && m_len(parent_id) {
+        let parent=pc_find(root,parent_id);
+        if !m_eq(j_string(parent,"kind"),"folder") {return cg_fail("Select a folder");}
+        container=j_get(parent,"items");
+        if j_kind(container)!=3 {container=j_array();cg_j_set(parent,"items",container);}
+    }
+    let index=pc_free_index(root,"native-folder-");
+    let id=m_cat("native-folder-",m_int(index));
+    let folder=j_object();
+    cg_j_text(folder,"id",id);
+    cg_j_text(folder,"kind","folder");
+    cg_j_text(folder,"name",m_cat("Folder ",m_int(index)));
+    j_add(folder,"items",j_array());
+    j_add(folder,"visible",j_new(5,1));
+    j_add(container,0,folder);
+    return updated;
+}
+fn cad_project_add_item_in(project,kind,parent_id) {
+    cg_begin();
+    let updated=j_parse(j_encode(project));let root=j_get(updated,"items");
+    if j_kind(root)!=3 {return cg_fail("Expected project items");}
+    let container=root;
+    if parent_id && m_len(parent_id) {
+        let parent=pc_find(root,parent_id);
+        if !m_eq(j_string(parent,"kind"),"folder") {return cg_fail("Select a folder");}
+        container=j_get(parent,"items");
+        if j_kind(container)!=3 {container=j_array();cg_j_set(parent,"items",container);}
+    }
+    let prefix=m_cat("native-",m_cat(kind,"-"));let index=pc_free_index(root,prefix);
     let id=m_cat(prefix,m_int(index));let item=0;
     if m_eq(kind,"part") {
         item=cad_project_part(cad_project_new(m_cat("Part ",m_int(index))));
@@ -404,8 +453,71 @@ fn cad_project_add_item(project,kind) {
         cg_j_text(item,"id",id);cg_j_text(item,"type","assembly");cg_j_text(item,"name",name);
         j_add(item,"data",data);cg_j_text(data,"id",id);cg_j_text(data,"name",name);j_add(data,"instances",j_array());
     }else {return cg_fail("Select a part or assembly");}
-    let selected=j_array();j_add(selected,0,j_number(cg_j_count(items)));
-    j_add(items,0,item);cg_j_set(updated,"selectedPath",selected);return updated;
+    j_add(container,0,item);
+    let selected=pc_item_path_json(root,id);
+    if selected {cg_j_set(updated,"selectedPath",selected);}
+    return updated;
+}
+fn cad_project_add_item(project,kind) {
+    return cad_project_add_item_in(project,kind,"");
+}
+fn pc_extract_item(parent_obj,field,target_id) {
+    let items=j_get(parent_obj,field);
+    if j_kind(items)!=3 {return 0;}
+    let row=pc_first(items);let found=0;
+    while row && !found {
+        if m_eq(j_string(row,"id"),target_id) {found=row;}
+        row=load64(row+24);
+    }
+    if found {
+        let kept=j_array();row=pc_first(items);
+        while row {
+            if row!=found {j_add(kept,0,j_parse(j_encode(row)));}
+            row=load64(row+24);
+        }
+        cg_j_set(parent_obj,field,kept);
+        return j_parse(j_encode(found));
+    }
+    row=pc_first(items);
+    while row {
+        if m_eq(j_string(row,"kind"),"folder") {
+            let nested=pc_extract_item(row,"items",target_id);
+            if nested {return nested;}
+        }
+        row=load64(row+24);
+    }
+    return 0;
+}
+fn cad_project_move_to_folder(project,item_id,folder_id) {
+    cg_begin();
+    let updated=j_parse(j_encode(project));let root=j_get(updated,"items");
+    if j_kind(root)!=3 {return cg_fail("Expected project items");}
+    let active=cad_project_item(updated);
+    let active_id="";if active {active_id=j_string(active,"id");}
+    let src=pc_find(root,item_id);
+    if !src {return cg_fail("Item not found");}
+    if folder_id && m_len(folder_id) {
+        let dst=pc_find(root,folder_id);
+        if !m_eq(j_string(dst,"kind"),"folder") {return cg_fail("Select a folder");}
+        if m_eq(j_string(src,"kind"),"folder") && (m_eq(item_id,folder_id) || pc_find(j_get(src,"items"),folder_id)) {
+            return cg_fail("Cannot move folder into itself");
+        }
+    }
+    let moved=pc_extract_item(updated,"items",item_id);
+    if !moved {return cg_fail("Item not found");}
+    root=j_get(updated,"items");
+    let container=root;
+    if folder_id && m_len(folder_id) {
+        let dst=pc_find(root,folder_id);
+        container=j_get(dst,"items");
+        if j_kind(container)!=3 {container=j_array();cg_j_set(dst,"items",container);}
+    }
+    j_add(container,0,moved);
+    if m_len(active_id) {
+        let path=pc_item_path_json(root,active_id);
+        if path {cg_j_set(updated,"selectedPath",path);}
+    }
+    return updated;
 }
 fn pc_bodies_x_limit(bodies,maximum) {
     let x=500000001;if maximum {x=-500000001;}
