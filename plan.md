@@ -3,7 +3,7 @@
 The verification goal is active. Current work covers the interpreter's call
 and return invariants and the x86-64 JIT's relocation and publication path.
 The [coverage ledger](docs/vm-verification.md) records each obligation's status.
-Updated 2026-11-23.
+Updated 2026-11-29.
 
 ## Goal and completion rule
 
@@ -94,8 +94,8 @@ Every claim there must identify its premises, dependencies, and semantic layer.
 | VM function header | The checked normal emitter writes exactly two words, binds the function record to opcode 18 at the emitted offset, and preserves the recorded arity. A separate checked slot patch retains the opcode and the record's offset and arity. The parser and function-body compiler must establish and preserve the premises of these checks. |
 | VM body emission | Under separate backing-buffer premises, one in-bounds instruction append preserves the existing header and function record's offset and arity. A jump-operand patch preserves those fields under its selected-span premises. The emit-and-patch proof checks the opcode choice and the exact target when patching to the next instruction. The parser's repeated writes, valid fixup offsets, and optimization remain open. |
 | Optimizer compaction | The checked map builder terminates, writes within its region, and stores the aligned compacted size in the final map word. The checked scan-step profile is generated from the production loop. It records the current offset, adds 16 bytes exactly for a live flag, proves a just-recorded live offset passes the VM guard, and preserves an earlier disjoint map word. The copy preserves the opcode and ordinary operands and remaps branch operands. Given a copied header and valid map entry, rebinding preserves the header and arity and supplies a PC that passes the production instruction-bounds guard. For an arbitrary live input slot, the complete production layout scan preserves its assigned offset through the sentinel write. The actual map accessor and VM bounds guard accept that offset. The complete scan places any earlier live slot strictly before every later slot. A later copy to a different aligned offset preserves both words of an earlier header. A checked composition copies a selected live header, writes its new offset to the function table, preserves arity, and passes the VM bounds guard. For a selected header, the copy, relocation, and size assignment feed the actual PC, opcode, arity, and slot reads in the VM entry prefix. The checked capacity composition accepts a selected relocated call that fits the operand and local bounds, with separate proofs for an empty frame stack and an active caller. In the active case the two optimizer writes preserve the disjoint saved operand floor. The selected accepting path now composes those optimizer writes with production frame installation and the local-copy loop. Separate roots for empty and active caller stacks verify the exact cursor and PC updates and all five saved frame fields for the return PC, caller local base and top, remaining operand position, and function index. Writes remain within the selected optimizer words, new frame record, locals span, and VM state fields. The selected capacity rejection path follows the same optimizer writes and production metadata reads, returns zero with error 9, and excludes operand, frame, and local updates. Relocated call entry followed immediately by production return restores the exact caller depth, return PC, local base and top, and operand position after consuming arguments. The return sentinel sets completion, and ordinary return preserves its incoming value. Header liveness through the full optimizer, the complete copy and relocation loops, and exact argument values across the whole handoff remain open. A checked iteration uses the production live-bit reader and map lookup. It preserves the destination on dead paths and checks the exact opcode and ordinary or remapped operand on live paths under the stated buffer and map premises. For any complete eight-byte window in the older frame prefix, selected relocation and accepted entry preserve the exact bytes. The immediate return preserves the same word. The production layout scan also assigns offsets at, at+16, and at+32 to any three consecutive live input slots. The proof checks loop termination, entry preservation through the size sentinel, and room for all three instructions. The VM gate compares native artifacts from the annotated scan and the production body. The VM gate connects the production scan and both instruction copies for the selected live PUSH and RETURN. It derives the writable spans and exact map targets, passes those lookup results to the writer, and preserves the raw instructions, the final map size word, and the header map entry needed by relocation. The native regression follows the scan with the three writes in optimizer order and then relocates the record across 1,398 layouts. The body-copy proof also carries the scan’s aligned size and verifies it fits the original output capacity. The checked relocation reads the old PC from the record, installs the compacted PC, and preserves arity and both raw body instructions. The native interpreter regression runs 36 layouts before and after optimization and checks the relocated call, arguments, zeroed locals, restored state, and fuel. The checked scan-to-ordered-copy composition derives the three map entries and destination spans from the production scan, the three selected live flags, and disjoint backing regions. It preserves the exact header, PUSH, and RETURN words in production order. The same proof composition follows the production relocation and preserves all six words and record arity while updating the record PC. Optimizer liveness, the complete loops, and the connection to VM entry remain open. The checked relocation and accepted entry also compose with the selected interpreter PUSH and RETURN sequence when the two instructions are already present immediately after the relocated header and the stated buffer grants and fuel premises hold. Both instructions remain readable and preserve their opcodes across entry. The sequence writes the accumulator into the operand slot, charges two fuel units, and restores the caller state. The proof derives the word grant and separation from the frame allocation, its separation from the local allocation, and its separation from the selected output instruction and function PC field. A checked downstream proof starts with an already relocated record, copied header and body, and the compacted size. It checks the production size assignment, framed call entry, and selected PUSH and RETURN. The proof that connects those premises to the ordered optimizer writes remains open. |
-| Operand stack | Source case proofs exist for push, pop, frame-floor rejection, exact returned values, and buffer/slot permission composition. Whole-execution invariants remain open. |
-| Frame return | Source proofs exist for exact restoration, bounded saved metadata, completion behavior, buffer permissions, and supplied nested-floor invariants. Call entry and initialization still must establish those premises. |
+| Operand stack | Source case proofs and unified state-invariant transitions (`vm/proofs/operand-stack-invariant.flex`, 39/39 `--no-trusted`) cover production `vm_push`, `vm_pop`, and `vm_return` under full backing-buffer ownership, aligned cursors, and ordered floors, preserving older frame words and caller operands below the cursor. The VM gate replays caller-operand corruption and misaligned push-stride mutations. Whole-dispatcher coverage for remaining opcodes and initialization-to-execution composition remain open. |
+| Frame return | Source proofs and `frame_return_invariant` (`vm/proofs/operand-stack-invariant.flex`) cover exact restoration, bounded aligned saved metadata, completion behavior, buffer permissions, and nested-floor preservation across depths 1 through 1,024. Call entry and intra-callee execution preserve these invariants for the covered opcode subset; full dispatcher and compiler-metadata establishment remain open. |
 | Call capacity | Production `vm_call_capacity` passed all ten roots in `vm/proofs/call-capacity.flex` with `--no-trusted`. This covers valid-state framed/unframed acceptance and rejection, negative arity, exact-fit witnesses, and checked available-argument/saved-cursor equivalence lemmas. |
 | Confirmed VM defect | Original call entry counted caller-owned operands below the active frame floor as arguments. A checked counterexample and native reproduction are retained under `vm/proofs/counterexamples/` and `vm/proofs/regressions/`. The local guard fix rejects this call. This is a frame-boundary violation; no host escape has been demonstrated. |
 | Call-entry integration | The gate checks selected metadata values and derives the read grants from bounded buffers. For a valid header and bounded VM state, the production guard prefix verifies the exact capacity decision on the loaded arity and slots, including the framed operand-floor check. The complete rejection path returns zero and changes only the error flag to 9. Slot-read and error-code mutations replay. Exact contents across the complete accepted path remain open in `vm/proofs/pending/call-entry.flex`. |
@@ -106,10 +106,12 @@ Every claim there must identify its premises, dependencies, and semantic layer.
 | Argument copy and local initialization | Under disjoint spans and `0 <= count <= slots <= 4096`, checked proofs establish memory safety, bounded effects, and termination for `vm_copy_call_locals`. Pointwise induction proves that each argument slot equals its source word at helper entry and every other slot contains zero. The caller's establishment of the helper's premises remains open. |
 | Accepted suffix contents | Under validated bounds and selected-span premises, a checked composition proves that frame saving preserves the arbitrary observed argument word, then copying writes that entry value to its local slot. A separate root checks unused slots receive zero. Both check the final cursor values. |
 | Complete successful entry effects and saved frame | The production `vm_enter` calls the checked `vm_enter_accepted` stage. Under valid metadata, bounds and selected-span premises, the composed proof checks success, preservation of the error flag, exact cursor updates, all five newly saved frame words, and the write footprint for depths 0 through 1023. |
-| Accepted local contents | Two pointwise proofs follow production calls from metadata through local initialization. Every unused slot receives zero, and each copied slot receives its argument word from function entry, under the selected-span premises. Connecting the argument observer grants to the caller invariant remains open. |
+| Accepted local contents | Pointwise proofs follow production `vm_enter` through local initialization (`vm/proofs/call-observer-spans.flex`, 23/23; `enter_zeroes_observed_local_owned`, 29/29; `enter_copies_observed_argument_owned`, 37/37, all `--no-trusted`), deriving the observed argument/local read grants, active-floor read grant, and pairwise separations directly from the backing buffer allocations (`vm_frames`, `vm_stack`, `vm_local_memory`) without selected-span premises. Compiler establishment of the function-record values remains open. |
 | Accepted entry preserves older frames and extends the floor chain | Separate profiles check every complete eight-byte window in the old frame prefix and show that the newly saved nested operand floor is at or above the old caller floor. A live-frame overwrite mutation replays. |
-| Accepted entry uses backing-buffer grants | A checked wrapper derives the complete accepted call's selected frame, operand and local permissions from the backing allocations and their separation. It checks exact saved fields and cursor updates. Compiler metadata and active-floor grants still need to follow from the VM state invariant. |
-| Immediate call and return | A checked composition of `vm_enter` and `vm_return` restores caller depth, local cursors, and return PC. The operand cursor excludes consumed arguments, and completion follows the return sentinel. It uses the backing-buffer, selected metadata, and active-floor premises and has no intervening guest instructions. |
+| Accepted entry uses backing-buffer grants | Checked wrappers (`enter_with_owned_call_buffers` in `vp_entry_backing_and_return`, 31/31; `enter_from_initialized_state` in `vm/proofs/entry-state.flex`, 16/16) derive the complete accepted call's selected frame, operand, local, and active-floor permissions directly from the backing allocations and their separation with zero selected-span premises. Compiler metadata establishment from parsing and optimization remains open. |
+| Immediate call and return | A checked composition of `vm_enter` and `vm_return` (`call_return_restores_caller`, 31/31) restores caller depth, local cursors, and return PC with backing-buffer derived active-floor permissions. |
+| Local-slot offset bounds hardening | Production `LOCAL_GET`/`LOCAL_SET` in `vm/runtime.flex` now checks the bounded relative offset `offset=vm_local_base+arg*8; offset+8>vm_local_top` before adding `vm_local_memory`, fixing a 64-bit signed wraparound defect near `0x7fffffffff800000` that the verifier concretely replayed against the original guard. The annotated projection matches raw extracted `vm/runtime.flex` statements byte-for-byte in native code. |
+| Call entry through arbitrary intra-callee bytecode and return | `vm/proofs/call-body-return.flex` (77/77 `--no-trusted`) and the composed VM gate theorem `call_execute_and_return` / `call_execute_and_return_caller_floor` (110/110 `--no-trusted`) connect production `vm_enter`, `vm_install_call_frame`, `vm_enter_accepted`, and `vm_copy_call_locals` through arbitrary-length inductive callee execution (fetch/bounds/metering plus opcodes 1–4, 7, 9–16 and safe traps, calling production `vm_push`, `vm_pop`, `vm_binary`, and `vm_return` directly) and caller restoration. They preserve aligned bounded cursors, every older frame word, every caller operand below the callee floor, every caller local below the callee base, and the active caller floor. The VM gate replays the original wrapping local guard, caller-local corruption, and missing fuel decrement. Nested recursive `CALL` (8), heap/global/indexed memory (5–6, 21–22), host builtins (17), word I/O (19–20), and wall-clock deadlines remain open. |
 | Word operations | Eighteen checked source roots cover the production interpreter and constant-folding helpers, including signed division and remainder traps. Dispatch, surrounding optimizer rewrites, and emitted code still need composition proofs. |
 | Binary opcode admission | Both JITs and constant-folding paths use one checked predicate for the exact set of sixteen binary opcodes. A second root checks agreement with interpreter acceptance and rejection at nontrapping operands. Validation-loop and emitter composition remain open. |
 | Proof engine | Regression coverage has been extended for arithmetic, memory, source execution, and checked SAT/UNSAT evidence. The checker defaults to 131,072 gates per root and supports up to 524,287 with `--circuit-gates`. The engine and semantic encoding remain in the trusted computing base. |
@@ -1671,3 +1673,72 @@ composition of full startup with the local-copy loop, which exceeds the
 engine's maximum circuit, and extending the composed entry to executions with
 intervening guest instructions. Committed and pushed to master on
 2026-11-23 with renewed explicit user authorization.
+
+## Interpreter call-return invariant and intervening-bytecode checkpoint (2026-11-29)
+
+The interpreter call/return invariant and intervening-bytecode obligations in
+milestone 1 now have checked `--no-trusted` proofs integrated into
+`scripts/test-proof-vm.flex`:
+
+- **Unified operand and return state invariants:**
+  `vm/proofs/operand-stack-invariant.flex` passed `39/39` roots with
+  `--no-trusted` directly over production `vm_push`, `vm_pop`, `vm_pop_value`,
+  and `vm_return`, proving unified `operand_pop_buffer` (depths 0..1,024),
+  `operand_push_invariant` (preserving 8-byte alignment, active floor,
+  arbitrary frame words, and arbitrary caller operands below the cursor), and
+  `frame_return_invariant` (depths 1..1,024). Two mutation controls on
+  production `vm/operand-stack.flex` (caller-operand corruption and a `+4`
+  misaligned push stride) replay concretely.
+- **Backing-buffer derivation of active-floor and observer grants:**
+  `vm/proofs/entry-state.flex` (`16/16`) and `vp_entry_backing_and_return`
+  (`31/31`) derive the active-floor read grant via checked `spec fn`
+  `vm_call_floor_available` with zero selected-span premises.
+  `vm/proofs/call-observer-spans.flex` (`23/23`) and
+  `vp_entry_observed_locals_owned` (`enter_zeroes_observed_local_owned`
+  `29/29`, `enter_copies_observed_argument_owned` `37/37`) derive all observed
+  argument/local read grants and pairwise separations directly from the owned
+  backing buffers (`vm_frames`, `vm_stack`, `vm_local_memory`).
+- **Hardened `LOCAL_GET`/`LOCAL_SET` offset guard:**
+  Verification exposed a 64-bit signed wraparound defect in `vm/runtime.flex`
+  lines 296–299 where `address+8>vm_local_memory+vm_local_top` wrapped when
+  `vm_local_memory` lay at the top of the signed 64-bit range
+  (`0x7fffffffff7ffff8`, `vm_local_base=0x800000`, `vm_local_top=0x800000`,
+  `arg=0`). `vm/runtime.flex` now bounds the relative offset
+  `offset=vm_local_base+arg*8; offset+8>vm_local_top` before adding
+  `vm_local_memory`. The VM gate verifies that the annotated proof projection
+  and raw extracted `vm/runtime.flex` statements compile to byte-identical
+  native binaries and concretely replays the pre-fix wrapping guard as a
+  memory-safety counterexample. Rebuilding the self-hosted compiler produced
+  byte-identical stage 1 and stage 2 binaries (SHA-256
+  `1b06d2e3da47264abef0c09d10f747e1542129469d0a90d04a8bbd5d20d01206`) and
+  passed all `480` native VM/JIT checks in `scripts/test-vm.flex`.
+- **Call entry through arbitrary intra-callee bytecode and return:**
+  `vm/proofs/call-body-return.flex` (`77/77`, `--no-trusted`) and the composed
+  VM gate theorem `call_execute_and_return` /
+  `call_execute_and_return_caller_floor` (`110/110`, `--no-trusted`) compose
+  production `vm_enter`, `vm_install_call_frame`, `vm_enter_accepted`, and
+  `vm_copy_call_locals` with arbitrary-length inductive callee execution
+  (`vm_execute_callee_body`, calling production `vm_push`, `vm_pop`,
+  `vm_pop_value`, `vm_binary`, and `vm_return`). The covered step covers
+  fetch/bounds/metering plus opcodes 1 (`LOAD_CONST`), 2 (`PUSH`), 3
+  (`LOCAL_GET`), 4 (`LOCAL_SET`), 7 (`BINARY`), 9 (`RETURN`), 10–12
+  (`JUMP`/`JZ`/`JNZ`), 13–16 (`BOOL`/`NEG`/`NOT`/`BITNOT`), and safe traps
+  (errors 2, 4, 9). Across arbitrary callee steps, it preserves bounded aligned
+  cursors, every word of the older frame prefix, every caller operand below the
+  callee floor, every caller local below the callee base, and (on return)
+  exact caller restoration and the active caller floor. Three additional
+  concretely replayed mutation controls verify detection of the original
+  wrapping local guard, caller-local corruption, and omitted fuel decrement.
+- **Verification receipt:**
+  All five new and modified VM proof gate sections passed (`92 checks passed`,
+  exit `0`) against `build/vm-verification-20261129/stage2-hardened`, and the
+  full `scripts/test-proof-vm.flex` binary compiled cleanly. Receipt and logs
+  are saved under `build/vm-verification-20261129/`.
+- **Remaining open obligations (unchanged and explicit):**
+  Parser establishment of function-record values and metadata ownership; full
+  optimizer worklist induction; remaining interpreter opcodes and runtime paths
+  outside the intra-callee subset (nested recursive `CALL` opcode 8,
+  heap/global/indexed memory opcodes 5–6 and 21–22, capability-mediated
+  `vm_builtin` opcode 17, `vm_word_io` opcodes 19–20, and wall-clock deadlines
+  in `vm_continue`); x86-64 JIT earlier/arbitrary branch targets, full
+  dispatcher/publication binding, and ARM64 JIT; and full compiler preservation.

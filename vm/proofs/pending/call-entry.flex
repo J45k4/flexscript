@@ -1,21 +1,33 @@
 import "../../call-frame.flex";
 
-// OPEN: preserve the VM state invariant between call entry and return, including
-// compiler metadata ownership, active-floor permissions, and the observer
-// grants for exact copied arguments.
-// The VM gate checks accepted effects, cursors, all five new saved frame words,
-// copied entry arguments and zeroed unused slots under selected-span premises.
-// Production vm_install_call_frame supplies the frame-write summary used to
-// prove the arbitrary observed argument reaches the corresponding local slot.
-// Separate complete entry profiles preserve all windows in the live caller
-// frame prefix, extend the ordered operand floor, and derive selected call
-// spans from their backing allocations.
-// Immediate entry and return compose with the backing-buffer proof and the
-// selected metadata and active-floor premises.
-// The VM gate also checks complete
-// capacity rejection under valid metadata and bounded state premises, including
-// its precise error-only write frame.
-// Earlier proof experiments follow.
+// OPEN: establish compiler/parser metadata ownership and function-record values
+// from parsing through full optimizer worklist induction, and extend the
+// intervening-bytecode call/return invariant to the remaining interpreter
+// opcodes (nested recursive CALL 8, heap/global/indexed memory 5-6 and 21-22,
+// host vm_builtin 17, vm_word_io 19-20) and wall-clock deadlines in vm_continue.
+//
+// Discharged in the passing VM proof gate (`scripts/test-proof-vm.flex`,
+// `--no-trusted`):
+// - Unified operand-stack and frame-return state-invariant transitions over
+//   production `vm_push`, `vm_pop`, and `vm_return`
+//   (`vm/proofs/operand-stack-invariant.flex`, 39/39).
+// - Derivation of active-floor read grants (`vm_call_floor_available`) and all
+//   selected call/observer spans directly from owned backing buffers
+//   (`vm_frames`, `vm_stack`, `vm_local_memory`) without selected-span premises
+//   (`vm/proofs/entry-state.flex` 16/16, `vp_entry_backing_and_return` 31/31,
+//   `vm/proofs/call-observer-spans.flex` 23/23, `enter_zeroes_observed_local_owned`
+//   29/29, `enter_copies_observed_argument_owned` 37/37).
+// - Accepted call entry composed with arbitrary-length intra-callee execution
+//   (fetch/bounds/metering, opcodes 1-4, 7, 9-16, safe traps) and return
+//   (`vm/proofs/call-body-return.flex` 77/77 and `call_execute_and_return` /
+//   `call_execute_and_return_caller_floor` 110/110), preserving aligned bounded
+//   cursors, older frames, caller operands below floor, caller locals below
+//   base, and active caller floor, together with hardened relative-offset local
+//   bounds in `vm/runtime.flex` and concretely replayed mutation controls.
+// - Complete capacity rejection under valid metadata and bounded state premises
+//   with its error-only write frame.
+//
+// Earlier proof experiments and the monolithic framed-entry design follow.
 // Malformed-header rejection moved to vm/proofs/call-entry.flex after moving
 // opcode validation before arity and slot reads and recognizing conditions
 // nested in the verifier's path conjunction. At that checkpoint the remaining

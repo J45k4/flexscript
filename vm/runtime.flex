@@ -294,9 +294,9 @@ fn vm_continue(){
                     if op==1 {vm_acc=arg;}
                     else if op==2 {vm_push(vm_acc);}
                     else if op==3 || op==4 {
-                        let address=vm_local_memory+vm_local_base+arg*8;
-                        if arg<0 || arg>4095 || address+8>vm_local_memory+vm_local_top {vm_error=9;}
-                        else if op==3 {vm_acc=load64(address);}else {store64(address,vm_acc);}
+                        let offset=vm_local_base+arg*8;
+                        if arg<0 || arg>4095 || offset+8>vm_local_top {vm_error=9;}
+                        else {let address=vm_local_memory+offset;if op==3 {vm_acc=load64(address);}else {store64(address,vm_acc);}}
                     }else if op==5 || op==6 {
                         let address=vm_address(arg,8);
                         if address {if op==5 {vm_acc=load64(address);}else {store64(address,vm_acc);}}

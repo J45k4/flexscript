@@ -531,9 +531,16 @@ fn vp_entry_backing_and_return(implementation) {
     let backing="requires writable_bytes(vm_frames,40960);\nrequires writable_bytes(vm_stack,524288);\nrequires writable_bytes(vm_local_memory,8388608);\n";
     backing=h_cat(backing,"requires disjoint_bytes(vm_stack,524288,vm_local_memory,8388608);\nrequires disjoint_bytes(vm_frames,40960,vm_local_memory,8388608);\n");
     // Validate the exact local write frame before applying the full entry
-    // contract. The wrapper derives that geometry from the backing allocation.
+    // contract. The wrapper derives that geometry and the active-floor read
+    // grant from the backing allocations.
     let geometry="requires disjoint_bytes(vm_local_memory+vm_local_top,load64(output+load64(functions+index*32+16)+8)*8,0,0);\n";
-    let outer_requires=h_cat(h_slice(source+index,selected-index),backing);
+    let floor_grant="requires vm_depth==0 || readable_bytes(vm_frames+(vm_depth-1)*40+24,8);\n";
+    let floor_expr="(load64(vm_frames+(vm_depth-1)*40+24)>=0 && load64(vm_frames+(vm_depth-1)*40+24)<=vm_sp && load64(functions+index*32+24)*8<=vm_sp-load64(vm_frames+(vm_depth-1)*40+24))";
+    let outer_body=h_slice(source+index,selected-index);
+    t_assert(h_has(outer_body,floor_grant) && h_has(outer_body,floor_expr),"missing active-floor premises for backing call entry");
+    outer_body=h_replace(outer_body,floor_grant,"");
+    outer_body=h_replace(outer_body,floor_expr,"vm_call_floor_available(vm_frames,vm_depth,vm_sp,load64(functions+index*32+24))");
+    let outer_requires=h_cat(backing,outer_body);
     let outer_guarantees=h_slice(source+guarantees,entry-guarantees);
     source=h_cat3(h_slice(source,selected),h_cat(backing,geometry),source+effects);
 
@@ -547,7 +554,8 @@ fn vp_entry_backing_and_return(implementation) {
     h_text(module,h_cat3("import \"",h_real("vm/proofs/call-local-spans.flex"),"\";\n"));
     h_text(module,h_cat3("import \"",h_real("vm/proofs/call-frame-memory.flex"),"\";\n"));
     h_text(module,source);h_text(module,"\n");h_text(module,outer_requires);h_text(module,outer_guarantees);
-    h_text(module,"fn enter_with_owned_call_buffers(index,return_pc) {\n    proof {vm_local_window_geometry(vm_local_memory,vm_local_top,load64(output+load64(functions+index*32+16)+8));}\n    return vm_enter(index,return_pc);\n}\n\n");
+    h_text(module,"fn enter_with_owned_call_buffers(index,return_pc) {\n    proof {\n        if vm_depth {call_frame_floor_readable(vm_frames,vm_depth);}\n        vm_local_window_geometry(vm_local_memory,vm_local_top,load64(output+load64(functions+index*32+16)+8));\n    }\n    return vm_enter(index,return_pc);\n}\n\n");
+    h_text(module,"requires depth>=1 && depth<1024;\nrequires writable_bytes(frames,40960);\nmodifies nothing;\nspec fn vm_call_floor_available(frames,depth,sp,arity) {\n    proof {call_frame_floor_readable(frames,depth);}\n    let floor=load64(frames+(depth-1)*40+24);\n    return floor>=0 && floor<=sp && arity*8<=sp-floor;\n}\n\n");
     h_text(module,"requires slots>=0 && slots<=4096;\nrequires top>=0 && top<=8388608 && top+slots*8<=8388608;\nrequires writable_bytes(locals,8388608);\nensures disjoint_bytes(locals+top,slots*8,0,0);\nlemma fn vm_local_window_geometry(locals,top,slots) {\n    vm_call_destination_span(locals,top,slots);\n}\n");
     h_text(module,"\n");h_text(module,outer_requires);
     h_text(module,"ensures result==0 && vm_error==old(vm_error);\nensures vm_depth==old(vm_depth);\nensures vm_pc==return_pc;\n");
@@ -559,10 +567,10 @@ fn vp_entry_backing_and_return(implementation) {
 
 fn vp_entry_and_return_checks(implementation) {
     let timeout=h_timeout;h_timeout=240000;
-    let p=vp_check_capacity(vp_entry_backing_and_return(implementation),0,"Verified roots: 30/30",0,262143,131072);
+    let p=vp_check_capacity(vp_entry_backing_and_return(implementation),0,"Verified roots: 31/31",400000000,524287,131072);
     let proof=h_out(p);
     t_assert(h_has(proof,"RESULT enter_with_owned_call_buffers\nPROVED:"),"call entry did not compose with owned backing buffers");
-    t_assert(h_has(proof,"RESULT call_return_restores_caller\nPROVED:") && h_has(proof,"vm_enter vm_install_call_frame vm_enter_accepted enter_with_owned_call_buffers vm_local_window_geometry call_return_restores_caller frame_return_saved vm_return"),"call and return proof omitted a production transition");
+    t_assert(h_has(proof,"RESULT call_return_restores_caller\nPROVED:") && h_has(proof,"vm_enter vm_install_call_frame vm_enter_accepted enter_with_owned_call_buffers vm_call_floor_available vm_local_window_geometry call_return_restores_caller frame_return_saved vm_return"),"call and return proof omitted a production transition");
     h_timeout=timeout;
     return 0;
 }
@@ -3659,13 +3667,292 @@ fn vp_entry_observed_locals(implementation,copy_source,copy_argument) {
     return h_cat(source,"\nrequires slot<count && count<=total;\nensures slot<total;\nlemma fn vm_call_observer_range(slot,count,total) {}\n");
 }
 
+fn vp_entry_observed_locals_owned(implementation,copy_source,copy_argument) {
+    let source=vp_entry_observed_locals(implementation,copy_source,copy_argument);
+    let index=h_find(source,"requires index>=0 && index<function_count;\n");
+    let selected=h_find(source,"requires writable_bytes(vm_frames+vm_depth*40,40);\n");
+    t_assert(index>=0 && selected>index,"missing observed-locals entry premises");
+    let backing="requires writable_bytes(vm_frames,40960);\nrequires writable_bytes(vm_stack,524288);\nrequires writable_bytes(vm_local_memory,8388608);\n";
+    backing=h_cat(backing,"requires disjoint_bytes(vm_stack,524288,vm_local_memory,8388608);\nrequires disjoint_bytes(vm_frames,40960,vm_stack,524288);\nrequires disjoint_bytes(vm_frames,40960,vm_local_memory,8388608);\n");
+    let floor_grant="requires vm_depth==0 || readable_bytes(vm_frames+(vm_depth-1)*40+24,8);\n";
+    let floor_expr="(load64(vm_frames+(vm_depth-1)*40+24)>=0 && load64(vm_frames+(vm_depth-1)*40+24)<=vm_sp && load64(functions+index*32+24)*8<=vm_sp-load64(vm_frames+(vm_depth-1)*40+24))";
+    let outer_body=h_slice(source+index,selected-index);
+    t_assert(h_has(outer_body,floor_grant) && h_has(outer_body,floor_expr),"missing active-floor premises for backing observer");
+    outer_body=h_replace(outer_body,floor_grant,"");
+    outer_body=h_replace(outer_body,floor_expr,"vm_call_floor_available(vm_frames,vm_depth,vm_sp,load64(functions+index*32+24))");
+    let observer_spans=h_read("vm/proofs/call-observer-spans.flex");
+    observer_spans=h_replace(observer_spans,"import \"../call-locals.flex\";\n","");
+    observer_spans=h_replace(observer_spans,"import \"call-local-spans.flex\";\n","");
+    observer_spans=h_replace(observer_spans,"import \"call-frame-memory.flex\";\n","");
+    let module=h_buffer();
+    h_text(module,h_cat3("import \"",h_real("vm/proofs/call-local-spans.flex"),"\";\n"));
+    h_text(module,h_cat3("import \"",h_real("vm/proofs/call-frame-memory.flex"),"\";\n"));
+    h_text(module,source);h_text(module,"\n");
+    h_text(module,observer_spans);h_text(module,"\n");
+    h_text(module,backing);h_text(module,outer_body);
+    let entry_count="load64(functions+index*32+24)";
+    let entry_slots="load64(output+load64(functions+index*32+16)+8)";
+    if copy_argument {
+        h_text(module,h_cat3("requires vm_observed_local>=0 && vm_observed_local<",entry_count,";\n"));
+    }else {
+        h_text(module,h_cat3("requires vm_observed_local>=",entry_count,h_cat3(" && vm_observed_local<",entry_slots,";\n")));
+    }
+    h_text(module,"ensures result==1;\nensures vm_error==old(vm_error);\nensures vm_depth==old(vm_depth)+1;\n");
+    h_text(module,h_cat3("ensures vm_sp==old(vm_sp)-old(",entry_count,")*8;\n"));
+    h_text(module,"ensures vm_local_base==old(vm_local_top);\n");
+    h_text(module,h_cat3("ensures vm_local_top==old(vm_local_top)+old(",entry_slots,")*8;\n"));
+    h_text(module,"ensures vm_pc==old(load64(functions+index*32+16))+16;\n");
+    if copy_argument {
+        h_text(module,h_cat3("ensures vm_observed_local_word(vm_local_memory,vm_local_base,old(",entry_slots,"),vm_observed_local)==old(vm_observed_argument_word(vm_stack,vm_sp,load64(functions+index*32+24),vm_observed_local));\n"));
+        h_text(module,"fn enter_copies_observed_argument_owned(index,return_pc) {\n    proof {\n        let pc=load64(functions+index*32+16);\n        let count=load64(functions+index*32+24);\n        let slots=load64(output+pc+8);\n        if vm_depth {call_frame_floor_readable(vm_frames,vm_depth);}\n        call_frame_record_writable(vm_frames,vm_depth);\n        vm_call_argument_span(vm_stack,vm_sp,count);\n        vm_call_destination_span(vm_local_memory,vm_local_top,slots);\n        vm_call_spans_separated(vm_stack,vm_local_memory,vm_sp,vm_local_top,count,slots);\n        vm_call_observed_argument_readable(vm_stack,vm_sp,count,vm_observed_local);\n        vm_call_observer_range(vm_observed_local,count,slots);\n        assert count>=1 && slots>=1;\n        vm_call_observed_local_readable(vm_local_memory,vm_local_top,slots,vm_observed_local);\n        vm_call_observed_argument_separate_from_frame(vm_frames,vm_stack,vm_depth,vm_sp,count,vm_observed_local);\n        vm_call_observed_argument_separate_from_locals(vm_stack,vm_local_memory,vm_sp,vm_local_top,count,slots,vm_observed_local);\n    }\n    return vm_enter(index,return_pc);\n}\n");
+    }else {
+        h_text(module,h_cat3("ensures vm_observed_local_word(vm_local_memory,vm_local_base,old(",entry_slots,"),vm_observed_local)==0;\n"));
+        h_text(module,"fn enter_zeroes_observed_local_owned(index,return_pc) {\n    proof {\n        let pc=load64(functions+index*32+16);\n        let count=load64(functions+index*32+24);\n        let slots=load64(output+pc+8);\n        if vm_depth {call_frame_floor_readable(vm_frames,vm_depth);}\n        call_frame_record_writable(vm_frames,vm_depth);\n        vm_call_argument_span(vm_stack,vm_sp,count);\n        vm_call_destination_span(vm_local_memory,vm_local_top,slots);\n        vm_call_spans_separated(vm_stack,vm_local_memory,vm_sp,vm_local_top,count,slots);\n        vm_call_observed_local_readable(vm_local_memory,vm_local_top,slots,vm_observed_local);\n    }\n    return vm_enter(index,return_pc);\n}\n");
+    }
+    return h_data(module);
+}
+
 fn vp_entry_observed_locals_checks(implementation,copy_source) {
-    let timeout=h_timeout;h_timeout=120000;
-    let p=vp_check_limits(vp_entry_observed_locals(implementation,copy_source,0),0,"Verified roots: 9/9",0,262143);
+    let timeout=h_timeout;h_timeout=240000;
+    let spans=h_read("vm/proofs/call-observer-spans.flex");
+    spans=h_replace(spans,"import \"../call-locals.flex\";",h_cat3("import \"",h_real("vm/call-locals.flex"),"\";"));
+    spans=h_replace(spans,"import \"call-local-spans.flex\";",h_cat3("import \"",h_real("vm/proofs/call-local-spans.flex"),"\";"));
+    spans=h_replace(spans,"import \"call-frame-memory.flex\";",h_cat3("import \"",h_real("vm/proofs/call-frame-memory.flex"),"\";"));
+    let p=vp_check_capacity(spans,0,"Verified roots: 23/23",400000000,524287,131072);
+    t_assert(h_has(h_out(p),"RESULT vm_call_floor_available\nPROVED:"),"active-floor observer predicate was not checked");
+    p=vp_check_capacity(vp_entry_observed_locals_owned(implementation,copy_source,0),0,"Verified roots: 29/29",400000000,524287,131072);
     let closure="checked call closure: vm_instruction_outside vm_call_capacity vm_enter vm_install_call_frame vm_enter_accepted";
     t_assert(h_has(h_out(p),"RESULT vm_enter\nPROVED:") && h_has(h_out(p),h_cat(closure," vm_copy_call_locals")),"full call did not prove the observed local was zeroed");
-    p=vp_check_limits(vp_entry_observed_locals(implementation,copy_source,1),0,"Verified roots: 17/17",0,262143);
+    t_assert(h_has(h_out(p),"RESULT enter_zeroes_observed_local_owned\nPROVED:"),"backing-buffer zero-fill observer was not checked");
+    p=vp_check_capacity(vp_entry_observed_locals_owned(implementation,copy_source,1),0,"Verified roots: 37/37",400000000,524287,131072);
     t_assert(h_has(h_out(p),"RESULT vm_enter\nPROVED:") && h_has(h_out(p),h_cat(closure," vm_call_observer_range vm_copy_call_locals")),"full call did not prove the observed argument was copied");
+    t_assert(h_has(h_out(p),"RESULT enter_copies_observed_argument_owned\nPROVED:"),"backing-buffer argument-copy observer was not checked");
+    h_timeout=timeout;
+    return 0;
+}
+
+fn vp_operand_invariant_checks(operand_source) {
+    let timeout=h_timeout;h_timeout=240000;
+    let source=h_read("vm/proofs/operand-stack-invariant.flex");
+    source=h_replace(source,"import \"operand-stack.flex\";",h_cat3("import \"",h_real("vm/proofs/operand-stack.flex"),"\";"));
+    source=h_replace(source,"import \"frame-state.flex\";",h_cat3("import \"",h_real("vm/proofs/frame-state.flex"),"\";"));
+    let p=vp_check_capacity(source,0,"Verified roots: 39/39",400000000,524287,131072);
+    let out=h_out(p);
+    t_assert(h_has(out,"RESULT operand_pop_buffer\nPROVED:") && h_has(out,"vm_pop_value vm_pop"),"unified operand-pop invariant was not checked");
+    t_assert(h_has(out,"RESULT operand_push_invariant\nPROVED:") && h_has(out,"vm_push"),"operand-push preservation invariant was not checked");
+    t_assert(h_has(out,"RESULT frame_return_invariant\nPROVED:") && h_has(out,"vm_return"),"frame-return invariant was not checked");
+
+    let push_store="store64(vm_stack+vm_sp,value);";
+    let push_step="vm_sp=vm_sp+8;";
+    t_assert(h_has(operand_source,push_store) && h_has(operand_source,push_step),"missing production vm_push mutation sites");
+    let resolved=h_replace(operand_source,"address.flex",h_real("vm/address.flex"));
+
+    let mut_corrupt=h_join(t_work,"operand-inv-corrupt-mutant.flex");
+    h_save(mut_corrupt,h_replace(resolved,push_store,h_cat(push_store,"store64(vm_stack+vm_sp-8,value);")));
+    let scenario_corrupt=h_cat3("import \"",mut_corrupt,"\";\nrequires vm_stack == 4096 && vm_frames == 8192 && vm_depth == 1 && vm_sp == 16 && vm_error == 0;\nrequires value == 7 && observed_below == 8;\nrequires writable_bytes(vm_stack,524288);\nrequires readable_bytes(vm_frames,40960);\nrequires load64(vm_stack+8) == 0;\nmodifies vm_sp,vm_error,bytes(vm_stack,524288);\nensures load64(vm_stack+observed_below) == old(load64(vm_stack+observed_below));\nfn push_corrupts_caller_operand(value,observed_below) {return vm_push(value);}\n");
+    p=vp_check_budget(scenario_corrupt,1,"COUNTEREXAMPLE: postcondition",1000000000);
+    t_assert(h_has(h_out(p),"concrete replay:"),"caller-operand corruption in vm_push did not replay");
+
+    let mut_align=h_join(t_work,"operand-inv-align-mutant.flex");
+    h_save(mut_align,h_replace(resolved,push_step,"vm_sp=vm_sp+4;"));
+    let scenario_align=h_cat3("import \"",mut_align,"\";\nrequires vm_stack == 4096 && vm_sp == 16 && vm_error == 0 && value == 7;\nrequires writable_bytes(vm_stack,524288);\nmodifies vm_sp,vm_error,bytes(vm_stack,524288);\nensures (vm_sp & 7) == 0;\nfn push_breaks_alignment(value) {return vm_push(value);}\n");
+    p=vp_check_budget(scenario_align,1,"COUNTEREXAMPLE: postcondition",1000000000);
+    t_assert(h_has(h_out(p),"concrete replay:"),"misaligned vm_push cursor update did not replay");
+
+    h_timeout=timeout;
+    return 0;
+}
+
+fn vp_call_execute_and_return(callframe_source,copy_source) {
+    let call_locals=copy_source;
+    t_assert(h_has(call_locals,"reads bytes(arguments,count*8);\n") &&
+        h_has(call_locals,"fn vm_copy_call_locals(arguments,destination,count,slots) {\n    let i=0;\n") &&
+        h_has(call_locals,"    invariant writable_bytes(destination,slots*8);\n") &&
+        h_has(call_locals,"        store64(destination+i*8,value);\n"),"missing production call-locals proof hooks");
+    call_locals=h_replace(call_locals,"reads bytes(arguments,count*8);\n",
+        "requires readable_bytes(vm_obs_local_ptr,8);\nrequires disjoint_bytes(vm_obs_local_ptr,8,destination,slots*8);\n");
+    call_locals=h_replace(call_locals,"fn vm_copy_call_locals(arguments,destination,count,slots) {\n    let i=0;\n",
+        "ensures load64(vm_obs_local_ptr)==old(load64(vm_obs_local_ptr));\nfn vm_copy_call_locals(arguments,destination,count,slots) {\n    ghost let obs_init=0;\n    proof {obs_init=load64(vm_obs_local_ptr);}\n    let i=0;\n");
+    call_locals=h_replace(call_locals,"    invariant writable_bytes(destination,slots*8);\n",
+        "    invariant writable_bytes(destination,slots*8);\n    invariant readable_bytes(vm_obs_local_ptr,8);\n    invariant load64(vm_obs_local_ptr)==obs_init;\n");
+    call_locals=h_replace(call_locals,"        store64(destination+i*8,value);\n",
+        "        ghost let obs_prev=0;\n        proof {\n            obs_prev=load64(vm_obs_local_ptr);\n            vm_copy_slot_separate_from_word(vm_obs_local_ptr,destination,slots*8,i*8);\n        }\n        store64(destination+i*8,value);\n        proof {\n            ghost let obs_now=load64(vm_obs_local_ptr);\n            assert obs_now==obs_prev;\n            vm_word_eq_chain(obs_now,obs_prev,obs_init);\n        }\n");
+
+    let call_frame=callframe_source;
+    call_frame=h_replace(call_frame,"import \"frame-state.flex\";","");
+    call_frame=h_replace(call_frame,"import \"../compiler/program-state.flex\";","");
+    call_frame=h_replace(call_frame,"import \"call-locals.flex\";","");
+    t_assert(h_has(call_frame,"fn vm_call_capacity(count,slots) {") &&
+        h_has(call_frame,"fn vm_enter(index,return_pc) {") &&
+        h_has(call_frame,"fn vm_install_call_frame(index,return_pc,count,slots) {") &&
+        h_has(call_frame,"fn vm_enter_accepted(index,return_pc,pc,count,slots) {"),"missing production call-frame functions");
+
+    let cap_contract=h_cat3("requires vm_depth>=0 && vm_depth<1024;\nrequires vm_sp>=0 && vm_sp<=524288;\nrequires vm_local_top>=0 && vm_local_top<=8388608;\nrequires vm_depth==0 || readable_bytes(vm_frames+(vm_depth-1)*40+24,8);\nrequires ",
+        vp_call_capacity_condition("count","slots"),";\nmodifies vm_error;\nensures result==1 && vm_error==old(vm_error);\n");
+    call_frame=h_replace(call_frame,"fn vm_call_capacity(count,slots) {",h_cat(cap_contract,"fn vm_call_capacity(count,slots) {"));
+
+    let entry_pc="load64(functions+index*32+16)";
+    let entry_count="load64(functions+index*32+24)";
+    let entry_slots="load64(output+load64(functions+index*32+16)+8)";
+    let locals_span=h_cat3("vm_local_memory+vm_local_top,",entry_slots,"*8");
+    let backing="requires writable_bytes(vm_frames,40960);\nrequires writable_bytes(vm_stack,524288);\nrequires writable_bytes(vm_local_memory,8388608);\nrequires disjoint_bytes(vm_stack,524288,vm_local_memory,8388608);\nrequires disjoint_bytes(vm_frames,40960,vm_stack,524288);\nrequires disjoint_bytes(vm_frames,40960,vm_local_memory,8388608);\n";
+    let obs_req="requires vm_obs_frame>=0 && vm_obs_frame<=40952;\nrequires vm_obs_below>=0 && vm_obs_below<=524280;\nrequires vm_obs_local>=0 && vm_obs_local<=8388600;\n";
+    let obs_ptr_ens="ensures vm_obs_frame+8>old(vm_depth)*40 || load64(vm_frames+vm_obs_frame)==old(load64(vm_frames+vm_obs_frame));\nensures load64(vm_stack+vm_obs_below)==old(load64(vm_stack+vm_obs_below));\nensures load64(vm_obs_local_ptr)==old(load64(vm_obs_local_ptr));\n";
+
+    let enter_c=h_buffer();
+    h_text(enter_c,vp_call_entry_metadata());
+    h_text(enter_c,"requires vm_sp>=0 && vm_sp<=524288;\nrequires vm_local_top>=0 && vm_local_top<=8388608;\nrequires vm_depth==0 || readable_bytes(vm_frames+(vm_depth-1)*40+24,8);\n");
+    h_text(enter_c,h_cat3("requires ",vp_call_capacity_condition(entry_count,entry_slots),";\n"));
+    h_text(enter_c,h_cat3("requires ",entry_pc,"<=268435440;\nrequires vm_local_base>=0 && vm_local_base<=vm_local_top;\n"));
+    h_text(enter_c,backing);h_text(enter_c,obs_req);
+    h_text(enter_c,h_cat3("requires readable_bytes(vm_obs_local_ptr,8);\nrequires disjoint_bytes(vm_frames+vm_depth*40,40,vm_obs_local_ptr,8);\nrequires disjoint_bytes(vm_obs_local_ptr,8,",locals_span,");\n"));
+    h_text(enter_c,h_cat3("requires disjoint_bytes(",locals_span,",0,0);\n"));
+    h_text(enter_c,h_cat3("modifies vm_error,vm_depth,vm_sp,vm_local_base,vm_local_top,vm_pc,bytes(vm_frames+vm_depth*40,40),bytes(",locals_span,");\n"));
+    h_text(enter_c,"ensures result==1;\nensures vm_error==old(vm_error);\nensures vm_depth==old(vm_depth)+1;\n");
+    h_text(enter_c,h_cat3("ensures vm_sp==old(vm_sp)-old(",entry_count,")*8;\nensures vm_local_base==old(vm_local_top);\n"));
+    h_text(enter_c,h_cat3("ensures vm_local_top==old(vm_local_top)+old(",entry_slots,")*8;\n"));
+    h_text(enter_c,vp_enter_saved_fields(h_cat3("old(",entry_count,")")));
+    h_text(enter_c,h_cat3("ensures vm_pc==old(",entry_pc,")+16;\n"));
+    h_text(enter_c,obs_ptr_ens);
+    call_frame=h_replace(call_frame,"fn vm_enter(index,return_pc) {",h_cat(h_data(enter_c),"fn vm_enter(index,return_pc) {"));
+    call_frame=h_replace(call_frame,"    if !available {return 0;}\n","    proof {assert available==1;}\n    if !available {return 0;}\n");
+    call_frame=h_replace(call_frame,"    return vm_enter_accepted(index,return_pc,pc,count,slots);",
+        "    proof {\n        assert count>=0 && count<=slots && slots<=4096;\n        assert count*8<=vm_sp;\n        assert vm_local_top+slots*8<=8388608;\n        call_frame_record_writable(vm_frames,vm_depth);\n        vm_call_argument_span(vm_stack,vm_sp,count);\n        vm_call_destination_span(vm_local_memory,vm_local_top,slots);\n        vm_call_spans_separated(vm_stack,vm_local_memory,vm_sp,vm_local_top,count,slots);\n        vm_saved_record_separate_from_copy(vm_frames,vm_local_memory,vm_depth,vm_local_top,slots);\n    }\n    return vm_enter_accepted(index,return_pc,pc,count,slots);");
+
+    let install_c="requires count>=0 && count<=slots && slots<=4096;\nrequires vm_sp>=0 && vm_sp<=524288 && count*8<=vm_sp;\nrequires vm_local_base>=0 && vm_local_base<=vm_local_top;\nrequires vm_local_top>=0 && vm_local_top<=8388608 && vm_local_top+slots*8<=8388608;\nrequires vm_depth>=0 && vm_depth<1024;\nrequires writable_bytes(vm_frames+vm_depth*40,40);\nmodifies vm_local_base,vm_local_top,bytes(vm_frames+vm_depth*40,40);\nensures result==0;\nensures vm_local_base==old(vm_local_top);\nensures vm_local_top==old(vm_local_top)+slots*8;\nensures load64(vm_frames+vm_depth*40)==return_pc;\nensures load64(vm_frames+vm_depth*40+8)==old(vm_local_base);\nensures load64(vm_frames+vm_depth*40+16)==old(vm_local_top);\nensures load64(vm_frames+vm_depth*40+24)==vm_sp-count*8;\nensures load64(vm_frames+vm_depth*40+32)==index;\n";
+    call_frame=h_replace(call_frame,"fn vm_install_call_frame(index,return_pc,count,slots) {",h_cat(install_c,"fn vm_install_call_frame(index,return_pc,count,slots) {"));
+
+    let acc_c=h_buffer();
+    h_text(acc_c,"requires count>=0 && count<=slots && slots<=4096;\nrequires vm_sp>=0 && vm_sp<=524288 && count*8<=vm_sp;\nrequires vm_local_base>=0 && vm_local_base<=vm_local_top;\nrequires vm_local_top>=0 && vm_local_top<=8388608 && vm_local_top+slots*8<=8388608;\nrequires vm_depth>=0 && vm_depth<1024;\nrequires pc>=0 && pc<=268435440 && (pc&15)==0;\n");
+    h_text(acc_c,backing);h_text(acc_c,obs_req);
+    h_text(acc_c,"requires readable_bytes(vm_obs_local_ptr,8);\nrequires disjoint_bytes(vm_frames+vm_depth*40,40,vm_obs_local_ptr,8);\nrequires disjoint_bytes(vm_obs_local_ptr,8,vm_local_memory+vm_local_top,slots*8);\n");
+    h_text(acc_c,"requires writable_bytes(vm_frames+vm_depth*40,40);\nrequires readable_bytes(vm_stack+(vm_sp-count*8),count*8);\nrequires writable_bytes(vm_local_memory+vm_local_top,slots*8);\nrequires disjoint_bytes(vm_stack+(vm_sp-count*8),count*8,vm_local_memory+vm_local_top,slots*8);\nrequires disjoint_bytes(vm_frames+vm_depth*40,40,vm_local_memory+vm_local_top,slots*8);\n");
+    h_text(acc_c,"modifies vm_depth,vm_sp,vm_pc,vm_local_base,vm_local_top,bytes(vm_frames+vm_depth*40,40),bytes(vm_local_memory+vm_local_top,slots*8);\nensures result==1;\nensures vm_depth==old(vm_depth)+1;\nensures vm_sp==old(vm_sp)-count*8;\nensures vm_pc==pc+16;\nensures vm_local_base==old(vm_local_top);\nensures vm_local_top==old(vm_local_top)+slots*8;\n");
+    h_text(acc_c,vp_enter_saved_fields("count"));
+    h_text(acc_c,obs_ptr_ens);
+    call_frame=h_replace(call_frame,"fn vm_enter_accepted(index,return_pc,pc,count,slots) {",h_cat(h_data(acc_c),"fn vm_enter_accepted(index,return_pc,pc,count,slots) {"));
+    call_frame=h_replace(call_frame,"    vm_install_call_frame(index,return_pc,count,slots);\n",
+        "    ghost let l0=0;\n    ghost let l1=0;\n    proof {\n        operand_frame_word_readable(vm_frames,vm_obs_frame);\n        operand_stack_read_slot(vm_stack,vm_obs_below);\n        l0=load64(vm_obs_local_ptr);\n        assert vm_depth*40>=0 && vm_depth*40<=40920;\n        vm_entry_frame_word_separate(vm_frames,40960,vm_depth*40,vm_stack,524288,vm_obs_below);\n        if !(vm_obs_frame+8>vm_depth*40) {\n            vm_frame_address_bounds(vm_frames);\n            vm_older_offset_separation(vm_frames,vm_obs_frame,vm_depth);\n        }\n    }\n    vm_install_call_frame(index,return_pc,count,slots);\n    proof {\n        l1=load64(vm_obs_local_ptr);\n        assert l1==l0;\n        vm_saved_record_separate_from_copy(vm_frames,vm_local_memory,vm_depth,vm_local_base,slots);\n        vm_stack_word_separate_from_locals_copy(vm_stack,vm_local_memory,vm_obs_below,vm_local_base,slots);\n        vm_older_offset_separate_from_copy(vm_frames,vm_local_memory,vm_obs_frame,vm_local_base,slots);\n    }\n");
+    call_frame=h_replace(call_frame,"    vm_sp=vm_sp-count*8;vm_depth=vm_depth+1;vm_pc=pc+16;return 1;\n",
+        "    proof {\n        ghost let l2=load64(vm_obs_local_ptr);\n        vm_word_eq_chain(l2,l1,l0);\n    }\n    vm_sp=vm_sp-count*8;vm_depth=vm_depth+1;vm_pc=pc+16;return 1;\n");
+
+    let shared_req=h_buffer();
+    h_text(shared_req,backing);h_text(shared_req,obs_req);
+    h_text(shared_req,vp_call_entry_metadata());
+    h_text(shared_req,"requires vm_sp>=0 && vm_sp<=524288 && (vm_sp&7)==0;\nrequires vm_local_top>=0 && vm_local_top<=8388608 && (vm_local_top&7)==0;\nrequires vm_local_base>=0 && vm_local_base<=vm_local_top && (vm_local_base&7)==0;\n");
+    h_text(shared_req,h_cat3("requires (",entry_count,h_cat3(">=0 && ",entry_count,h_cat3("<=",entry_slots,h_cat3(" && ",entry_slots,"<=4096 && ")))));
+    h_text(shared_req,h_cat3(entry_count,"*8<=vm_sp && vm_local_top+",h_cat3(entry_slots,"*8<=8388608 && (vm_depth==0 || vm_call_floor_available(vm_frames,vm_depth,vm_sp,",h_cat(entry_count,")));\n"))));
+    h_text(shared_req,h_cat3("requires ",entry_pc,"<=268435440;\nrequires vm_error==0 && vm_finished==0;\n"));
+    let body_req="requires output_size>=16 && output_size<=268435456 && (output_size&15)==0;\nrequires readable_bytes(output,output_size);\nrequires vm_fuel>=0 && vm_fuel<=1000000000000;\nrequires vm_steps>=0 && vm_steps<=0x7fffffffffffffff-vm_fuel;\n";
+
+    let mod=h_buffer();
+    h_text(mod,h_cat3("import \"",h_real("vm/proofs/call-body-return.flex"),"\";\n"));
+    h_text(mod,h_cat3("import \"",h_real("vm/proofs/call-floor-order.flex"),"\";\n"));
+    h_text(mod,h_cat3("import \"",h_real("vm/proofs/call-local-spans.flex"),"\";\n"));
+    h_text(mod,h_cat3("import \"",h_real("vm/proofs/call-frame-memory.flex"),"\";\n"));
+    h_text(mod,"\nglobal vm_obs_frame=0;\nglobal vm_obs_below=0;\nglobal vm_obs_local=0;\nglobal vm_obs_local_ptr=0;\n\n");
+    h_text(mod,call_locals);h_text(mod,"\n");
+    h_text(mod,call_frame);h_text(mod,"\n");
+    h_text(mod,"requires p==q;\nrequires readable_bytes(p,8);\nrequires readable_bytes(q,8);\nensures load64(p)==load64(q);\nlemma fn vm_same_word_eq(p,q) {}\n\n");
+    h_text(mod,"requires a==b && b>=c;\nensures a>=c;\nlemma fn vm_ge_eq_bridge(a,b,c) {}\n\n");
+    h_text(mod,"requires length>=8 && length<=32768;\nrequires step>=0 && step<=length-8;\nrequires disjoint_bytes(a,8,dest,length);\nensures disjoint_bytes(a,8,dest+step,8);\nlemma fn vm_copy_slot_separate_from_word(a,dest,length,step) {}\n\n");
+    h_text(mod,"requires depth>=1 && depth<1024;\nrequires writable_bytes(frames,40960);\nmodifies nothing;\nspec fn vm_call_floor_available(frames,depth,sp,arity) {\n    proof {call_frame_floor_readable(frames,depth);}\n    let floor=load64(frames+(depth-1)*40+24);\n    return floor>=0 && floor<=sp && arity*8<=sp-floor;\n}\n\n");
+    h_text(mod,"requires depth>=1 && depth<1024;\nrequires writable_bytes(frames,40960);\nmodifies nothing;\nspec fn vm_caller_saved_floor(frames,depth) {\n    proof {call_frame_floor_readable(frames,depth);}\n    return load64(frames+(depth-1)*40+24);\n}\n\n");
+    h_text(mod,"requires slots>=0 && slots<=4096;\nrequires top>=0 && top<=8388608 && top+slots*8<=8388608;\nrequires writable_bytes(locals,8388608);\nensures disjoint_bytes(locals+top,slots*8,0,0);\nlemma fn vm_local_window_geometry(locals,top,slots) {vm_call_destination_span(locals,top,slots);}\n\n");
+    h_text(mod,"requires sp>=0 && sp<=524288 && (sp&7)==0;\nrequires count>=0 && count<=4096 && count*8<=sp;\nensures ((sp-count*8)&7)==0;\nlemma fn vm_call_sp_aligned(sp,count) {}\n\n");
+    h_text(mod,"requires top>=0 && top<=8388608 && (top&7)==0;\nrequires slots>=0 && slots<=4096 && top+slots*8<=8388608;\nensures ((top+slots*8)&7)==0;\nlemma fn vm_call_top_aligned(top,slots) {}\n\n");
+    h_text(mod,"requires size_a>=40 && size_a<=40960;\nrequires size_b>=8 && size_b<=8388608;\nrequires off_a>=0 && off_a<=size_a-40;\nrequires off_b>=0 && off_b<=size_b-8;\nrequires disjoint_bytes(a,size_a,b,size_b);\nensures disjoint_bytes(a+off_a,40,b+off_b,8);\nlemma fn vm_entry_frame_word_separate(a,size_a,off_a,b,size_b,off_b) {}\n\n");
+    h_text(mod,"requires slots>=0 && slots<=4096;\nrequires top>=0 && top<=8388608 && top+slots*8<=8388608;\nrequires below>=0 && below<=524280;\nrequires disjoint_bytes(stack,524288,locals,8388608);\nensures disjoint_bytes(stack+below,8,locals+top,slots*8);\nlemma fn vm_stack_word_separate_from_locals_copy(stack,locals,below,top,slots) {assert slots*8>=0 && slots*8<=32768;assert top<=8388608-slots*8;}\n\n");
+    h_text(mod,"requires slots>=0 && slots<=4096;\nrequires top>=8 && top<=8388608 && top+slots*8<=8388608;\nrequires below>=0 && below<=top-8;\nrequires writable_bytes(locals,8388608);\nensures disjoint_bytes(locals+below,8,locals+top,slots*8);\nlemma fn vm_caller_local_separate_from_copy(locals,below,top,slots) {\n    assert slots*8>=0 && slots*8<=32768;\n    vm_local_slot_readable(locals,below);\n    vm_call_destination_span(locals,top,slots);\n    assert top-below>=8;\n    assert (locals+top)-(locals+below)==top-below;\n    assert (locals+top)-(locals+below)>=8;\n}\n\n");
+    h_text(mod,"requires old_d>=0 && old_d<1024 && next_d==old_d+1;\nrequires readable_bytes(frames,40960);\nensures readable_bytes(frames+(next_d-1)*40,32);\nensures load64(frames+(next_d-1)*40)==load64(frames+old_d*40);\nensures load64(frames+(next_d-1)*40+8)==load64(frames+old_d*40+8);\nensures load64(frames+(next_d-1)*40+16)==load64(frames+old_d*40+16);\nensures frame_saved_floor(frames,next_d)==load64(frames+old_d*40+24);\nlemma fn vm_entry_frame_saved_bridge(frames,old_d,next_d) {frame_top_permission(frames,next_d);assert (next_d-1)*40==old_d*40;}\n\n");
+    h_text(mod,backing);h_text(mod,obs_req);
+    h_text(mod,"requires vm_depth>=0 && vm_depth<1024;\nrequires slots>=0 && slots<=4096;\nrequires vm_local_top>=0 && vm_local_top<=8388608 && vm_local_top+slots*8<=8388608;\nmodifies vm_obs_local_ptr;\nensures result==0;\nensures readable_bytes(vm_obs_local_ptr,8);\nensures disjoint_bytes(vm_frames+vm_depth*40,40,vm_obs_local_ptr,8);\nensures disjoint_bytes(vm_obs_local_ptr,8,vm_local_memory+vm_local_top,slots*8);\nensures vm_obs_local>vm_local_top-8 || vm_obs_local_ptr==vm_local_memory+vm_obs_local;\nfn vm_select_obs_local_ptr(slots) {\n    proof {assert vm_depth*40>=0 && vm_depth*40<=40920;}\n    if vm_obs_local<=vm_local_top-8 {\n        vm_obs_local_ptr=vm_local_memory+vm_obs_local;\n        proof {\n            vm_local_slot_readable(vm_local_memory,vm_obs_local);\n            vm_entry_frame_word_separate(vm_frames,40960,vm_depth*40,vm_local_memory,8388608,vm_obs_local);\n            vm_caller_local_separate_from_copy(vm_local_memory,vm_obs_local,vm_local_top,slots);\n        }\n        return 0;\n    }\n    vm_obs_local_ptr=vm_stack+vm_obs_below;\n    proof {\n        operand_stack_read_slot(vm_stack,vm_obs_below);\n        vm_entry_frame_word_separate(vm_frames,40960,vm_depth*40,vm_stack,524288,vm_obs_below);\n        vm_stack_word_separate_from_locals_copy(vm_stack,vm_local_memory,vm_obs_below,vm_local_top,slots);\n    }\n    return 0;\n}\n\n");
+    h_text(mod,h_data(shared_req));
+    h_text(mod,"ensures result==1 && vm_error==0 && vm_finished==0;\nensures vm_depth==old(vm_depth)+1;\n");
+    h_text(mod,h_cat3("ensures vm_sp==old(vm_sp)-old(",entry_count,")*8;\nensures vm_sp>=0 && vm_sp<=524288 && (vm_sp&7)==0;\nensures vm_local_base==old(vm_local_top);\n"));
+    h_text(mod,h_cat3("ensures vm_local_top==old(vm_local_top)+old(",entry_slots,")*8;\nensures vm_local_base>=0 && vm_local_base<=vm_local_top && vm_local_top<=8388608;\nensures (vm_local_base&7)==0 && (vm_local_top&7)==0;\n"));
+    h_text(mod,h_cat3("ensures vm_pc==old(",entry_pc,")+16;\nensures load64(vm_frames+old(vm_depth)*40)==return_pc;\nensures load64(vm_frames+old(vm_depth)*40+8)==old(vm_local_base);\nensures load64(vm_frames+old(vm_depth)*40+16)==old(vm_local_top);\nensures load64(vm_frames+old(vm_depth)*40+24)==vm_sp;\n"));
+    h_text(mod,"ensures vm_obs_frame+8>old(vm_depth)*40 || load64(vm_frames+vm_obs_frame)==old(load64(vm_frames+vm_obs_frame));\nensures load64(vm_stack+vm_obs_below)==old(load64(vm_stack+vm_obs_below));\nensures vm_obs_local>old(vm_local_top)-8 || load64(vm_local_memory+vm_obs_local)==old(load64(vm_local_memory+vm_obs_local));\n");
+    h_text(mod,"fn enter_preserving_caller_state(index,return_pc) {\n    let old_top=vm_local_top;\n    let pc=load64(functions+index*32+16);\n    let slots=load64(output+pc+8);\n    vm_select_obs_local_ptr(slots);\n    ghost let l_entry=0;\n    ghost let l_ptr_entry=0;\n    proof {\n        let count=load64(functions+index*32+24);\n        if vm_depth {call_frame_floor_readable(vm_frames,vm_depth);}\n        vm_local_window_geometry(vm_local_memory,vm_local_top,slots);\n        vm_call_sp_aligned(vm_sp,count);\n        vm_call_top_aligned(vm_local_top,slots);\n        vm_local_slot_readable(vm_local_memory,vm_obs_local);\n        l_entry=load64(vm_local_memory+vm_obs_local);\n        l_ptr_entry=load64(vm_obs_local_ptr);\n        if vm_obs_local<=old_top-8 {\n            vm_same_word_eq(vm_local_memory+vm_obs_local,vm_obs_local_ptr);\n            assert l_entry==l_ptr_entry;\n        }\n    }\n    let ok=vm_enter(index,return_pc);\n    proof {\n        if vm_obs_local<=old_top-8 {\n            vm_local_slot_readable(vm_local_memory,vm_obs_local);\n            vm_same_word_eq(vm_local_memory+vm_obs_local,vm_obs_local_ptr);\n            ghost let l_after=load64(vm_local_memory+vm_obs_local);\n            ghost let l_ptr_after=load64(vm_obs_local_ptr);\n            vm_word_eq_chain(l_after,l_ptr_after,l_ptr_entry);\n            vm_word_eq_chain(l_after,l_ptr_entry,l_entry);\n        }\n    }\n    return ok;\n}\n\n");
+    h_text(mod,h_data(shared_req));h_text(mod,body_req);
+    h_text(mod,"ensures result==0;\nensures vm_fuel>=0 && vm_fuel<=old(vm_fuel);\nensures vm_sp>=0 && vm_sp<=524288 && (vm_sp&7)==0;\nensures vm_local_base>=0 && vm_local_base<=vm_local_top && vm_local_top<=8388608;\nensures (vm_local_base&7)==0 && (vm_local_top&7)==0;\nensures vm_depth==old(vm_depth)+1 || (vm_depth==old(vm_depth) && vm_error==0);\n");
+    h_text(mod,h_cat3("ensures vm_depth==old(vm_depth)+1 || (vm_pc==return_pc && vm_local_base==old(vm_local_base) && vm_local_top==old(vm_local_top) && vm_sp==old(vm_sp)-old(",entry_count,")*8 && vm_finished==(return_pc==-1));\n"));
+    h_text(mod,"ensures vm_depth==old(vm_depth) || vm_error!=0 || vm_fuel==0;\nensures vm_obs_frame+8>old(vm_depth)*40 || load64(vm_frames+vm_obs_frame)==old(load64(vm_frames+vm_obs_frame));\n");
+    h_text(mod,h_cat3("ensures vm_obs_below>old(vm_sp)-old(",entry_count,")*8-8 || load64(vm_stack+vm_obs_below)==old(load64(vm_stack+vm_obs_below));\n"));
+    h_text(mod,"ensures vm_obs_local>old(vm_local_top)-8 || load64(vm_local_memory+vm_obs_local)==old(load64(vm_local_memory+vm_obs_local));\n");
+    h_text(mod,"fn call_execute_and_return(index,return_pc) {\n    let old_depth=vm_depth;\n    let old_base=vm_local_base;\n    let old_top=vm_local_top;\n    let old_sp=vm_sp;\n    let arity=load64(functions+index*32+24);\n    ghost let f0=0;\n    ghost let b0=0;\n    ghost let l0=0;\n    proof {\n        operand_frame_word_readable(vm_frames,vm_obs_frame);\n        operand_stack_read_slot(vm_stack,vm_obs_below);\n        vm_local_slot_readable(vm_local_memory,vm_obs_local);\n        f0=load64(vm_frames+vm_obs_frame);\n        b0=load64(vm_stack+vm_obs_below);\n        l0=load64(vm_local_memory+vm_obs_local);\n    }\n    enter_preserving_caller_state(index,return_pc);\n    let callee_depth=vm_depth;\n    let callee_base=vm_local_base;\n    let callee_floor=vm_sp;\n    ghost let f1=0;\n    ghost let b1=0;\n    ghost let l1=0;\n    proof {\n        vm_entry_frame_saved_bridge(vm_frames,old_depth,callee_depth);\n        vm_same_base_guard(vm_obs_below,callee_floor,old_sp-arity*8);\n        vm_same_base_guard(vm_obs_local,callee_base,old_top);\n        f1=load64(vm_frames+vm_obs_frame);\n        b1=load64(vm_stack+vm_obs_below);\n        l1=load64(vm_local_memory+vm_obs_local);\n    }\n    vm_execute_callee_body(callee_depth,callee_base,return_pc,old_base,old_top,callee_floor,vm_obs_frame,vm_obs_below,vm_obs_local);\n    proof {\n        if vm_depth==old_depth {\n            vm_word_eq_chain(vm_sp,callee_floor,old_sp-arity*8);\n        }\n        if vm_obs_frame+8<=old_depth*40 {\n            ghost let f2=load64(vm_frames+vm_obs_frame);\n            vm_word_eq_chain(f2,f1,f0);\n        }\n        if vm_obs_below<=callee_floor-8 {\n            ghost let b2=load64(vm_stack+vm_obs_below);\n            vm_word_eq_chain(b2,b1,b0);\n        }\n        if vm_obs_local<=old_top-8 {\n            ghost let l2=load64(vm_local_memory+vm_obs_local);\n            vm_word_eq_chain(l2,l1,l0);\n        }\n    }\n    return 0;\n}\n\n");
+    let nested_req=h_replace(h_data(shared_req),"requires vm_depth>=0 && vm_depth<1024;","requires vm_depth>=1 && vm_depth<1024;");
+    nested_req=h_replace(nested_req,"(vm_depth==0 || vm_call_floor_available(vm_frames,vm_depth,vm_sp,load64(functions+index*32+24)))","vm_call_floor_available(vm_frames,vm_depth,vm_sp,load64(functions+index*32+24))");
+    h_text(mod,nested_req);h_text(mod,body_req);
+    h_text(mod,"ensures result==0;\nensures vm_depth==old(vm_depth)+1 || (vm_depth==old(vm_depth) && vm_error==0 && vm_sp>=old(vm_caller_saved_floor(vm_frames,vm_depth)));\n");
+    h_text(mod,"fn call_execute_and_return_caller_floor(index,return_pc) {\n    let old_depth=vm_depth;\n    let old_sp=vm_sp;\n    let arity=load64(functions+index*32+24);\n    ghost let caller_floor=0;\n    proof {\n        call_frame_floor_readable(vm_frames,vm_depth);\n        caller_floor=load64(vm_frames+(vm_depth-1)*40+24);\n        call_argument_accept_order(old_sp,caller_floor,arity);\n    }\n    let done=call_execute_and_return(index,return_pc);\n    proof {\n        if vm_depth==old_depth {\n            vm_ge_eq_bridge(vm_sp,old_sp-arity*8,caller_floor);\n        }\n    }\n    return done;\n}\n");
+    return h_data(mod);
+}
+
+fn vp_call_body_return_checks(callframe_source,copy_source) {
+    let timeout=h_timeout;h_timeout=600000;
+    let runtime_path=h_real("vm/runtime.flex");
+    let runtime_before=h_sha(runtime_path);
+    let runtime=h_read(runtime_path);
+    let local_head="                    else if op==3 || op==4 {\n";
+    let local_offset="                        let offset=vm_local_base+arg*8;\n";
+    let local_guard="                        if arg<0 || arg>4095 || offset+8>vm_local_top {vm_error=9;}\n";
+    let local_access="                        else {let address=vm_local_memory+offset;if op==3 {vm_acc=load64(address);}else {store64(address,vm_acc);}}\n";
+    let local_block=h_cat(local_head,h_cat3(local_offset,local_guard,local_access));
+    t_assert(h_has(runtime,local_block),"production runtime LOCAL_GET/LOCAL_SET offset guard no longer matches proof");
+
+    let local_harness="fn main() {\n    vm_local_memory=alloc(64); vm_local_base=16; vm_local_top=32; vm_acc=42;\n    local_prod(4,0); vm_acc=0; local_prod(3,0);\n    if vm_error || vm_acc!=42 {return 1;}\n    local_prod(3,2);\n    if vm_error!=9 {return 2;}\n    return 0;\n}\n";
+    let local_globals="global vm_local_memory=0; global vm_local_base=0; global vm_local_top=0; global vm_acc=0; global vm_error=0;\n";
+    let local_raw=h_cat(local_globals,h_cat3("fn local_prod(op,arg) {\n",h_cat3(local_offset,local_guard,local_access),"    return 0;\n}\n"));
+    let local_ann=h_cat(local_globals,"requires x>=0 && x<=8421368; requires c>=0 && c<=8388608; requires x+8<=c;\nensures x<=c-8 && x<=8388600;\nlemma fn vm_local_end_bound(x,c) {}\nrequires offset>=0 && offset<=8388600; requires writable_bytes(locals,8388608);\nensures writable_bytes(locals+offset,8);\nlemma fn vm_local_slot_writable(locals,offset) {}\nrequires op==3 || op==4; requires vm_error==0;\nrequires vm_local_base>=0 && vm_local_base<=vm_local_top && vm_local_top<=8388608;\nrequires (vm_local_base&7)==0 && (vm_local_top&7)==0;\nrequires writable_bytes(vm_local_memory,8388608);\nmodifies vm_acc,vm_error,bytes(vm_local_memory,8388608);\nensures vm_error==0 || vm_error==9;\nensures (vm_error==0)==(arg>=0 && arg<=4095 && vm_local_base+arg*8+8<=vm_local_top);\nfn local_prod(op,arg) {\n");
+    local_ann=h_cat(local_ann,h_cat(local_offset,local_guard));
+    local_ann=h_cat(local_ann,"    else {\n        proof {\n            assert arg*8>=0 && arg*8<=32760;\n            assert offset>=vm_local_base && offset<=8421368;\n            vm_local_end_bound(offset,vm_local_top);\n            vm_local_slot_writable(vm_local_memory,offset);\n        }\n        let address=vm_local_memory+offset;if op==3 {vm_acc=load64(address);}else {store64(address,vm_acc);}\n    }\n    return 0;\n}\n");
+    vp_check_capacity(local_ann,0,"Verified roots: 3/3",400000000,524287,131072);
+    t_native(h_cat(local_raw,local_harness),0,"");
+    let raw_sha=h_sha(t_binary);
+    t_native(h_cat(local_ann,local_harness),0,"");
+    t_assert(h_equal(raw_sha,h_sha(t_binary)),"LOCAL_GET/LOCAL_SET proof annotations changed production native code");
+
+    let composed=vp_call_execute_and_return(callframe_source,copy_source);
+    let p=vp_check_capacity(composed,0,"Verified roots: 110/110",400000000,524287,131072);
+    let report=h_out(p);
+    t_assert(h_has(report,"RESULT vm_callee_local_step\nPROVED:") &&
+        h_has(report,"RESULT vm_callee_step\nPROVED:") &&
+        h_has(report,"RESULT vm_execute_callee_body\nPROVED:") &&
+        h_has(report,"RESULT enter_preserving_caller_state\nPROVED:") &&
+        h_has(report,"RESULT call_execute_and_return\nPROVED:") &&
+        h_has(report,"RESULT call_execute_and_return_caller_floor\nPROVED:"),"intervening-bytecode call-and-return proof omitted a required root");
+    let root_at=h_find(report,"RESULT call_execute_and_return_caller_floor\nPROVED:");
+    let root_end=h_find(report+root_at+1,"\nRESULT ");
+    t_assert(root_at>=0 && root_end>0,"missing composed call-return closure");
+    let closure=h_slice(report+root_at,root_end+1);
+    t_assert(h_has(closure,"vm_copy_call_locals") && h_has(closure,"vm_instruction_outside") &&
+        h_has(closure,"vm_call_capacity") && h_has(closure,"vm_enter ") &&
+        h_has(closure,"vm_install_call_frame") && h_has(closure,"vm_enter_accepted") &&
+        h_has(closure,"vm_execute_callee_body") && h_has(closure,"vm_binary") &&
+        h_has(closure,"vm_push") && h_has(closure,"vm_pop_value") &&
+        h_has(closure,"vm_pop ") && h_has(closure,"vm_return"),"composed call-return closure omitted a production helper");
+
+    // Negative control 1: restoring the original 64-bit wrapping local guard must replay.
+    let wrap_mutant=h_cat(local_globals,"requires op==3 || op==4;\nrequires vm_error==0;\nrequires vm_local_base==8388608 && vm_local_top==8388608;\nrequires writable_bytes(vm_local_memory,8388608);\nmodifies vm_acc,vm_error,bytes(vm_local_memory,8388608);\nensures vm_error==0 || vm_error==9;\nfn vm_local_wrap_mutant(op,arg) {\n    let address=vm_local_memory+vm_local_base+arg*8;\n    if arg<0 || arg>4095 || address+8>vm_local_memory+vm_local_top {vm_error=9;return 0;}\n    if op==3 {vm_acc=load64(address);return 0;}\n    store64(address,vm_acc);\n    return 0;\n}\n");
+    p=vp_check_budget(wrap_mutant,1,"COUNTEREXAMPLE:",1000000000);
+    t_assert(h_has(h_out(p),"concrete replay:"),"64-bit wrapping local guard mutation did not replay");
+
+    // Negative control 2: corrupting a caller local slot must replay.
+    let corrupt_body=h_replace(h_cat3(local_offset,local_guard,local_access),"let address=vm_local_memory+offset;","let address=vm_local_memory+offset-8;");
+    let corrupt_mutant=h_cat(local_globals,h_cat3("requires op==4 && arg==0 && vm_acc==7 && vm_error==0;\nrequires vm_local_memory==4096 && vm_local_base==16 && vm_local_top==24 && observed_caller_local==8;\nrequires writable_bytes(vm_local_memory,8388608);\nrequires load64(vm_local_memory+observed_caller_local)==0;\nmodifies vm_acc,vm_error,bytes(vm_local_memory,8388608);\nensures load64(vm_local_memory+observed_caller_local)==old(load64(vm_local_memory+observed_caller_local));\nfn vm_local_caller_corrupt_mutant(op,arg,observed_caller_local) {\n",corrupt_body,"    return 0;\n}\n"));
+    p=vp_check_budget(corrupt_mutant,1,"COUNTEREXAMPLE: postcondition",1000000000);
+    t_assert(h_has(h_out(p),"concrete replay:"),"caller-local corruption mutation did not replay");
+
+    // Negative control 3: omitting the fuel decrement in production fetch/metering must replay.
+    let fetch=vp_vm_fetch_body(runtime);
+    t_assert(h_has(fetch,"vm_fuel=vm_fuel-1;"),"missing production fuel decrement in fetch body");
+    let no_fuel=h_replace(fetch,"vm_fuel=vm_fuel-1;","vm_fuel=vm_fuel;");
+    let fuel_mutant=h_cat3("global output=0;\nglobal output_size=0;\nglobal vm_pc=0;\nglobal vm_fuel=0;\nglobal vm_steps=0;\nglobal vm_acc=0;\nglobal vm_error=0;\nrequires output==4096 && output_size==16 && vm_pc==0 && vm_fuel==5 && vm_steps==0 && vm_error==0;\nrequires readable_bytes(output,16);\nrequires load64(output)==1 && load64(output+8)==42;\nmodifies vm_pc,vm_fuel,vm_steps,vm_acc,vm_error;\nensures (vm_fuel==old(vm_fuel)-1 && vm_steps==old(vm_steps)+1) || (vm_fuel==old(vm_fuel) && vm_steps==old(vm_steps) && vm_error!=0);\nfn vm_step_missing_fuel_decrement() {\n",no_fuel,"    if op==1 {vm_acc=arg;}\n    return 0;\n}\n");
+    p=vp_check_budget(fuel_mutant,1,"COUNTEREXAMPLE: postcondition",1000000000);
+    t_assert(h_has(h_out(p),"concrete replay:"),"missing fuel decrement mutation did not replay");
+
+    t_assert(h_equal(runtime_before,h_sha(runtime_path)),"runtime proof controls modified vm/runtime.flex");
     h_timeout=timeout;
     return 0;
 }
@@ -5734,6 +6021,7 @@ fn suite(compiler) {
     vp_operand_mutant(operand_proof,operand_source,"floor=load64(vm_frames+(vm_depth-1)*40+24);", "floor=0;", "ignoring saved frame floor","operand_pop_frame_empty");
     vp_operand_mutant(operand_proof,operand_source,"*40+24", "*40+16", "reading the wrong saved frame field","operand_pop_frame_empty");
     vp_operand_result_mutant(operand_source);
+    vp_operand_invariant_checks(operand_source);
     t_assert(h_equal(operand_before,h_sha(operand)),"operand mutation checks changed the real source");
     let frame=h_real("vm/frame-state.flex");let frame_before=h_sha(frame);let frame_proof=h_read("vm/proofs/frame-state.flex");
     // This bundle checks twelve roots and their dependencies. Keep each
@@ -5818,6 +6106,7 @@ fn suite(compiler) {
     vp_call_local_copy_checks(copy_source);
     vp_accepted_entry_contents_checks(callframe_source,copy_source);
     vp_entry_observed_locals_checks(callframe_source,copy_source);
+    vp_call_body_return_checks(callframe_source,copy_source);
     let copy_contract="requires count>=0 && count<=slots && slots<=4096;";
     t_assert(h_has(copy_source,copy_contract),"missing production copy contract");
     let empty_copy=h_replace(copy_source,copy_contract,h_cat("requires count==0 && slots==0 && destination==0;\n",copy_contract));

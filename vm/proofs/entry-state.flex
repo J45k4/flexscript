@@ -55,7 +55,7 @@ fn entry_accepted_from_initialized(index,return_pc,pc,count,slots,local_length) 
 
 // The selected-span premises of the accepted entry stage, derived from the
 // initialized guest buffers and the bounded call geometry by the checked
-// span lemmas. The entry root below consumes these conclusions.
+// span lemmas. The entry root below consumes these conclusions inside proof.
 requires writable_bytes(vm_stack,524288);
 requires writable_bytes(vm_local_memory,8388608);
 requires writable_bytes(vm_frames,40960);
@@ -74,27 +74,23 @@ ensures writable_bytes(vm_local_memory+vm_local_top,local_length);
 ensures disjoint_bytes(vm_stack+(vm_sp-count*8),count*8,vm_local_memory+vm_local_top,local_length);
 ensures writable_bytes(vm_frames+vm_depth*40,40);
 ensures disjoint_bytes(vm_frames+vm_depth*40,40,vm_local_memory+vm_local_top,local_length);
-fn entry_selected_spans_from_initialized(count,slots,local_length) {
-    proof {
-        assert count >= 0;
-        assert count <= slots;
-        assert slots <= 4096;
-        assert count*8 <= vm_sp;
-        assert vm_local_top+local_length <= 8388608;
-        vm_call_argument_span(vm_stack,vm_sp,count);
-        vm_call_destination_span(vm_local_memory,vm_local_top,slots);
-        vm_call_spans_separated(vm_stack,vm_local_memory,vm_sp,vm_local_top,count,slots);
-        call_frame_record_writable(vm_frames,vm_depth);
-        vm_saved_record_separate_from_copy(vm_frames,vm_local_memory,vm_depth,vm_local_top,slots);
-    }
-    return 0;
+lemma fn entry_selected_spans_from_initialized(count,slots,local_length) {
+    assert count >= 0;
+    assert count <= slots;
+    assert slots <= 4096;
+    assert count*8 <= vm_sp;
+    assert vm_local_top+local_length <= 8388608;
+    vm_call_argument_span(vm_stack,vm_sp,count);
+    vm_call_destination_span(vm_local_memory,vm_local_top,slots);
+    vm_call_spans_separated(vm_stack,vm_local_memory,vm_sp,vm_local_top,count,slots);
+    call_frame_record_writable(vm_frames,vm_depth);
+    vm_saved_record_separate_from_copy(vm_frames,vm_local_memory,vm_depth,vm_local_top,slots);
 }
 
-// The first complete call entry on the initialized state. The count and slot
-// values are the production function-record loads; the accepted stage runs
-// with the selected spans stated in its checked contract's exact form, which
-// the derivation root above establishes from the initialized buffers. The
-// record's values are premises; parser establishment remains open.
+// The first complete call entry on the initialized state. Every selected-span
+// premise of the accepted stage is derived inside proof from the initialized
+// backing buffers with no selected-span assumptions at this boundary. The
+// record's values remain premises pending parser establishment.
 requires writable_bytes(vm_stack,524288);
 requires writable_bytes(vm_local_memory,8388608);
 requires writable_bytes(vm_frames,40960);
@@ -113,13 +109,7 @@ requires count == load64(functions+index*32+24);
 requires slots == load64(output+load64(functions+index*32+16)+8);
 requires count >= 0 && count <= slots && slots <= 4096 && count*8 <= vm_sp;
 requires vm_local_top+slots*8 <= 8388608;
-requires readable_bytes(vm_stack+(vm_sp-count*8),count*8);
-requires writable_bytes(vm_local_memory+vm_local_top,slots*8);
-requires disjoint_bytes(vm_stack+(vm_sp-count*8),count*8,vm_local_memory+vm_local_top,slots*8);
-requires writable_bytes(vm_frames+vm_depth*40,40);
-requires disjoint_bytes(vm_frames+vm_depth*40,40,vm_local_memory+vm_local_top,slots*8);
 requires load64(functions+index*32+16) <= 268435440;
-modifies vm_error,vm_depth,vm_sp,vm_local_base,vm_local_top,vm_pc,bytes(vm_frames+vm_depth*40,40),bytes(vm_local_memory+vm_local_top,slots*8);
 ensures result == 1 && vm_error == old(vm_error);
 ensures vm_depth == old(vm_depth)+1;
 ensures vm_sp == old(vm_sp)-count*8;
@@ -127,6 +117,7 @@ ensures vm_local_base == old(vm_local_top);
 ensures vm_local_top == old(vm_local_top)+slots*8;
 ensures vm_pc == old(load64(functions+index*32+16))+16;
 fn enter_from_initialized_state(index,return_pc,count,slots) {
+    proof {entry_selected_spans_from_initialized(count,slots,slots*8);}
     return entry_accepted_from_initialized(
         index,return_pc,
         load64(functions+index*32+16),count,slots,slots*8);
