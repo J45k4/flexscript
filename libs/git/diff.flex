@@ -525,53 +525,110 @@ fn gd_emit_stat_footer(out_buf, files_changed, stat2) {
     return 0;
 }
 
-// Diff index vs working tree (git diff)
+// Diff index vs working tree (git diff) — uses parallel native lstat across threads!
 fn git_diff_worktree(repo, opts, out_buf) {
     let entries = git_index_read(repo);
     if !entries { return -1; }
+    let n = g_vec_len(entries);
     let wt = git_repo_work_tree(repo);
-    let ob = g_buf_new(4096);
-    let nb = g_buf_new(4096);
+
+    // Parallel lstat across worker threads (skips 99.9%+ clean entries in native code!)
+    let wt_dirty = g_raw_alloc(n + 16);
+    if n >= 256 && gn_init() {
+        let nthreads = 8;
+        if n >= 4096 { nthreads = 12; }
+        let ths = g_alloc(nthreads * 8);
+        let descs = g_alloc(nthreads * 64);
+        let wt_len = g_strlen(wt);
+        let chunk = (n + nthreads - 1) / nthreads;
+        let t = 0;
+        while t < nthreads {
+            let lo = t * chunk;
+            let hi = lo + chunk;
+            if hi > n { hi = n; }
+            if lo < hi {
+                let d = descs + t * 64;
+                store64(d + 0, load64(entries));
+                store64(d + 8, lo);
+                store64(d + 16, hi);
+                store64(d + 24, wt);
+                store64(d + 32, wt_len);
+                store64(d + 40, wt_dirty);
+                store64(ths + t * 8, gn_thread_start(gn_k_lstat_worker, d));
+            } else {
+                store64(ths + t * 8, 0);
+            }
+            t = t + 1;
+        }
+        t = 0;
+        while t < nthreads {
+            let h = load64(ths + t * 8);
+            if h { gn_thread_join(h); }
+            t = t + 1;
+        }
+    } else if n > 0 && gn_init() {
+        let d = g_alloc(64);
+        store64(d + 0, load64(entries));
+        store64(d + 8, 0);
+        store64(d + 16, n);
+        store64(d + 24, wt);
+        store64(d + 32, g_strlen(wt));
+        store64(d + 40, wt_dirty);
+        native_call1(gn_k_lstat_worker, d);
+    } else {
+        let i = 0;
+        while i < n { store8(wt_dirty + i, 1); i = i + 1; }
+    }
+
+    let ob = 0;
+    let nb = 0;
     let stat2 = g_alloc(16);
     store64(stat2, 0); store64(stat2 + 8, 0);
     let changed = 0;
 
     let i = 0;
-    while i < g_vec_len(entries) {
-        let e = g_vec_get(entries, i);
-        if git_idx_entry_stage(e) == 0 {
-            let dirty = git_wt_entry_dirty(repo, e);
-            if dirty > 0 {
-                let path = git_idx_entry_path(e);
-                let old_mode = git_idx_entry_mode(e);
-                let old_oid = git_idx_entry_oid(e);
-                gd_read_blob_buf(repo, old_oid, ob);
-                g_buf_clear(nb);
-                let new_mode = 0;
-                let new_oid = 0;
-                if dirty == 1 {
-                    let abs = g_path_join(wt, path);
-                    let m_p = g_alloc(8);
-                    new_oid = g_alloc(24);
-                    git_wt_hash_file(repo, abs, 0, m_p, new_oid, 0);
-                    new_mode = load64(m_p);
-                    if (new_mode & 61440) == 40960 {
-                        let lnk = g_readlink(abs);
-                        if lnk { g_buf_puts(nb, lnk); }
-                    } else {
-                        g_read_file(abs, nb);
+    while i < n {
+        let code = load8(wt_dirty + i);
+        if code != 0 {
+            let e = g_vec_get(entries, i);
+            if git_idx_entry_stage(e) == 0 {
+                let dirty = 0;
+                if code == 2 { dirty = 2; }
+                else if code == 3 { dirty = 1; }
+                else { dirty = git_wt_entry_dirty(repo, e); }
+                if dirty > 0 {
+                    if !ob { ob = g_buf_new(4096); nb = g_buf_new(4096); }
+                    let path = git_idx_entry_path(e);
+                    let old_mode = git_idx_entry_mode(e);
+                    let old_oid = git_idx_entry_oid(e);
+                    gd_read_blob_buf(repo, old_oid, ob);
+                    g_buf_clear(nb);
+                    let new_mode = 0;
+                    let new_oid = 0;
+                    if dirty == 1 {
+                        let abs = g_path_join(wt, path);
+                        let m_p = g_alloc(8);
+                        new_oid = g_alloc(24);
+                        git_wt_hash_file(repo, abs, 0, m_p, new_oid, 0);
+                        new_mode = load64(m_p);
+                        if (new_mode & 61440) == 40960 {
+                            let lnk = g_readlink(abs);
+                            if lnk { g_buf_puts(nb, lnk); }
+                        } else {
+                            g_read_file(abs, nb);
+                        }
                     }
+                    git_diff_format_file(path, old_mode, old_oid, g_buf_data(ob), g_buf_len(ob),
+                        new_mode, new_oid, g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+                    changed = changed + 1;
                 }
-                git_diff_format_file(path, old_mode, old_oid, g_buf_data(ob), g_buf_len(ob),
-                    new_mode, new_oid, g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
-                changed = changed + 1;
             }
         }
         i = i + 1;
     }
     if opts == 2 { gd_emit_stat_footer(out_buf, changed, stat2); }
-    g_buf_free(ob);
-    g_buf_free(nb);
+    g_raw_free(wt_dirty, n + 16);
+    if ob { g_buf_free(ob); g_buf_free(nb); }
     g_vec_free(entries);
     return 0;
 }
@@ -632,9 +689,15 @@ fn git_diff_flat_lists(repo, fa, fb, opts, out_buf) {
 
 // Diff HEAD (or tree_a_oid) vs index (git diff --cached)
 fn git_diff_cached(repo, base_tree_oid, opts, out_buf) {
-    let fa = git_tree_flatten_sorted(repo, base_tree_oid);
     let entries = git_index_read(repo);
-    if !entries { g_vec_free(fa); return -1; }
+    if !entries { return -1; }
+    // Fast path: if TREE cache-tree root matches base_tree_oid and no conflicts, zero diffs in O(1)!
+    let ct_root = load64(repo + 48);
+    if base_tree_oid && ct_root && g_oid_eq(ct_root, base_tree_oid) && !git_index_has_conflicts(entries) {
+        g_vec_free(entries);
+        return 0;
+    }
+    let fa = git_tree_flatten_sorted(repo, base_tree_oid);
     let fb = g_vec_new(g_vec_len(entries) + 4);
     let i = 0;
     while i < g_vec_len(entries) {

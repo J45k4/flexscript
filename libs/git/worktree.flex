@@ -669,58 +669,224 @@ fn git_wt_status(repo) {
 
     g_raw_free(wt_dirty, n + 16);
 
-    // 4. Native fast untracked walk (skips all tracked files in native O(log N) & prunes untracked dirs!)
-    let rules = git_ignore_load(repo);
+    // 4. Native fast untracked walk (work-stealing 8-thread parallel walk for large repos!)
+    // Skip loading .gitignore completely when there are zero untracked candidates!
     let untracked = g_vec_new(32);
-    if n > 0 && gn_init() {
+    if n >= 2048 && gn_init() {
+        // Phase A: Depth-2 seed walk on main thread collects ~300-500 independent tracked subtrees!
         let d_sc = g_raw_alloc(524288);
-        let c_buf = g_raw_alloc(262144);
-        let gi_buf = g_raw_alloc(65536);
-        let wd = g_alloc(80);
+        let c_buf = g_raw_alloc(131072);
+        let gi_buf = g_raw_alloc(32768);
+        let j_buf = g_raw_alloc(262144);
+        let wd = g_alloc(112);
         store64(wd + 0, wt);
         store64(wd + 8, load64(entries));
         store64(wd + 16, n);
         store64(wd + 24, d_sc);
         store64(wd + 32, c_buf);
-        store64(wd + 40, 262144);
+        store64(wd + 40, 131072);
         store64(wd + 48, 0);
         store64(wd + 56, gi_buf);
-        store64(wd + 64, 65536);
+        store64(wd + 64, 32768);
         store64(wd + 72, 0);
+        store64(wd + 80, 2); // stop_depth = 2
+        store64(wd + 88, j_buf);
+        store64(wd + 96, 262144);
+        store64(wd + 104, 0);
         native_call1(gn_k_walk_untracked, wd);
 
-        let gi_len = load64(wd + 72);
-        let gpos = 0;
-        while gpos < gi_len {
-            let dir_rel = gi_buf + gpos;
-            let dlen = g_strlen(dir_rel);
-            git_ignore_add_file(rules, g_path_join(g_path_join(wt, dir_rel), ".gitignore"), dir_rel);
-            gpos = gpos + dlen + 1;
+        let jlen = load64(wd + 104);
+        let jobs = g_vec_new(512);
+        let jpos = 0;
+        while jpos < jlen {
+            let jp = j_buf + jpos;
+            let jl = g_strlen(jp);
+            g_vec_push(jobs, jp);
+            jpos = jpos + jl + 1;
         }
 
-        let clen = load64(wd + 48);
-        let cpos = 0;
-        while cpos < clen {
-            let ctype = load8(c_buf + cpos);
-            let cpath = c_buf + cpos + 1;
-            let plen = g_strlen(cpath);
-            if ctype == 1 {
-                if !git_ignore_is_ignored(rules, cpath, 0) {
-                    g_vec_push(untracked, g_strdup(cpath));
-                }
-            } else if ctype == 2 {
-                if !git_ignore_is_ignored(rules, cpath, 1) {
-                    gw_walk_dir_ex(wt, g_strdup(cpath), rules, untracked, entries, 0);
-                }
+        // Phase B: 8-thread dynamic work-stealing walk across all tracked subtrees!
+        let nw = 8;
+        let nj = g_vec_len(jobs);
+        if nj < nw { nw = nj; }
+        let next_job = g_alloc(8);
+        store64(next_job, 0);
+        let w_dent = 0;
+        let w_cand = 0;
+        let w_gi = 0;
+        let w_descs = 0;
+        let w_ths = 0;
+        if nw > 0 {
+            w_dent = g_raw_alloc(nw * 491520);
+            w_cand = g_raw_alloc(nw * 131072);
+            w_gi = g_raw_alloc(nw * 32768);
+            w_descs = g_alloc(nw * 104);
+            w_ths = g_alloc(nw * 8);
+            let t = 0;
+            while t < nw {
+                let d = w_descs + t * 104;
+                store64(d + 0, wt);
+                store64(d + 8, load64(entries));
+                store64(d + 16, n);
+                store64(d + 24, w_dent + t * 491520);
+                store64(d + 32, w_cand + t * 131072);
+                store64(d + 40, 131072);
+                store64(d + 48, 0);
+                store64(d + 56, w_gi + t * 32768);
+                store64(d + 64, 32768);
+                store64(d + 72, 0);
+                store64(d + 80, load64(jobs));
+                store64(d + 88, nj);
+                store64(d + 96, next_job);
+                store64(w_ths + t * 8, gn_thread_start(gn_k_walk_worker, d));
+                t = t + 1;
             }
-            cpos = cpos + 1 + plen + 1;
+            t = 0;
+            while t < nw {
+                let h = load64(w_ths + t * 8);
+                if h { gn_thread_join(h); }
+                t = t + 1;
+            }
+        }
+
+        let total_cand = load64(wd + 48);
+        let t = 0;
+        while t < nw {
+            total_cand = total_cand + load64(w_descs + t * 104 + 48);
+            t = t + 1;
+        }
+
+        if total_cand > 0 {
+            let rules = git_ignore_load(repo);
+            // Add .gitignore files from seed walk + all workers
+            let gi_len = load64(wd + 72);
+            let gpos = 0;
+            while gpos < gi_len {
+                let dir_rel = gi_buf + gpos;
+                let dlen = g_strlen(dir_rel);
+                git_ignore_add_file(rules, g_path_join(g_path_join(wt, dir_rel), ".gitignore"), dir_rel);
+                gpos = gpos + dlen + 1;
+            }
+            t = 0;
+            while t < nw {
+                let d = w_descs + t * 104;
+                let wgb = load64(d + 56);
+                let wgl = load64(d + 72);
+                gpos = 0;
+                while gpos < wgl {
+                    let dir_rel = wgb + gpos;
+                    let dlen = g_strlen(dir_rel);
+                    git_ignore_add_file(rules, g_path_join(g_path_join(wt, dir_rel), ".gitignore"), dir_rel);
+                    gpos = gpos + dlen + 1;
+                }
+                t = t + 1;
+            }
+
+            // Filter candidates from seed walk + all workers
+            let clen = load64(wd + 48);
+            let cpos = 0;
+            while cpos < clen {
+                let ctype = load8(c_buf + cpos);
+                let cpath = c_buf + cpos + 1;
+                let plen = g_strlen(cpath);
+                if ctype == 1 {
+                    if !git_ignore_is_ignored(rules, cpath, 0) { g_vec_push(untracked, g_strdup(cpath)); }
+                } else if ctype == 2 {
+                    if !git_ignore_is_ignored(rules, cpath, 1) { gw_walk_dir_ex(wt, g_strdup(cpath), rules, untracked, entries, 0); }
+                }
+                cpos = cpos + 1 + plen + 1;
+            }
+            t = 0;
+            while t < nw {
+                let d = w_descs + t * 104;
+                let wcb = load64(d + 32);
+                let wcl = load64(d + 48);
+                cpos = 0;
+                while cpos < wcl {
+                    let ctype = load8(wcb + cpos);
+                    let cpath = wcb + cpos + 1;
+                    let plen = g_strlen(cpath);
+                    if ctype == 1 {
+                        if !git_ignore_is_ignored(rules, cpath, 0) { g_vec_push(untracked, g_strdup(cpath)); }
+                    } else if ctype == 2 {
+                        if !git_ignore_is_ignored(rules, cpath, 1) { gw_walk_dir_ex(wt, g_strdup(cpath), rules, untracked, entries, 0); }
+                    }
+                    cpos = cpos + 1 + plen + 1;
+                }
+                t = t + 1;
+            }
+            g_vec_free(rules);
+        }
+
+        if nw > 0 {
+            g_raw_free(w_dent, nw * 491520);
+            g_raw_free(w_cand, nw * 131072);
+            g_raw_free(w_gi, nw * 32768);
+        }
+        g_vec_free(jobs);
+        g_raw_free(d_sc, 524288);
+        g_raw_free(c_buf, 131072);
+        g_raw_free(gi_buf, 32768);
+        g_raw_free(j_buf, 262144);
+    } else if n > 0 && gn_init() {
+        let d_sc = g_raw_alloc(524288);
+        let c_buf = g_raw_alloc(1048576);
+        let gi_buf = g_raw_alloc(262144);
+        let wd = g_alloc(112);
+        store64(wd + 0, wt);
+        store64(wd + 8, load64(entries));
+        store64(wd + 16, n);
+        store64(wd + 24, d_sc);
+        store64(wd + 32, c_buf);
+        store64(wd + 40, 1048576);
+        store64(wd + 48, 0);
+        store64(wd + 56, gi_buf);
+        store64(wd + 64, 262144);
+        store64(wd + 72, 0);
+        store64(wd + 80, 0); // stop_depth = 0 (full walk)
+        store64(wd + 88, 0);
+        store64(wd + 96, 0);
+        store64(wd + 104, 0);
+        native_call1(gn_k_walk_untracked, wd);
+
+        let clen = load64(wd + 48);
+        if clen > 0 {
+            let rules = git_ignore_load(repo);
+            let gi_len = load64(wd + 72);
+            let gpos = 0;
+            while gpos < gi_len {
+                let dir_rel = gi_buf + gpos;
+                let dlen = g_strlen(dir_rel);
+                git_ignore_add_file(rules, g_path_join(g_path_join(wt, dir_rel), ".gitignore"), dir_rel);
+                gpos = gpos + dlen + 1;
+            }
+
+            let cpos = 0;
+            while cpos < clen {
+                let ctype = load8(c_buf + cpos);
+                let cpath = c_buf + cpos + 1;
+                let plen = g_strlen(cpath);
+                if ctype == 1 {
+                    if !git_ignore_is_ignored(rules, cpath, 0) {
+                        g_vec_push(untracked, g_strdup(cpath));
+                    }
+                } else if ctype == 2 {
+                    if !git_ignore_is_ignored(rules, cpath, 1) {
+                        gw_walk_dir_ex(wt, g_strdup(cpath), rules, untracked, entries, 0);
+                    }
+                }
+                cpos = cpos + 1 + plen + 1;
+            }
+            g_vec_free(rules);
         }
 
         g_raw_free(d_sc, 524288);
-        g_raw_free(c_buf, 262144);
-        g_raw_free(gi_buf, 65536);
+        g_raw_free(c_buf, 1048576);
+        g_raw_free(gi_buf, 262144);
     } else {
+        let rules = git_ignore_load(repo);
         gw_walk_dir_ex(wt, "", rules, untracked, entries, 0);
+        g_vec_free(rules);
     }
     i = 0;
     while i < g_vec_len(untracked) {
@@ -733,7 +899,6 @@ fn git_wt_status(repo) {
     }
 
     g_vec_free(untracked);
-    g_vec_free(rules);
     if head_flat { g_vec_free(head_flat); }
     g_vec_free(entries);
 
@@ -753,6 +918,14 @@ fn git_wt_status(repo) {
 fn git_wt_materialize_entry(repo, rel_path, mode, oid20, out_st) {
     let wt = git_repo_work_tree(repo);
     let abs = g_path_join(wt, rel_path);
+
+    // Gitlink (submodule): empty directory on disk, not a blob object!
+    if (mode & 61440) == 57344 {
+        if g_mkdir_p(abs, 493) < 0 { return g_set_err("cannot create submodule directory"); }
+        if out_st { g_lstat(abs, out_st); }
+        return 0;
+    }
+
     g_mkdir_p(g_path_dirname(abs), 493);
 
     let buf = g_buf_new(4096);
@@ -780,11 +953,215 @@ fn git_wt_materialize_entry(repo, rel_path, mode, oid20, out_st) {
     return 0;
 }
 
+// Fast relative mkdir: tries single mkdir(wt/rel) first (1 syscall in 99% of sorted paths!),
+// only creates intermediate components inside wt/ on ENOENT (never touches parent prefixes above wt!).
+fn gw_mkdir_rel(wt, wt_len, rel_dir, rel_len, path_buf) {
+    g_memcpy(path_buf, wt, wt_len);
+    store8(path_buf + wt_len, 47);
+    g_memcpy(path_buf + wt_len + 1, rel_dir, rel_len);
+    let total = wt_len + 1 + rel_len;
+    store8(path_buf + total, 0);
+    let r = syscall(83, path_buf, 493, 0, 0, 0, 0);
+    if r == 0 || r == -17 { return 0; }
+    let i = wt_len + 1;
+    while i < total {
+        if load8(path_buf + i) == 47 {
+            store8(path_buf + i, 0);
+            syscall(83, path_buf, 493, 0, 0, 0, 0);
+            store8(path_buf + i, 47);
+        }
+        i = i + 1;
+    }
+    return syscall(83, path_buf, 493, 0, 0, 0, 0);
+}
+
+fn gw_checkout_tree_parallel(repo, wt, target_flat, new_entries, best_pd) {
+    let n = g_vec_len(target_flat);
+    let wt_len = g_strlen(wt);
+    // 1. Pre-create all unique parent directories in one sorted pass (1 syscall/dir!)
+    let dir_buf = g_alloc(4096);
+    let last_dir = "";
+    let last_dlen = 0;
+    let i = 0;
+    while i < n {
+        let path = load64(g_vec_get(target_flat, i) + 8);
+        let plen = g_strlen(path);
+        let slash = plen - 1;
+        while slash >= 0 && load8(path + slash) != 47 { slash = slash - 1; }
+        if slash > 0 {
+            if slash != last_dlen || g_memcmp(path, last_dir, slash) != 0 {
+                gw_mkdir_rel(wt, wt_len, path, slash, dir_buf);
+                last_dir = path;
+                last_dlen = slash;
+            }
+        }
+        i = i + 1;
+    }
+
+    // 2. Pre-allocate all n index entries in one contiguous slab
+    let slab = g_alloc(n * 128);
+    i = 0;
+    while i < n {
+        let tf = g_vec_get(target_flat, i);
+        let mode = load64(tf);
+        let path = load64(tf + 8);
+        let oid = load64(tf + 16);
+        let e = slab + i * 128;
+        g_memset(e, 0, 128);
+        store64(e + 48, mode);
+        g_oid_copy(e + 104, oid);
+        store64(e + 80, e + 104);
+        let nlen = g_strlen(path);
+        let fl = nlen;
+        if fl > 4095 { fl = 4095; }
+        store64(e + 88, fl);
+        store64(e + 96, path);
+        g_vec_push(new_entries, e);
+        i = i + 1;
+    }
+
+    // 3. Fan out direct-from-pack inflate + OFS_DELTA + write + fstat across 12 kernel threads
+    // in waves of 4,096 files, releasing mmap'd packfile PTEs via madvise(MADV_DONTNEED) after
+    // each wave so peak RSS stays <100 MiB even on 288+ MiB packfiles (without evicting page cache)!
+    gz_init_tables();
+    let tabs = g_alloc(64);
+    store64(tabs + 0, gz_len_base);
+    store64(tabs + 8, gz_len_extra);
+    store64(tabs + 16, gz_dist_base);
+    store64(tabs + 24, gz_dist_extra);
+    store64(tabs + 32, gz_clen_order);
+    store64(tabs + 40, gn_k_adler32);
+    store64(tabs + 48, 1);
+
+    let nthreads = 12;
+    if n < 1024 { nthreads = 8; }
+    if n < 256 { nthreads = 4; }
+    let sc_per = 1335296;
+    let scratch_all = g_raw_alloc(nthreads * sc_per);
+    let ths = g_alloc(nthreads * 8);
+    let descs = g_alloc(nthreads * 144);
+    let idx_data = load64(best_pd);
+    let idx_n = load64(best_pd + 40);
+    let pack_data = load64(best_pd + 16);
+    let pack_sz = load64(best_pd + 24);
+    let pack_aligned = (pack_sz / 4096) * 4096;
+
+    // Release pack pages touched during tree flattening before starting waves
+    if pack_aligned >= 4096 { syscall(28, pack_data, pack_aligned, 4, 0, 0, 0); }
+
+    let wave_sz = 4096;
+    let w_lo = 0;
+    while w_lo < n {
+        let w_hi = w_lo + wave_sz;
+        if w_hi > n { w_hi = n; }
+        let wn = w_hi - w_lo;
+        let chunk = (wn + nthreads - 1) / nthreads;
+        let t = 0;
+        while t < nthreads {
+            let lo = w_lo + t * chunk;
+            let hi = lo + chunk;
+            if hi > w_hi { hi = w_hi; }
+            if lo < hi {
+                let d = descs + t * 144;
+                store64(d + 0, load64(new_entries));
+                store64(d + 8, lo);
+                store64(d + 16, hi);
+                store64(d + 24, wt);
+                store64(d + 32, wt_len);
+                store64(d + 40, idx_data);
+                store64(d + 48, idx_n);
+                store64(d + 56, pack_data);
+                store64(d + 64, pack_sz);
+                store64(d + 72, scratch_all + t * sc_per);
+                store64(d + 80, gn_k_inflate_full);
+                store64(d + 88, gz_fixed_lit + 2688);
+                store64(d + 96, gz_fixed_lit);
+                store64(d + 104, gz_fixed_lit + 128);
+                store64(d + 112, gz_fixed_dist + 2688);
+                store64(d + 120, gz_fixed_dist);
+                store64(d + 128, gz_fixed_dist + 128);
+                store64(d + 136, tabs);
+                store64(ths + t * 8, gn_thread_start(gn_k_checkout_worker, d));
+            } else {
+                store64(ths + t * 8, 0);
+            }
+            t = t + 1;
+        }
+        t = 0;
+        while t < nthreads {
+            let h = load64(ths + t * 8);
+            if h { gn_thread_join(h); }
+            t = t + 1;
+        }
+        if pack_aligned >= 4096 { syscall(28, pack_data, pack_aligned, 4, 0, 0, 0); }
+        w_lo = w_hi;
+    }
+    g_raw_free(scratch_all, nthreads * sc_per);
+
+    // 4. Main-thread fallback for symlinks, gitlinks, blobs >512KiB, REF_DELTA, or secondary packs
+    let st = g_alloc(144);
+    i = 0;
+    while i < n {
+        let e = g_vec_get(new_entries, i);
+        if load64(e + 48) == 0 {
+            let tf = g_vec_get(target_flat, i);
+            let mode = load64(tf);
+            let path = load64(tf + 8);
+            let oid = load64(tf + 16);
+            if git_wt_materialize_entry(repo, path, mode, oid, st) < 0 { return -1; }
+            store64(e + 48, mode);
+            git_idx_entry_set_stat(e, st);
+        }
+        i = i + 1;
+    }
+    if pack_aligned >= 4096 { syscall(28, pack_data, pack_aligned, 4, 0, 0, 0); }
+    return 0;
+}
+
 fn git_wt_checkout_tree(repo, target_tree_oid20, force) {
     let old_entries = git_index_read(repo);
     if !old_entries { return -1; }
-    let target_flat = git_tree_flatten_sorted(repo, target_tree_oid20);
+    let target_flat = g_vec_new(256);
+    let ct_buf = g_buf_new(4096);
+    if git_index_flatten_tree_with_ct(repo, target_tree_oid20, target_flat, ct_buf) < 0 {
+        g_vec_free(old_entries); g_vec_free(target_flat); g_buf_free(ct_buf);
+        return -1;
+    }
+    let tn = g_vec_len(target_flat);
+    if tn > 1 {
+        let tmp = g_raw_alloc(tn * 8);
+        if tmp {
+            gw_sort_flat_range(load64(target_flat), 0, tn, tmp);
+            g_raw_free(tmp, tn * 8);
+        }
+    }
     let wt = git_repo_work_tree(repo);
+
+    // Fast 12-thread parallel checkout path for fresh/empty worktree (e.g. git clone)!
+    if g_vec_len(old_entries) == 0 && tn >= 64 && gn_init() {
+        let packs = git_repo_load_packs(repo);
+        let best_pd = 0;
+        let best_n = 0;
+        let pi = 0;
+        while pi < g_vec_len(packs) {
+            let pd = g_vec_get(packs, pi);
+            if load64(pd + 32) == 2 && load64(pd + 40) > best_n {
+                best_pd = pd;
+                best_n = load64(pd + 40);
+            }
+            pi = pi + 1;
+        }
+        if best_pd {
+            let new_entries = g_vec_new(tn + 8);
+            let rc = gw_checkout_tree_parallel(repo, wt, target_flat, new_entries, best_pd);
+            g_vec_free(old_entries); g_vec_free(target_flat);
+            if rc == 0 {
+                rc = git_index_write_ex(repo, new_entries, ct_buf);
+            }
+            g_vec_free(new_entries); g_buf_free(ct_buf);
+            return rc;
+        }
+    }
 
     if !force {
         let i = 0;
@@ -798,7 +1175,7 @@ fn git_wt_checkout_tree(repo, target_tree_oid20, force) {
                 will_change = 1;
             }
             if will_change && git_wt_entry_dirty(repo, e) == 1 {
-                g_vec_free(old_entries); g_vec_free(target_flat);
+                g_vec_free(old_entries); g_vec_free(target_flat); g_buf_free(ct_buf);
                 return g_set_err(g_strjoin2("local changes would be overwritten: ", path));
             }
             i = i + 1;
@@ -815,10 +1192,10 @@ fn git_wt_checkout_tree(repo, target_tree_oid20, force) {
         i = i + 1;
     }
 
-    let new_entries = g_vec_new(g_vec_len(target_flat) + 8);
+    let new_entries = g_vec_new(tn + 8);
     let st = g_alloc(144);
     i = 0;
-    while i < g_vec_len(target_flat) {
+    while i < tn {
         let tf = g_vec_get(target_flat, i);
         let mode = load64(tf);
         let path = load64(tf + 8);
@@ -837,7 +1214,7 @@ fn git_wt_checkout_tree(repo, target_tree_oid20, force) {
         }
         if need_write {
             if git_wt_materialize_entry(repo, path, mode, oid, st) < 0 {
-                g_vec_free(old_entries); g_vec_free(target_flat); g_vec_free(new_entries);
+                g_vec_free(old_entries); g_vec_free(target_flat); g_vec_free(new_entries); g_buf_free(ct_buf);
                 return -1;
             }
             let ne = git_idx_entry_new(path, mode, oid, 0);
@@ -847,8 +1224,8 @@ fn git_wt_checkout_tree(repo, target_tree_oid20, force) {
         i = i + 1;
     }
 
-    let rc = git_index_write(repo, new_entries);
-    g_vec_free(old_entries); g_vec_free(target_flat); g_vec_free(new_entries);
+    let rc = git_index_write_ex(repo, new_entries, ct_buf);
+    g_vec_free(old_entries); g_vec_free(target_flat); g_vec_free(new_entries); g_buf_free(ct_buf);
     return rc;
 }
 

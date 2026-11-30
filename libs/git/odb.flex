@@ -339,6 +339,10 @@ fn git_ls_tree_stream(repo, tree_oid20, prefix, plen, recursive, name_only, out_
                     }
                     g_buf_append(out_buf, data + n0, nlen);
                     g_buf_push(out_buf, 10);
+                    if g_buf_len(out_buf) >= 245760 {
+                        g_write_all(1, g_buf_data(out_buf), g_buf_len(out_buf));
+                        g_buf_clear(out_buf);
+                    }
                 }
             }
         }

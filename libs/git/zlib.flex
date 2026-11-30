@@ -407,6 +407,47 @@ fn gz_inflate_dynamic(br, out_buf, lit_ht, dist_ht, clen_ht, lens_buf) {
     return gz_inflate_codes(br, lit_ht, dist_ht, out_buf);
 }
 
+// Direct zero-copy native inflate into caller-owned buffer `dst_ptr` (capacity `dst_cap`).
+// Returns 0 on success, 1 if dst_cap too small or native unavailable, -1 on corrupt stream.
+fn g_zlib_inflate_to_ptr(src, src_len, dst_ptr, dst_cap, out_len_p, out_consumed_p, out_expect_adler_p) {
+    gz_init_tables();
+    if src_len < 6 { return -1; }
+    if !gn_init() { return 1; }
+
+    let tabs = gz_inf_tabs;
+    store64(tabs + 0, gz_len_base);
+    store64(tabs + 8, gz_len_extra);
+    store64(tabs + 16, gz_dist_base);
+    store64(tabs + 24, gz_dist_extra);
+    store64(tabs + 32, gz_clen_order);
+    store64(tabs + 40, gn_k_adler32);
+    if out_expect_adler_p { store64(tabs + 48, 0); } else { store64(tabs + 48, 1); }
+
+    let d = gz_inf_desc;
+    store64(d + 0, src);
+    store64(d + 8, src_len);
+    store64(d + 16, dst_ptr);
+    store64(d + 24, dst_cap);
+    store64(d + 56, gz_inf_scratch);
+    store64(d + 64, gz_fixed_lit + 2688);
+    store64(d + 72, gz_fixed_lit);
+    store64(d + 80, gz_fixed_lit + 128);
+    store64(d + 88, gz_fixed_dist + 2688);
+    store64(d + 96, gz_fixed_dist);
+    store64(d + 104, gz_fixed_dist + 128);
+    store64(d + 112, tabs);
+
+    let rc = native_call1(gn_k_inflate_full, d);
+    if rc == 0 {
+        if out_len_p { store64(out_len_p, load64(d + 32)); }
+        if out_consumed_p { store64(out_consumed_p, load64(d + 40)); }
+        if out_expect_adler_p { store64(out_expect_adler_p, load64(d + 48)); }
+        return 0;
+    }
+    if rc == 1 { return 1; }
+    return -1;
+}
+
 // Extended inflate: if out_expect_adler_ptr != 0, skips synchronous Adler-32 verification
 // and stores expected Adler-32 in *out_expect_adler_ptr (for parallel pack verification).
 fn g_zlib_inflate_ex(src, src_len, out_buf, out_consumed_ptr, out_expect_adler_ptr) {
@@ -438,7 +479,7 @@ fn g_zlib_inflate_ex(src, src_len, out_buf, out_consumed_ptr, out_expect_adler_p
         store64(d + 112, tabs);
 
         let tries = 0;
-        while tries < 6 {
+        while tries < 14 {
             let cap = load64(out_buf + 16);
             if cap < 4096 { g_buf_reserve(out_buf, 4096); cap = load64(out_buf + 16); }
             store64(d + 16, g_buf_data(out_buf));

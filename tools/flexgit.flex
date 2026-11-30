@@ -919,20 +919,32 @@ fn cmd_ls_remote(argc, argv, i) {
 fn cmd_clone(argc, argv, i) {
     let bare = 0;
     let branch = 0;
+    let depth = 0;
+    let single_branch = 0;
+    let no_single_branch = 0;
     let url = 0;
     let dir = 0;
     while i < argc {
         let a = load64(argv + i * 8);
         if g_streq(a, "--bare") { bare = 1; }
-        else if (g_streq(a, "-b") || g_streq(a, "--branch")) && i + 1 < argc {
+        else if g_streq(a, "--single-branch") { single_branch = 1; no_single_branch = 0; }
+        else if g_streq(a, "--no-single-branch") { no_single_branch = 1; single_branch = 0; }
+        else if g_streq(a, "--depth") && i + 1 < argc {
+            i = i + 1; depth = g_str_to_i64(load64(argv + i * 8));
+        } else if g_starts_with(a, "--depth=") {
+            depth = g_str_to_i64(a + 8);
+        } else if (g_streq(a, "-b") || g_streq(a, "--branch")) && i + 1 < argc {
             i = i + 1; branch = load64(argv + i * 8);
+        } else if g_starts_with(a, "--branch=") {
+            branch = a + 9;
         } else if load8(a) != 45 {
             if !url { url = a; } else if !dir { dir = a; }
         }
         i = i + 1;
     }
     if !url { return cli_die("clone requires a repository URL"); }
-    let repo = git_clone(url, dir, bare, branch);
+    if depth > 0 && !no_single_branch { single_branch = 1; }
+    let repo = git_clone_ex(url, dir, bare, branch, depth, single_branch);
     if !repo { return cli_die(g_get_err()); }
     return 0;
 }
@@ -941,8 +953,19 @@ fn cmd_fetch(argc, argv, i) {
     let repo = cli_open_repo();
     if !repo { return 128; }
     let rem = "origin";
-    if i < argc { rem = load64(argv + i * 8); }
-    if git_fetch(repo, rem, 0, 0) < 0 { return cli_die(g_get_err()); }
+    let depth = 0;
+    while i < argc {
+        let a = load64(argv + i * 8);
+        if g_streq(a, "--depth") && i + 1 < argc {
+            i = i + 1; depth = g_str_to_i64(load64(argv + i * 8));
+        } else if g_starts_with(a, "--depth=") {
+            depth = g_str_to_i64(a + 8);
+        } else if load8(a) != 45 {
+            rem = a;
+        }
+        i = i + 1;
+    }
+    if git_fetch_ex(repo, rem, depth, depth > 0, 0, 0, 0) < 0 { return cli_die(g_get_err()); }
     return 0;
 }
 
@@ -997,6 +1020,38 @@ fn cmd_hash_object(argc, argv, i) {
     let otype = git_type_from_name(tname);
     if otype <= 0 { return cli_die("invalid object type"); }
 
+    let oid = g_alloc(24);
+    if !use_stdin && fpath && !write_obj {
+        // Streaming bounded-RAM hash-object for files of ANY size (<3 MiB RSS even on multi-GiB files!)
+        let fd = syscall(2, fpath, 0, 0, 0, 0, 0);
+        if fd < 0 { return cli_die("cannot read file"); }
+        let st = g_alloc(144);
+        if syscall(5, fd, st, 0, 0, 0, 0) == 0 && (g_stat_mode(st) & 61440) == 32768 {
+            let fsz = g_stat_size(st);
+            let ctx = g_alloc(128);
+            g_sha1_init(ctx);
+            let hdr = g_strjoin3(tname, " ", g_i64_to_str(fsz));
+            g_sha1_update(ctx, hdr, g_strlen(hdr) + 1);
+            let cbuf = g_raw_alloc(262144);
+            let ok = 1;
+            let done = 0;
+            while !done && ok {
+                let n = syscall(0, fd, cbuf, 262144, 0, 0, 0);
+                if n == -4 { n = 0; }
+                else if n < 0 { ok = 0; }
+                else if n == 0 { done = 1; }
+                else { g_sha1_update(ctx, cbuf, n); }
+            }
+            g_raw_free(cbuf, 262144);
+            syscall(3, fd, 0, 0, 0, 0, 0);
+            if !ok { return cli_die("cannot read file"); }
+            g_sha1_final(ctx, oid);
+            g_println(g_oid_hex_alloc(oid));
+            return 0;
+        }
+        syscall(3, fd, 0, 0, 0, 0, 0);
+    }
+
     let data = 0;
     let dlen = 0;
     let mm_ptr = 0;
@@ -1022,7 +1077,6 @@ fn cmd_hash_object(argc, argv, i) {
         return cli_die("hash-object requires --stdin or a file");
     }
 
-    let oid = g_alloc(24);
     if write_obj {
         let repo = cli_open_repo();
         if !repo {
@@ -1116,7 +1170,7 @@ fn cmd_ls_tree(argc, argv, i) {
     if git_rev_parse(repo, rev, oid) < 0 || git_peel_to_type(repo, oid, 2, oid) < 0 {
         return cli_die(g_get_err());
     }
-    let out = g_buf_new(65536);
+    let out = g_buf_new(262144);
     let rc = git_ls_tree_stream(repo, oid, "", 0, rec_flag, name_only, out, 0);
     if rc == 0 && g_buf_len(out) > 0 { g_write_all(1, g_buf_data(out), g_buf_len(out)); }
     g_buf_free(out);
@@ -1136,7 +1190,7 @@ fn cmd_ls_files(argc, argv, i) {
     let entries = git_index_read(repo);
     if !entries { return cli_die(g_get_err()); }
     let n = g_vec_len(entries);
-    let out = g_buf_new(n * 48 + 4096);
+    let out = g_buf_new(262144);
     let k = 0;
     while k < n {
         let e = g_vec_get(entries, k);
@@ -1150,6 +1204,10 @@ fn cmd_ls_files(argc, argv, i) {
         }
         g_buf_puts(out, git_idx_entry_path(e));
         g_buf_push(out, 10);
+        if g_buf_len(out) >= 245760 {
+            g_write_all(1, g_buf_data(out), g_buf_len(out));
+            g_buf_clear(out);
+        }
         k = k + 1;
     }
     if g_buf_len(out) > 0 { g_write_all(1, g_buf_data(out), g_buf_len(out)); }
@@ -1308,16 +1366,11 @@ fn cmd_index_pack(argc, argv, i) {
     if !repo { return 128; }
     if i >= argc { return cli_die("index-pack requires a packfile path"); }
     let path = load64(argv + i * 8);
-    let sz_p = g_alloc(8);
-    let mm = gp_mmap_ro(path, sz_p);
     let psha = g_alloc(24);
-    let rc = -1;
-    if mm {
-        rc = git_pack_index_and_install(repo, mm, load64(sz_p), psha);
-        syscall(11, mm, load64(sz_p), 0, 0, 0, 0);
-    } else {
+    let rc = git_pack_index_file(repo, path, 0, psha);
+    if rc < 0 {
         let pbuf = g_buf_new(65536);
-        if g_read_file(path, pbuf) < 0 { g_buf_free(pbuf); return cli_die("cannot read packfile"); }
+        if g_read_file(path, pbuf) < 0 { g_buf_free(pbuf); return cli_die(g_get_err()); }
         rc = git_pack_index_and_install(repo, g_buf_data(pbuf), g_buf_len(pbuf), psha);
         g_buf_free(pbuf);
     }
