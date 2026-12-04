@@ -33,14 +33,19 @@ alpha, and pass 2 uses the depth variant. Applications submit transparent draws
 in their chosen order.
 
 `render_mesh(device,stride,attributes,count)` accepts up to 16 vertex attributes.
-Each descriptor is six 64-bit words: location, component count, GL scalar type,
-normalized, byte offset, integer-input flag. Integer shader inputs use
-`glVertexAttribIPointer`; floating inputs use `glVertexAttribPointer`.
+`render_colored_mesh(device)` (`vec3 position`, normalized `u8x4 rgba`, stride 16)
+and `render_shaded_mesh(device)` (adding `vec3 normal`, stride 28) construct the
+two standard vertex layouts directly. Each descriptor is six 64-bit words:
+location, component count, GL scalar type, normalized, byte offset,
+integer-input flag. Integer shader inputs use `glVertexAttribIPointer`; floating
+inputs use `glVertexAttribPointer`.
 `render_mesh_upload(mesh,data,vertex_count,usage)` uploads interleaved vertices.
-`render_mesh_draw(mesh,material,pass,first,count)` bounds-checks the range and
-rejects a material from another device. The initial mesh API draws triangle
-lists; index buffers, instance submission and automatic scene sorting are future
-extensions. `render_array`, `render_buffer`, `render_upload`, `render_layout` and
+`render_mesh_draw(mesh,material,pass,first,count)` draws triangle lists (`mode=4`),
+and `render_mesh_draw_mode(mesh,material,pass,mode,first,count)` draws arbitrary
+GL primitive modes (`0..6`), bounds-checking the range and rejecting materials
+from another device. `render_clear_color(device,r,g,b,a)` clears color buffer 0
+and `render_finish(device,do_swap)` swaps or finishes offscreen draws (`glFinish`).
+`render_array`, `render_buffer`, `render_upload`, `render_layout` and
 `render_draw` provide the same primitives for existing retained-scene adapters.
 
 `render_packed_mesh(device)` creates the 36-byte layout used by DrivePuppy's
@@ -91,6 +96,21 @@ The center and half-extents are in millimetres. The forward vector points
 toward increasing clip Z. The application selects its light direction,
 shadow extents and any texel snapping.
 
+`libs/render/orbit.flex` provides orthonormal 72-byte camera bases
+(`render_basis_orthonormalize`, `render_basis_roll`, `render_basis_angles`,
+`render_basis_align_normal`, `render_basis_rotate`, `render_basis_standard_view`,
+and `render_orbit_eye`), `render_unproject_ray` / `render_ray_point` matching
+`render_camera` for both perspective and orthographic projections, and 3D picking
+helpers (`render_ray_plane_hit` and `render_ray_segment_hit`).
+
+`libs/render/studio.flex` supplies `render_studio_material(device)` (three-point
+studio lighting with material IDs, rigid-part motion uniforms, selection
+highlight, and depth-biased/point-sprite overlays `lineOverlay` `1..6`),
+`render_studio_bind_camera`, and `render_studio_draw_overlay`.
+
+`libs/render/capture.flex` supplies `render_write_png_rgba` and
+`render_capture_png` for swap-free OpenGL RGB PNG readback with optional
+HiDPI integer box-averaging downsampling.
 
 ## Shared effects and provenance
 

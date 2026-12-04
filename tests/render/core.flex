@@ -78,6 +78,34 @@ fn rt_device(directory) {
     render_close(attached);rt(gui_gl_current(external),"Renderer leaves caller-owned window alive");gui_close(external);
     external=gui_gl_open("Stale renderer context",64,64,GUI_HIDDEN,4,5,0);attached=render_attach(external);gui_close(external);
     let replacement=render_open("Replacement context",64,64,GUI_HIDDEN);rt(!render_live(attached),"Window generation prevents stale renderer reuse");render_close(attached);rt(render_live(replacement),"Closing stale renderer preserves replacement");render_close(replacement);
+
+    let sdev=render_open("Studio capture test",128,96,GUI_HIDDEN);rt(sdev,"Studio test device opened");
+    let smat=render_studio_material(sdev);rt(smat,"Studio PBR-lite shader compiled");
+    let cmesh=render_colored_mesh(sdev);let smesh=render_shaded_mesh(sdev);
+    rt(cmesh && smesh,"Standard colored and shaded meshes created");
+    let sverts=gui__zero(alloc(84),84);
+    render_float(sverts,-20,1000);render_float(sverts+4,-20,1000);render_float(sverts+8,0,1000);store8(sverts+12,80);store8(sverts+13,180);store8(sverts+14,140);store8(sverts+15,255);render_float(sverts+24,1,1);
+    render_float(sverts+28,20,1000);render_float(sverts+32,-20,1000);render_float(sverts+36,0,1000);store8(sverts+40,80);store8(sverts+41,180);store8(sverts+42,140);store8(sverts+43,255);render_float(sverts+52,1,1);
+    render_float(sverts+56,0,1000);render_float(sverts+60,20,1000);render_float(sverts+64,0,1000);store8(sverts+68,80);store8(sverts+69,180);store8(sverts+70,140);store8(sverts+71,255);render_float(sverts+80,1,1);
+    rt(render_mesh_upload(smesh,sverts,3,0x88e4),"Shaded triangle uploaded");
+    syscall(11,sverts,84,0,0,0,0);
+    let sbasis=alloc(72);let seye=demo_vector(0,0,0);let starget=demo_vector(0,0,0);let scam=alloc(64);
+    rt(render_basis_standard_view(sbasis,0),"Front standard view basis");
+    rt(render_orbit_eye(seye,starget,sbasis,100),"Orbit eye from standard basis");
+    let sup=demo_vector(load64(sbasis+24),load64(sbasis+32),load64(sbasis+40));
+    rt(render_camera(scam,seye,starget,sup,128,96,1900000,1,300),"Studio test camera");
+    rt(render_begin(sdev,0,128,96) && render_clear_color(sdev,20,29,33,255),"Clear color");
+    rt(render_studio_bind_camera(smat,scam,seye,sbasis,0,100,25,0,0,0),"Studio camera uniforms");
+    rt(render_mesh_draw_mode(smesh,smat,0,4,0,3),"Draw shaded triangle by mode");
+    rt(render_studio_draw_overlay(sdev,smat,smesh,0,4,0,0),"Zero-count overlay draw succeeds");
+    rt(render_finish(sdev,0),"Swap-free glFinish");
+    let png_path=h_join(directory,"studio-capture.png");let dims=alloc(16);
+    rt(render_capture_png(sdev,png_path,1600,1200,dims) && load64(dims)>0 && load64(dims+8)>0,"Framebuffer captured to PNG");
+    let png_data=h_read(png_path);
+    rt(h_file_size>64 && load8(png_data)==137 && load8(png_data+1)==80 && load8(png_data+2)==78 && load8(png_data+3)==71 && load8(png_data+12)==73 && load8(png_data+13)==72 && load8(png_data+14)==68 && load8(png_data+15)==82,"Captured file has valid PNG header");
+    syscall(11,sbasis,72,0,0,0,0);syscall(11,scam,64,0,0,0,0);syscall(11,dims,16,0,0,0,0);
+    render_mesh_close(cmesh);render_mesh_close(smesh);render_material_close(smat);render_close(sdev);
+
     syscall(11,lit,n*3,0,0,0,0);syscall(11,shadow,n*3,0,0,0,0);syscall(11,moved,n*3,0,0,0,0);gui_quit();return 0;
 }
 fn main(argc,argv) {
@@ -87,18 +115,39 @@ fn main(argc,argv) {
     rt(render_camera(matrix,eye,target,up,800,600,1000000,100,10000),"Camera matrix construction");
     rt(gui__u32(matrix+48)==0 && gui__u32(matrix+52)==0 && gui__u32(matrix+60)==render_f32(5,1),"Target projects to screen center with positive clip W");
     rt(!render_camera(matrix,eye,eye,up,800,600,1000000,100,10000),"Degenerate camera rejected");
-    let basis=gui__zero(alloc(72),72);
-    store64(basis,1000000);store64(basis+32,1000000);store64(basis+64,1000000);
-    rt(render_orthographic_view(matrix,demo_vector(500,-1000,3000),basis,5000,2000,10000),"Orthographic transform");
+    let ortho_basis=gui__zero(alloc(72),72);
+    store64(ortho_basis,1000000);store64(ortho_basis+32,1000000);store64(ortho_basis+64,1000000);
+    rt(render_orthographic_view(matrix,demo_vector(500,-1000,3000),ortho_basis,5000,2000,10000),"Orthographic transform");
     rt(gui__u32(matrix)==render_f32(1,5) && gui__u32(matrix+20)==render_f32(1,2) &&
        gui__u32(matrix+48)==render_f32(-1,10) && gui__u32(matrix+52)==render_f32(1,2),
        "Orthographic scale and translation");
-    rt(!render_orthographic_view(matrix,eye,basis,0,2000,10000),"Invalid orthographic extent rejected");
+    rt(!render_orthographic_view(matrix,eye,ortho_basis,0,2000,10000),"Invalid orthographic extent rejected");
     let packed=alloc(36*36);
     rt(render_packed_box(packed,0,0,0,0,2000,1000,1000,0xf1e2d3c4)==36,"Packed box emits twelve triangles");
     rt(gui__u32(packed)==render_f32(-1,1) && gui__u32(packed+4)==render_f32(1,2) &&
        gui__u32(packed+16)==render_f32(1,1) && gui__u32(packed+32)==0xf1e2d3c4,
        "Packed attributes match the documented layout");
+    syscall(11,ortho_basis,72,0,0,0,0);syscall(11,packed,36*36,0,0,0,0);
+    let basis=alloc(72);rt(render_basis_angles(basis,45000,35264,0),"Isometric basis");
+    rt(render_basis_rotate(basis,10000,-5000),"Basis orbit rotate");
+    rt(render_basis_align_normal(basis,demo_vector(0,0,1000000000)),"Basis align normal");
+    let r_orig=alloc(24);let r_dir=alloc(24);
+    rt(render_unproject_ray(r_orig,r_dir,eye,target,up,0,801,601,1000000,5000,0,400,300),"Unproject perspective center ray");
+    rt(load64(r_dir+16)<0 && render__abs(load64(r_dir))<1000 && render__abs(load64(r_dir+8))<1000,"Center ray points along -Z");
+    let p_u=alloc(8);let p_v=alloc(8);let p_t=alloc(8);
+    rt(render_ray_plane_hit(r_orig,r_dir,2,0,0,p_u,p_v,p_t) && render__abs(load64(p_u))<1000 && render__abs(load64(p_v))<1000,"Ray hits XY plane near origin");
+    let ortho_orig=alloc(24);let ortho_dir=alloc(24);
+    rt(render_unproject_ray(ortho_orig,ortho_dir,eye,target,up,0,801,601,1900000,5000,1,450,300),"Unproject orthographic offset ray");
+    rt(render__abs(load64(ortho_dir))<1000 && load64(ortho_orig)>0,"Orthographic ray is parallel with shifted origin");
+    let ndir=alloc(24);rt(render__normalize_1e9(ndir,r_dir),"Normalize ray direction");
+    let sa=alloc(24);let sb=alloc(24);let hit=alloc(40);
+    store64(sa,-10000000);store64(sa+8,0);store64(sa+16,0);
+    store64(sb,10000000);store64(sb+8,0);store64(sb+16,0);
+    rt(render_ray_segment_hit(sa,sb,r_orig,ndir,8,601,5,0,hit) && load64(hit+8)>0,"Segment ray hit near center");
+    syscall(11,basis,72,0,0,0,0);syscall(11,r_orig,24,0,0,0,0);syscall(11,r_dir,24,0,0,0,0);
+    syscall(11,ortho_orig,24,0,0,0,0);syscall(11,ortho_dir,24,0,0,0,0);syscall(11,ndir,24,0,0,0,0);
+    syscall(11,sa,24,0,0,0,0);syscall(11,sb,24,0,0,0,0);syscall(11,hit,40,0,0,0,0);
+    syscall(11,p_u,8,0,0,0,0);syscall(11,p_v,8,0,0,0,0);syscall(11,p_t,8,0,0,0,0);
     let gpu=0;let i=1;while i<argc {if h_equal(load64(argv+i*8),"--gpu") {gpu=1;}i=i+1;}
     if gpu {rt_device(b_option(argc,argv,"--shaders","build/render"));}
     h_print(1,h_cat(h_int(rt_checks)," renderer checks passed\n"));return 0;

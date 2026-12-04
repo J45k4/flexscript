@@ -62,14 +62,37 @@ fn render_mesh(d,stride,attributes,count) {
     if !buffer || !render_layout(d,vao,buffer,stride,attributes,count) {render_delete(d,3,vao);if buffer {render_delete(d,2,buffer);}return 0;}
     let m=gui__zero(alloc(48),48);store64(m,d);store64(m+8,vao);store64(m+16,buffer);store64(m+24,stride);return m;
 }
+fn render_colored_mesh(d) {
+    let attrs=gui__zero(alloc(96),96);
+    store64(attrs+8,3);store64(attrs+16,0x1406);
+    store64(attrs+48,1);store64(attrs+56,4);store64(attrs+64,0x1401);
+    store64(attrs+72,1);store64(attrs+80,12);
+    let m=render_mesh(d,16,attrs,2);
+    syscall(11,attrs,96,0,0,0,0);
+    return m;
+}
+fn render_shaded_mesh(d) {
+    let attrs=gui__zero(alloc(144),144);
+    store64(attrs+8,3);store64(attrs+16,0x1406);
+    store64(attrs+48,1);store64(attrs+56,4);store64(attrs+64,0x1401);
+    store64(attrs+72,1);store64(attrs+80,12);
+    store64(attrs+96,2);store64(attrs+104,3);store64(attrs+112,0x1406);
+    store64(attrs+128,16);
+    let m=render_mesh(d,28,attrs,3);
+    syscall(11,attrs,144,0,0,0,0);
+    return m;
+}
 fn render_mesh_upload(mesh,data,vertices,usage) {
     if !mesh || !load64(mesh+8) || vertices<0 || vertices>134217728/load64(mesh+24) || (vertices && !data) {return gui__fail("Invalid mesh upload");}
     if !render_upload(load64(mesh),load64(mesh+16),0x8892,vertices*load64(mesh+24),data,usage) {return 0;}
     store64(mesh+32,vertices);return 1;
 }
+fn render_mesh_draw_mode(mesh,material,pass,mode,first,count) {
+    if !mesh || !material || load64(mesh)!=load64(material) || mode<0 || mode>6 || first<0 || count<0 || first>load64(mesh+32) || count>load64(mesh+32)-first {return gui__fail("Invalid mesh draw range or material device");}
+    if !render_material_bind(material,pass) {return 0;}return render_draw(load64(mesh),load64(mesh+8),mode,first,count);
+}
 fn render_mesh_draw(mesh,material,pass,first,count) {
-    if !mesh || !material || load64(mesh)!=load64(material) || first<0 || count<0 || first>load64(mesh+32) || count>load64(mesh+32)-first {return gui__fail("Invalid mesh draw range or material device");}
-    if !render_material_bind(material,pass) {return 0;}return render_draw(load64(mesh),load64(mesh+8),4,first,count);
+    return render_mesh_draw_mode(mesh,material,pass,4,first,count);
 }
 fn render_mesh_close(mesh) {
     if !mesh || !load64(mesh+8) {return 1;}render_delete(load64(mesh),3,load64(mesh+8));render_delete(load64(mesh),2,load64(mesh+16));store64(mesh+8,0);return 1;
@@ -103,6 +126,21 @@ fn render_begin(d,target,width,height) {
     let fbo=0;if target {if load64(target)!=d || !load64(target+16) {return gui__fail("Invalid render target");}fbo=load64(target+16);width=load64(target+24);height=load64(target+32);}
     render_gl(d,"glBindFramebuffer",0x8d40,fbo,0,0,0,0);render_gl(d,"glViewport",0,0,width,height,0,0);
     render_gl(d,"glDepthMask",1,0,0,0,0,0);render_gl(d,"glClear",0x4100,0,0,0,0,0);return 1;
+}
+fn render_clear_color(d,r,g,b,a) {
+    if !render_live(d) {return 0;}
+    let clear=alloc(16);
+    render_float(clear,r,255);render_float(clear+4,g,255);
+    render_float(clear+8,b,255);render_float(clear+12,a,255);
+    let ok=render_gl(d,"glClearBufferfv",0x1800,0,clear,0,0,0);
+    syscall(11,clear,16,0,0,0,0);
+    return ok || 1;
+}
+fn render_finish(d,do_swap) {
+    if !render_live(d) {return 0;}
+    if do_swap {return gui_gl_swap(load64(d));}
+    render_gl(d,"glFinish",0,0,0,0,0,0);
+    return 1;
 }
 fn render_target_close(t) {
     if !t || !load64(t+16) {return 1;}render_delete(load64(t),5,load64(t+16));render_delete(load64(t),4,load64(t+8));store64(t+16,0);store64(t+8,0);return 1;
