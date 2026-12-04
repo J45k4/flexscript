@@ -177,3 +177,39 @@ fn render_capture_png(d,path,max_w,max_h,out_dims) {
     syscall(11,buf,bytes,0,0,0,0);
     return ok;
 }
+
+fn render__append_u64(buf,pos,value) {
+    let digits=buf+40;let n=0;
+    if value==0 {store8(buf+pos,48);return pos+1;}
+    while value>0 && n<20 {store8(digits+n,48+(value%10));value=value/10;n=n+1;}
+    while n>0 {n=n-1;store8(buf+pos,load8(digits+n));pos=pos+1;}
+    return pos;
+}
+
+fn render_capture_ppm(d,path) {
+    if !path || !render_live(d) {return gui__fail("Invalid PPM capture target");}
+    let window=load64(d);
+    let pw=gui_pixel_width(window);let ph=gui_pixel_height(window);
+    if pw<1 || ph<1 || pw>8192 || ph>8192 {return gui__fail("Invalid framebuffer dimensions");}
+    let bytes=pw*ph*3;let hdr=alloc(64);let p=0;
+    store8(hdr+p,80);p=p+1;store8(hdr+p,54);p=p+1;store8(hdr+p,10);p=p+1;
+    p=render__append_u64(hdr,p,pw);store8(hdr+p,32);p=p+1;
+    p=render__append_u64(hdr,p,ph);store8(hdr+p,10);p=p+1;
+    store8(hdr+p,50);p=p+1;store8(hdr+p,53);p=p+1;store8(hdr+p,53);p=p+1;store8(hdr+p,10);p=p+1;
+    let total=p+bytes;let out=alloc(total);
+    if out<=0 {syscall(11,hdr,64,0,0,0,0);return gui__fail("Cannot allocate PPM capture buffer");}
+    bytes_copy(out,hdr,p);syscall(11,hdr,64,0,0,0,0);
+    let pixels=out+p;
+    if !render_read_rgb8(d,0,0,pw,ph,pixels,bytes) {syscall(11,out,total,0,0,0,0);return 0;}
+    let stride=pw*3;let row=alloc(stride);
+    if row<=0 {syscall(11,out,total,0,0,0,0);return gui__fail("Cannot allocate PPM row buffer");}
+    let y=0;while y<ph/2 {
+        let top=pixels+y*stride;let bot=pixels+(ph-y-1)*stride;
+        bytes_copy(row,top,stride);bytes_copy(top,bot,stride);bytes_copy(bot,row,stride);y=y+1;
+    }
+    syscall(11,row,stride,0,0,0,0);
+    let ok=render__write_file(path,out,total);
+    syscall(11,out,total,0,0,0,0);
+    if !ok {return gui__fail("Cannot write PPM capture file");}
+    return 1;
+}

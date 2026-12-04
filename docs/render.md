@@ -10,7 +10,8 @@ remain in Setaworld in this first extraction.
 
 `render_open(title,width,height,flags)` owns a native OpenGL 4.5 window.
 `render_attach(gui_window)` uses an existing window and leaves it alive on
-`render_close(device)`. Programs, vertex buffers/arrays and depth targets created
+`render_close(device)`. `render_window(device)` returns the live GUI window handle.
+Programs, vertex buffers/arrays, textures and depth targets created
 through the renderer are tracked and released before the context. Close is
 idempotent. A device remains a tombstone after closing so stale API calls can
 return an error; callers should retain/reuse devices rather than repeatedly
@@ -28,9 +29,12 @@ Caller-owned windows retain their normal GUI generation checks.
 `render_depth_variant(material,vertex_source,fragment_source)` supplies a matching
 depth pass; custom vertex deformation can be shared between variants. Compilation
 errors leave the renderer usable. `render_material_state(material,alpha,cull)`
-sets straight-alpha blending and back-face culling. Pass 0 is opaque, pass 1 is
-alpha, and pass 2 uses the depth variant. Applications submit transparent draws
-in their chosen order.
+sets straight-alpha blending and back-face culling. `render_material_depth(material,test,write)`
+configures depth testing and depth writing (both enabled by default). Pass 0 is
+opaque, pass 1 is alpha, and pass 2 uses the depth variant. Applications submit
+transparent draws in their chosen order. `render_fullscreen(material,pass)` binds
+the material and draws a vertex-less full-screen triangle using a lazily created
+device VAO (for skyboxes and post-processing passes).
 
 `render_mesh(device,stride,attributes,count)` accepts up to 16 vertex attributes.
 `render_colored_mesh(device)` (`vec3 position`, normalized `u8x4 rgba`, stride 16)
@@ -55,12 +59,15 @@ position, a float3 normal, a float2 UV, and a uint selected by the application.
 return the next vertex index. Inputs use thousandths. Reserve 36 bytes per
 vertex and 36 vertices per box.
 
+`render_texture_2d(device,width,height,channels,pixels,bytes,mipmaps,linear,wrap)`
+creates a tracked unsigned-byte 2D texture (`1`=R8, `3`=RGB8, `4`=RGBA8) with
+optional mipmaps, linear/nearest filtering, and clamp/repeat wrapping.
 `render_texture_rgb8(device,width,height,pixels,bytes,mipmaps)` creates a tracked
 RGB8 texture with linear filtering, clamp-to-edge wrapping, and optional mipmaps.
 `render_read_rgb8(device,x,y,width,height,pixels,bytes)` writes RGB from the active
 read framebuffer, bottom row first. Both accept tightly packed rows and restore
 the OpenGL pixel-transfer state. To retire a texture before closing the device,
-release it with `render_delete(device,4,texture)`.
+release it with `render_texture_close(device,texture)` (or `render_delete(device,4,texture)`).
 
 `render_matrix(material,pass,name,matrix)` binds an ordinary GLSL matrix uniform.
 `render_block(material,pass,name,binding,data,bytes)` owns/reuses uniform storage;
@@ -71,8 +78,11 @@ These names are compiler resource ABI, not application material IDs.
 
 `render_depth_target(device,width,height)` creates a depth texture/FBO pair.
 `render_begin(device,target,width,height)` binds/clears that target; a zero target
-selects the window framebuffer. Targets expose their texture at word 1 for a
-custom shadow sampler. The application chooses light cameras, shadow bias,
+selects the window framebuffer. `render_target_texture(target)` returns its depth
+texture handle (word 1) for a custom shadow sampler, and
+`render_depth_compare(target,enable)` toggles linear hardware shadow comparison
+(`GL_COMPARE_REF_TO_TEXTURE` / `GL_LEQUAL`) while preserving the active 2D texture
+binding. The application chooses light cameras, shadow bias,
 filtering and which objects cast/receive shadows. Close mesh/material/target
 handles explicitly when they are retired, or let the device release remaining
 GPU objects. The small handle allocations remain as stale-handle tombstones.
@@ -80,21 +90,25 @@ GPU objects. The small handle allocations remain as stale-handle tombstones.
 ## Cameras and numbers
 
 `render_camera(matrix,eye,target,up,width,height,focal,near,far)` writes a
-column-major binary32 perspective view/projection matrix. Eye/target and clipping
+column-major binary32 perspective view/projection matrix, and
+`render_camera_basis(forward,right,vertical,eye,target,up)` extracts the
+orthonormal camera basis in millionths. Eye/target and clipping
 distances are millimetres; up is a direction in millionths and focal is
 `1/tan(vertical_FOV/2)` in millionths (1732051 is approximately 60 degrees).
 The local frame supports coordinates within +/-1,000,000 metres and aspect
 ratios within 1/64..64. Setaworld retains its planetary origin/camera adapter.
-`render_identity` and `render_float` help construct matrices and binary32 vertex
-data. The extracted `render_f32` retains Setaworld's half-up conversion for
-positive denominators up to 1e9; `render_float` scales larger denominators first.
+`render_identity`, `render_transform`, `render_mat_ypr`, and `render_float` help
+construct model matrices and binary32 vertex data. The extracted `render_f32`
+retains Setaworld's half-up conversion for positive denominators up to 1e9;
+`render_float` scales larger denominators first.
 
 `render_orthographic_view(matrix,center,basis,half_width,half_height,half_depth)`
-builds a world-to-clip transform from an explicit right/up/forward basis.
-Store the three basis vectors consecutively as int64 values in millionths.
-The center and half-extents are in millimetres. The forward vector points
-toward increasing clip Z. The application selects its light direction,
-shadow extents and any texel snapping.
+builds a world-to-clip transform from an explicit right/up/forward basis, and
+`render_ortho_camera(matrix,center,forward,up,half_w,half_h,half_d)` derives that
+basis from `forward` and `up`. Store explicit basis vectors consecutively as int64
+values in millionths. The center and half-extents are in millimetres. The forward
+vector points toward increasing clip Z. The application selects its light
+direction, shadow extents and any texel snapping.
 
 `libs/render/orbit.flex` provides orthonormal 72-byte camera bases
 (`render_basis_orthonormalize`, `render_basis_roll`, `render_basis_angles`,
@@ -108,9 +122,9 @@ studio lighting with material IDs, rigid-part motion uniforms, selection
 highlight, and depth-biased/point-sprite overlays `lineOverlay` `1..6`),
 `render_studio_bind_camera`, and `render_studio_draw_overlay`.
 
-`libs/render/capture.flex` supplies `render_write_png_rgba` and
-`render_capture_png` for swap-free OpenGL RGB PNG readback with optional
-HiDPI integer box-averaging downsampling.
+`libs/render/capture.flex` supplies `render_write_png_rgba`, `render_capture_png`,
+and `render_capture_ppm` for swap-free OpenGL framebuffer readback to uncompressed
+RGB PNG (with optional HiDPI integer box-averaging downsampling) or top-down P6 PPM.
 
 ## Shared effects and provenance
 

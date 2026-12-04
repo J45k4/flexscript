@@ -1,10 +1,11 @@
 import "../gui.flex";
-// Device: window, closed, dispatch table, scratch, resource list, owned window.
+// Device: window, closed, dispatch table, scratch, resource list, owned window,
+// lazy fullscreen VAO.
 // Resource records: next, GL kind (1 program, 2 buffer, 3 VAO, 4 texture,
 // 5 framebuffer), name. All owned objects are released before the context.
 fn render_attach(window) {
     if !gui_gl_current(window) {return 0;}
-    let d=gui__zero(alloc(48),48);
+    let d=gui__zero(alloc(56),56);
     store64(d,window);store64(d+16,gui__zero(alloc(8192),8192));
     store64(d+24,alloc(16));return d;
 }
@@ -18,6 +19,10 @@ fn render_live(d) {
     let w=load64(d);if !gui__record(w) {return 0;}
     if gui__gl_current!=w && !gui_gl_current(w) {return 0;}
     return 1;
+}
+fn render_window(d) {
+    if !render_live(d) {return 0;}
+    return load64(d);
 }
 // Literal-name cache extracted from Setaworld's hot GL dispatch. Keys must be
 // immutable strings for the lifetime of the device. Cache misses are bounded.
@@ -104,5 +109,5 @@ fn render_close(d) {
     }
     let r=load64(d+32);while r {let next=load64(r);syscall(11,r,24,0,0,0,0);r=next;}
     syscall(11,load64(d+16),8192,0,0,0,0);syscall(11,load64(d+24),16,0,0,0,0);
-    store64(d+8,1);store64(d+32,0);return 1;
+    store64(d+8,1);store64(d+32,0);store64(d+48,0);return 1;
 }

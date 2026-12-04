@@ -9,8 +9,7 @@ fn demo_choose(c,a,b) {if c {return a;}return b;}
 fn demo_require(ok) {if !ok {h_die(h_cat("Render demo: ",gui_error));}return 0;}
 fn demo_vector(x,y,z) {let p=alloc(24);store64(p,x);store64(p+8,y);store64(p+16,z);return p;}
 fn demo_model(p,x,y,z,sx,sy,sz) {
-    render_identity(p);render_float(p,sx,1000);render_float(p+20,sy,1000);render_float(p+40,sz,1000);
-    render_float(p+48,x,1000);render_float(p+52,y,1000);render_float(p+56,z,1000);return p;
+    return render_transform(p,x,y,z,sx,sy,sz);
 }
 fn demo_init(directory,flags) {
     demo_device=render_open("Flexscript Shared Renderer - custom SetaScript shaders",960,640,flags|GUI_RESIZABLE|GUI_HIGH_DPI);demo_require(demo_device);
@@ -54,7 +53,7 @@ fn demo_frame(shadows) {
     }
     demo_require(render_begin(demo_device,0,width,height));
     demo_require(render_block(demo_material,0,"sw_block0",0,demo_camera,64));demo_require(render_block(demo_material,0,"sw_block2",2,demo_light,64));
-    demo_require(render_texture(demo_material,0,"sw_r4003",3,0x0de1,load64(demo_shadow+8)));
+    demo_require(render_texture(demo_material,0,"sw_r4003",3,0x0de1,render_target_texture(demo_shadow)));
     let i=0;while i<4 {
         demo_require(render_block(demo_material,0,"sw_block1",1,demo_models+i*64,64));demo_require(render_block(demo_material,0,"sw_block5",5,demo_tints+i*16,16));
         demo_require(render_mesh_draw(demo_mesh,demo_material,0,0,36));i=i+1;
@@ -62,9 +61,5 @@ fn demo_frame(shadows) {
     demo_require(!render_gl(demo_device,"glGetError",0,0,0,0,0,0));return 1;
 }
 fn demo_capture(path) {
-    let w=gui_pixel_width(load64(demo_device));let h=gui_pixel_height(load64(demo_device));let data=alloc(w*h*3);let row=alloc(w*3);
-    demo_require(render_read_rgb8(demo_device,0,0,w,h,data,w*h*3));
-    let y=0;while y<h/2 {h_copy(row,data+y*w*3,w*3);h_copy(data+y*w*3,data+(h-y-1)*w*3,w*3);h_copy(data+(h-y-1)*w*3,row,w*3);y=y+1;}
-    let header=h_cat("P6\n",h_cat(h_int(w),h_cat(" ",h_cat(h_int(h),"\n255\n"))));let fd=syscall(2,path,577,420,0,0,0);h_assert(fd>=0,"Capture file creation");h_assert(h_write(fd,header,h_len(header))==h_len(header) && h_write(fd,data,w*h*3)==w*h*3,"Capture write");h_close(fd);
-    syscall(11,data,w*h*3,0,0,0,0);syscall(11,row,w*3,0,0,0,0);return 0;
+    demo_require(render_capture_ppm(demo_device,path));return 0;
 }

@@ -3,7 +3,7 @@ import "../../lib/ffi-words.flex";
 // depth-only. A depth variant may use its own vertex shader for deformation.
 fn render_material(d,vertex,fragment) {
     let program=render_program(d,vertex,fragment);if !program {return 0;}
-    let m=gui__zero(alloc(48),48);store64(m,d);store64(m+8,program);store64(m+32,1);return m;
+    let m=gui__zero(alloc(64),64);store64(m,d);store64(m+8,program);store64(m+32,1);store64(m+48,1);store64(m+56,1);return m;
 }
 fn render_depth_variant(m,vertex,fragment) {
     if !m || !load64(m+8) {return gui__fail("Material is closed");}
@@ -13,15 +13,25 @@ fn render_depth_variant(m,vertex,fragment) {
 fn render_material_state(m,alpha,cull) {
     if !m || !load64(m+8) {return 0;}store64(m+24,alpha!=0);store64(m+32,cull!=0);return 1;
 }
+fn render_material_depth(m,test,write) {
+    if !m || !load64(m+8) {return 0;}store64(m+48,test!=0);store64(m+56,write!=0);return 1;
+}
 fn render_material_bind(m,pass) {
     if !m || !load64(m+8) || pass<0 || pass>2 {return gui__fail("Invalid material pass");}
     let d=load64(m);if !render_live(d) {return 0;}
     let p=load64(m+8);if pass==2 {p=load64(m+16);if !p {return gui__fail("Material has no depth shader variant");}}
-    render_gl(d,"glUseProgram",p,0,0,0,0,0);render_gl(d,"glEnable",0x0b71,0,0,0,0,0);
+    render_gl(d,"glUseProgram",p,0,0,0,0,0);
+    if load64(m+48) {render_gl(d,"glEnable",0x0b71,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b71,0,0,0,0,0);}
     if load64(m+32) {render_gl(d,"glEnable",0x0b44,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b44,0,0,0,0,0);}
     if pass==1 && load64(m+24) {
         render_gl(d,"glEnable",0x0be2,0,0,0,0,0);render_gl(d,"glBlendFunc",0x0302,0x0303,0,0,0,0);render_gl(d,"glDepthMask",0,0,0,0,0,0);
-    }else {render_gl(d,"glDisable",0x0be2,0,0,0,0,0);render_gl(d,"glDepthMask",1,0,0,0,0,0);}return 1;
+    }else {render_gl(d,"glDisable",0x0be2,0,0,0,0,0);render_gl(d,"glDepthMask",load64(m+56),0,0,0,0,0);}return 1;
+}
+fn render_fullscreen(m,pass) {
+    if !render_material_bind(m,pass) {return 0;}
+    let d=load64(m);let vao=load64(d+48);
+    if !vao {vao=render_array(d);if !vao {return 0;}store64(d+48,vao);}
+    return render_draw(d,vao,4,0,3);
 }
 fn render_uniform(m,pass,name) {
     if !m || !load64(m+8) || pass<0 || pass>2 {return -1;}
@@ -142,6 +152,29 @@ fn render_finish(d,do_swap) {
     render_gl(d,"glFinish",0,0,0,0,0,0);
     return 1;
 }
+fn render_target_texture(t) {
+    if !t || !load64(t+16) {return 0;}return load64(t+8);
+}
+fn render_depth_compare(t,enable) {
+    if !t || !load64(t+16) {return gui__fail("Invalid depth target");}
+    let d=load64(t);if !render_live(d) {return 0;}
+    let word=load64(d+24);
+    render_gl(d,"glGetIntegerv",0x8069,word,0,0,0,0);
+    let previous=gui__u32(word);
+    render_gl(d,"glBindTexture",0x0de1,load64(t+8),0,0,0,0);
+    if enable {
+        render_gl(d,"glTexParameteri",0x0de1,0x2801,0x2601,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x2800,0x2601,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x884c,0x884e,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x884d,0x0203,0,0,0);
+    }else {
+        render_gl(d,"glTexParameteri",0x0de1,0x2801,0x2600,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x2800,0x2600,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x884c,0,0,0,0);
+    }
+    render_gl(d,"glBindTexture",0x0de1,previous,0,0,0,0);
+    return 1;
+}
 fn render_target_close(t) {
     if !t || !load64(t+16) {return 1;}render_delete(load64(t),5,load64(t+16));render_delete(load64(t),4,load64(t+8));store64(t+16,0);store64(t+8,0);return 1;
 }
@@ -185,19 +218,27 @@ fn render__valid_rgb8(width, height, pixels, bytes) {
            pixels && bytes >= width * height * 3;
 }
 
-// Create a tracked GL_RGB8 texture from tightly packed RGB bytes. Row zero
-// becomes texture row zero. Filtering is linear and wrapping is clamp-to-edge.
-fn render_texture_rgb8(d, width, height, pixels, bytes, mipmaps) {
-    if !render__valid_rgb8(width, height, pixels, bytes) || !render_live(d) {
-        return gui__fail("Invalid RGB texture upload");
+// Create a tracked 2D unsigned-byte texture (channels: 1=R8, 3=RGB8, 4=RGBA8)
+// from tightly packed rows while preserving OpenGL pixel-transfer and texture
+// bindings. linear selects linear vs nearest filtering; wrap selects repeat vs
+// clamp-to-edge.
+fn render_texture_2d(d, width, height, channels, pixels, bytes, mipmaps, linear, wrap) {
+    if width < 1 || width > 8192 || height < 1 || height > 8192 ||
+       (channels != 1 && channels != 3 && channels != 4) ||
+       !pixels || bytes < width * height * channels || !render_live(d) {
+        return gui__fail("Invalid 2D texture upload");
     }
+    let internal = 0x8051;
+    let format = 0x1907;
+    if channels == 1 { internal = 0x8229; format = 0x1903; }
+    if channels == 4 { internal = 0x8058; format = 0x1908; }
     let upload = gui_gl_cached_proc(load64(d), "glTexImage2D");
-    if !upload { return gui__fail("RGB texture upload is unavailable"); }
+    if !upload { return gui__fail("2D texture upload is unavailable"); }
     let word = load64(d + 24);
     gui__put32(word, 0);
     render_gl(d, "glGenTextures", 1, word, 0, 0, 0, 0);
     let texture = render_track(d, 4, gui__u32(word));
-    if !texture { return gui__fail("Could not create RGB texture"); }
+    if !texture { return gui__fail("Could not create 2D texture"); }
 
     render_gl(d, "glGetIntegerv", 0x8069, word, 0, 0, 0, 0);
     let previous = gui__u32(word);
@@ -206,10 +247,10 @@ fn render_texture_rgb8(d, width, height, pixels, bytes, mipmaps) {
     render__tight_pixels(d, transfer, 0, 0);
     let args = gui__zero(alloc(88), 88);
     store64(args, 0x0de1);
-    store64(args + 16, 0x8051);
+    store64(args + 16, internal);
     store64(args + 24, width);
     store64(args + 32, height);
-    store64(args + 48, 0x1907);
+    store64(args + 48, format);
     store64(args + 56, 0x1401);
     store64(args + 64, pixels);
     let result = ffi_call_words(upload, args);
@@ -217,22 +258,37 @@ fn render_texture_rgb8(d, width, height, pixels, bytes, mipmaps) {
     syscall(11, transfer, 40, 0, 0, 0, 0);
     syscall(11, args, 88, 0, 0, 0, 0);
 
-    let min_filter = 0x2601;
+    let min_filter = 0x2600;
+    let mag_filter = 0x2600;
+    if linear { min_filter = 0x2601; mag_filter = 0x2601; }
     if mipmaps {
         render_gl(d, "glGenerateMipmap", 0x0de1, 0, 0, 0, 0, 0);
-        min_filter = 0x2703;
+        if linear { min_filter = 0x2703; } else { min_filter = 0x2700; }
     }
+    let wrap_mode = 0x812f;
+    if wrap { wrap_mode = 0x2901; }
     render_gl(d, "glTexParameteri", 0x0de1, 0x2801, min_filter, 0, 0, 0);
-    render_gl(d, "glTexParameteri", 0x0de1, 0x2800, 0x2601, 0, 0, 0);
-    render_gl(d, "glTexParameteri", 0x0de1, 0x2802, 0x812f, 0, 0, 0);
-    render_gl(d, "glTexParameteri", 0x0de1, 0x2803, 0x812f, 0, 0, 0);
+    render_gl(d, "glTexParameteri", 0x0de1, 0x2800, mag_filter, 0, 0, 0);
+    render_gl(d, "glTexParameteri", 0x0de1, 0x2802, wrap_mode, 0, 0, 0);
+    render_gl(d, "glTexParameteri", 0x0de1, 0x2803, wrap_mode, 0, 0, 0);
     render_gl(d, "glBindTexture", 0x0de1, previous, 0, 0, 0, 0);
     let error = render_gl(d, "glGetError", 0, 0, 0, 0, 0, 0);
     if error || result == -10001 || result == -10002 || result == -10003 {
         render_delete(d, 4, texture);
-        return gui__fail("RGB texture upload failed");
+        return gui__fail("2D texture upload failed");
     }
     return texture;
+}
+
+// Create a tracked GL_RGB8 texture from tightly packed RGB bytes. Row zero
+// becomes texture row zero. Filtering is linear and wrapping is clamp-to-edge.
+fn render_texture_rgb8(d, width, height, pixels, bytes, mipmaps) {
+    return render_texture_2d(d, width, height, 3, pixels, bytes, mipmaps, 1, 0);
+}
+
+fn render_texture_close(d, texture) {
+    if !texture { return 1; }
+    return render_delete(d, 4, texture);
 }
 
 // Read tightly packed RGB from the selected read framebuffer, bottom row first.
