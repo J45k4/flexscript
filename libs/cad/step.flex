@@ -94,7 +94,7 @@ fn cst_find_root(parents,face) {
 
 fn cst_join(edges,parents,a,b,face) {
     if a>b {let swap=a;a=b;b=swap;}
-    let slot=edges+((a*73856093+b*19349663)&4095)*8;
+    let slot=edges+((a*73856093+b*19349663)&65535)*8;
     let row=load64(slot);
     while row {
         if load64(row)==a && load64(row+8)==b {
@@ -135,10 +135,10 @@ fn cst_face(writer,points,entities,a,b,c) {
 fn cst_shells(writer,points,part,bodies) {
     let triangles=j_get(part,"triangles");let count=cg_j_count(triangles)/3;
     if !j_value(j_get(part,"closed")) || !count {return cg_fail("STEP requires closed oriented part geometry");}
-    let entities=m_take(cg_count(points)*8);let parents=m_take(count*8);let edges=m_take(4096*8);
+    let entities=m_take(cg_count(points)*8);let parents=m_take(count*8);let edges=m_take(65536*8);
     let i=0;
     while i<cg_count(points) {store64(entities+i*8,0);i=i+1;}
-    i=0;while i<4096 {store64(edges+i*8,0);i=i+1;}
+    i=0;while i<65536 {store64(edges+i*8,0);i=i+1;}
     i=0;while i<count {store64(parents+i*8,i);i=i+1;}
     let faces=m_take(count*16);
     let p=load64(triangles+16);i=0;
@@ -148,7 +148,7 @@ fn cst_shells(writer,points,part,bodies) {
         let face=cst_face(writer,points,entities,a,b,c);
         store64(faces+i*16,face);
         store64(faces+i*16+8,cg_volume(cg_at(points,a),cg_at(points,b),cg_at(points,c)));
-        if load64(load64(writer)+8)>2097152 {return cg_fail("STEP assembly exceeds the 2 MiB artifact limit");}
+        if load64(load64(writer)+8)>67108864 {return cg_fail("STEP assembly exceeds the 64 MiB artifact limit");}
         i=i+1;
     }
     if cg_error {return 0;}
@@ -318,7 +318,7 @@ fn cst_hierarchical(doc,poses,parts,points,writer) {
 
 fn cst_finish(writer,definitions,occurrences) {
     let out=load64(writer);m_text(out,"ENDSEC;\nEND-ISO-10303-21;\n");
-    if load64(out+8)>2097152 {cg_fail("STEP assembly exceeds the 2 MiB artifact limit");return ca_error();}
+    if load64(out+8)>67108864 {cg_fail("STEP assembly exceeds the 64 MiB artifact limit");return ca_error();}
     let result=j_object();cg_j_text(result,"text",m_data(out));
     cg_j_int(result,"definitions",definitions);cg_j_int(result,"occurrences",occurrences);
     return result;
@@ -343,7 +343,7 @@ fn pcad_step(doc,mesh,source_hash) {
     if cg_error {return ca_error();}
     let poses=j_get(j_get(mesh,"assembly"),"instances");
     let authored=j_get(j_get(work,"assembly"),"instances");
-    let nested=j_get(work,"assembly_definitions");let limit=16;if nested {limit=32;}
+    let nested=j_get(work,"assembly_definitions");let limit=256;
     if j_kind(poses)!=3 || !cg_j_count(poses) || cg_j_count(poses)>limit {cg_fail("STEP exchange requires an evaluated assembly");return ca_error();}
     let selected=cg_array();let loaded=j_object();
     let pose=load64(poses+16);
@@ -407,6 +407,7 @@ fn cst_flat(writer,poses,authored,parts,points,name) {
 // are rigid. Build one local part definition for each distinct scale, then
 // attach exactly the solved rotation and translation to each occurrence.
 fn cst_v4_assembly(project,item,writer) {
+    cg_deadline=m_now()+30000;
     let data=j_get(item,"data");let rows=pc_assembly_poses(data);
     let solids=cg_array();let variants=j_object();let prototypes=cg_array();let poses=j_array();
     let i=0;while i<cg_count(rows) && !cg_error {
@@ -436,7 +437,7 @@ fn cst_v4_assembly(project,item,writer) {
 }
 
 fn cad_project_step(project) {
-    cg_begin();let item=cad_project_item(project);let result=0;
+    cg_begin();cg_deadline=m_now()+30000;let item=cad_project_item(project);let result=0;
     if m_eq(j_string(item,"type"),"assembly") {result=cst_v4_assembly(project,item,cst_start(0));}
     else {
         let mesh=cad_project_mesh(project);if cg_error {return 0;}

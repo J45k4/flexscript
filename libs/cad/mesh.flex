@@ -253,6 +253,17 @@ fn cg_tessellate_faces(solids,map_faces) {
             }
             if count>=3 {
                 let center=cg_v(load64(sum)/count,load64(sum+8)/count,load64(sum+16)/count);
+                // Triangulate simple convex faces without redundant centroid spokes.
+                if cg_triangle_limit>10000 {
+                    let first=cg_at(verts,0);
+                    if count==3 {center=first;}
+                    if count==4 {
+                        let diagonal=cg_sub(cg_at(verts,2),first);
+                        let left=cg_normal(cg_cross(cg_sub(cg_at(verts,1),first),diagonal));
+                        let right=cg_normal(cg_cross(diagonal,cg_sub(cg_at(verts,3),first)));
+                        if left && right && cg_dot(left,right)>0 {center=first;}
+                    }
+                }
                 let ci=cg_vertex(center);
                 k=0;
                 while k<count && !cg_error {
@@ -272,20 +283,20 @@ fn cg_tessellate_faces(solids,map_faces) {
                         cg_edge_count(edges,bi,ci);
                         volume=volume+cg_volume(center,a,b);
                         total_triangles=total_triangles+1;
-                        if total_triangles>10000 {
-                            cg_fail("Preview exceeds 10000 triangles; reduce design complexity");
+                        if total_triangles>cg_triangle_limit {
+                            cg_fail(m_cat("Preview exceeds ",m_cat(m_int(cg_triangle_limit)," triangles; reduce design complexity")));
                         }
-                        let axis=0;
-                        while axis<3 {
-                            let val=load64(a+axis*8);
-                            if val<load64(minimum+axis*8) {
-                                store64(minimum+axis*8,val);
-                            }
-                            if val>load64(maximum+axis*8) {
-                                store64(maximum+axis*8,val);
-                            }
-                            axis=axis+1;
+                    }
+                    let axis=0;
+                    while axis<3 {
+                        let val=load64(a+axis*8);
+                        if val<load64(minimum+axis*8) {
+                            store64(minimum+axis*8,val);
                         }
+                        if val>load64(maximum+axis*8) {
+                            store64(maximum+axis*8,val);
+                        }
+                        axis=axis+1;
                     }
                     k=k+1;
                 }

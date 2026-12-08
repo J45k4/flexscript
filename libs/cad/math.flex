@@ -5,9 +5,13 @@ import "monolith/support.flex";
 global cg_error=0;
 global cg_work=0;
 global cg_deadline=0;
+global cg_work_limit=2000000;
+global cg_triangle_limit=10000;
 fn cg_begin() {
     cg_error=0;
     cg_work=0;
+    cg_work_limit=2000000;
+    cg_triangle_limit=10000;
     cg_deadline=m_now()+1500;
     return 0;
 }
@@ -19,7 +23,7 @@ fn cg_fail(message) {
 }
 fn cg_step() {
     cg_work=cg_work+1;
-    if cg_work>2000000 {
+    if cg_work>cg_work_limit {
         return cg_fail("Geometry work limit exceeded; reduce segments or split the design");
     }
     if cg_work%256==0 && m_now()>cg_deadline {
@@ -391,6 +395,7 @@ fn cg_j_set(row,key,value) {
         store64(p,j_kind(value));
         store64(p+8,j_value(value));
         store64(p+16,load64(value+16));
+        store64(p+40,load64(value+40));
         return row;
     }
     j_add(row,key,value);

@@ -18,7 +18,7 @@ fn sr_peek() {
     return 0;
 }
 fn sr_token() {
-    sr_tokens=sr_tokens+1;if sr_tokens>600000 {return cg_fail("STEP token limit exceeded");}
+    sr_tokens=sr_tokens+1;if sr_tokens>12000000 {return cg_fail("STEP token limit exceeded");}
     return cg_step();
 }
 fn sr_punct(c) {
@@ -127,7 +127,7 @@ fn sr_resolve(file,ref,type) {
     let node=load64(entry+8);if type && !sr_type(node,type) {return cg_fail(m_cat("Expected STEP entity ",type));}return node;
 }
 fn cad_step_read(text) {
-    cg_begin();if !text || m_len(text)>2097152 {return cg_fail("STEP input exceeds 2 MiB");}
+    cg_begin();if !text || m_len(text)>67108864 {return cg_fail("STEP input exceeds 64 MiB");}
     sr_cursor=text;sr_tokens=0;
     if !sr_section("ISO-10303-21") || !sr_section("HEADER") {return 0;}
     let word=sr_word(0);while !cg_error && !m_eq(word,"ENDSEC") {
@@ -139,7 +139,7 @@ fn cad_step_read(text) {
     let tail=file+8;let count=0;
     while sr_peek()==35 && !cg_error {
         let id=sr_reference();if !id || !sr_punct(61) {return 0;}if sr_find(file,id) {return cg_fail("Duplicate STEP entity ID");}
-        count=count+1;if count>50000 {return cg_fail("STEP entity limit exceeded");}
+        count=count+1;if count>1000000 {return cg_fail("STEP entity limit exceeded");}
         let node=sr_definition();if !node || !sr_punct(59) {return 0;}
         let bucket=buckets+(id%8191)*8;let entry=m_take(32);store64(entry,id);store64(entry+8,node);
         store64(entry+16,load64(bucket));store64(entry+24,0);store64(bucket,entry);store64(tail,entry);tail=entry+24;
@@ -182,7 +182,7 @@ fn cad_step_bodies(file) {
     cg_begin();if !file {return cg_fail("Missing STEP file");}
     let out=j_array();let row=load64(file+8);let count=0;while row {
         let node=load64(row+8);if sr_type(node,"FACETED_BREP") {
-            count=count+1;if count>128 {return cg_fail("STEP exceeds 128 faceted solids");}
+            count=count+1;if count>2048 {return cg_fail("STEP exceeds 2048 faceted solids");}
             let item=j_object();cg_j_int(item,"id",load64(row));cg_j_text(item,"name",sr_name(sr_arg(node,0),load64(row)));j_add(out,0,item);
         }row=load64(row+24);
     }

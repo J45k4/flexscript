@@ -174,6 +174,18 @@ fn pc_assembly_poses(data) {
         cg_push(rows,pc_instance_row(instance));instance=load64(instance+24);
     }
     let world=pc_instance_row(0);store64(world+24,load64(world+16));
+    // Bound a detailed assembly separately from any one part. The existing
+    // vertex, polygon and elapsed-time limits still apply to this evaluation.
+    let mb=j_string(data,"meshBudget");
+    if m_eq(mb,"large") {
+        cg_work_limit=40000000;
+        cg_triangle_limit=100000;
+        cg_deadline=m_now()+15000;
+    }else if m_eq(mb,"xl") {
+        cg_work_limit=100000000;
+        cg_triangle_limit=250000;
+        cg_deadline=m_now()+30000;
+    }
     if !pc_solve_instances(data,rows,world) {return 0;}
     return rows;
 }

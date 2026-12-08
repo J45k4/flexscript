@@ -14,8 +14,8 @@ fn cf_hex(text) {
 }
 
 fn cf_points(rows) {
-    if j_kind(rows)!=3 || cg_j_count(rows)<4 || cg_j_count(rows)>256 {
-        return cg_fail("A faceted body needs 4–256 vertices");
+    if j_kind(rows)!=3 || cg_j_count(rows)<4 || cg_j_count(rows)>4096 {
+        return cg_fail("A faceted body needs 4–4096 vertices");
     }
     let points=cg_array();
     let row=load64(rows+16);
@@ -43,12 +43,12 @@ fn cf_points(rows) {
 fn cf_pair(table,halves,half,a,b) {
     let lo=a;let hi=b;
     if a>b {lo=b;hi=a;}
-    let key=1+lo*256+hi;
-    let index=(lo*73856093+hi*19349663)&4095;
+    let key=1+lo*65536+hi;
+    let index=(lo*73856093+hi*19349663)&32767;
     let entry=table+index*16;
     while load64(entry) && load64(entry)!=key && !cg_error {
         cg_step();
-        index=(index+1)&4095;
+        index=(index+1)&32767;
         entry=table+index*16;
     }
     if cg_error {return 0;}
@@ -126,14 +126,14 @@ fn cf_solid(node) {
     let count=cg_count(points);
     let triangles=j_get(node,"triangles");
     let half_count=cg_j_count(triangles);
-    if j_kind(triangles)!=3 || half_count<12 || half_count>1536 || half_count%3 {
-        cg_fail("A faceted import needs 4–512 triangles");return out;
+    if j_kind(triangles)!=3 || half_count<12 || half_count>24576 || half_count%3 {
+        cg_fail("A faceted import needs 4–8192 triangles");return out;
     }
     let halves=m_take((half_count+1)*16);
-    let table=m_take(4096*16);
+    let table=m_take(32768*16);
     let incidence=m_take(count*16);
     let i=0;
-    while i<4096 {store64(table+i*16,0);i=i+1;}
+    while i<32768 {store64(table+i*16,0);i=i+1;}
     i=0;while i<count {store64(incidence+i*16,0);store64(incidence+i*16+8,0);i=i+1;}
     let row=load64(triangles+16);
     i=1;

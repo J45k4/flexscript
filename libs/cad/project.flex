@@ -1,5 +1,6 @@
 // PuppyCAD v4 graph. Retain the complete JSON tree so unevaluated records can round-trip.
 import "api.flex";
+import "faceted.flex";
 import "assembly.flex";
 import "project-revolve.flex";
 import "project-loft.flex";
@@ -71,7 +72,153 @@ fn pc_profile_frame(nodes,sketch,sources) {
     if m_eq(j_string(plane,"type"),"referencePlane") {return pc_reference_frame(j_string(plane,"plane"));}
     return cg_fail("Unsupported sketch attachment frame");
 }
+fn pc_pipe_lerp(a,b,num,den) {
+    return cg_v(load64(a)+(load64(b)-load64(a))*num/den,
+        load64(a+8)+(load64(b+8)-load64(a+8))*num/den,
+        load64(a+16)+(load64(b+16)-load64(a+16))*num/den);
+}
+fn pc_pipe_scale_add(p,d,s_nm,s_den) {
+    return cg_v(load64(p)+load64(d)*s_nm/s_den,
+        load64(p+8)+load64(d+8)*s_nm/s_den,
+        load64(p+16)+load64(d+16)*s_nm/s_den);
+}
+fn pc_pipe_expand(raw,bend_r) {
+    let n=cg_count(raw);
+    if bend_r<=0 || n<3 {return raw;}
+    let out=cg_array();
+    cg_push(out,cg_at(raw,0));
+    let i=1;
+    while i<n-1 {
+        let prev=cg_at(raw,i-1);let cur=cg_at(raw,i);let nxt=cg_at(raw,i+1);
+        let d1=cg_sqrt(cg_distance2(cur,prev));
+        let d2=cg_sqrt(cg_distance2(nxt,cur));
+        let trim=bend_r;
+        if d1>0 && trim>d1*4/10 {trim=d1*4/10;}
+        if d2>0 && trim>d2*4/10 {trim=d2*4/10;}
+        if trim<50000 {
+            cg_push(out,cur);
+        }else {
+            let p_in=pc_pipe_lerp(cur,prev,trim,d1);
+            let p_out=pc_pipe_lerp(cur,nxt,trim,d2);
+            cg_push(out,p_in);
+            cg_push(out,pc_pipe_lerp(pc_pipe_lerp(p_in,cur,5,10),pc_pipe_lerp(cur,p_out,5,10),5,10));
+            cg_push(out,p_out);
+        }
+        i=i+1;
+    }
+    cg_push(out,cg_at(raw,n-1));
+    return out;
+}
+fn pc_pipe_sweep(feature) {
+    let jpts=j_get(feature,"points");
+    if j_kind(jpts)!=3 || cg_j_count(jpts)<2 {return cg_fail("Pipe sweep needs at least 2 points");}
+    let raw=cg_array();
+    let row=load64(jpts+16);
+    while row && !cg_error {
+        cg_push(raw,cg_vector(row,0));
+        row=load64(row+24);
+    }
+    if cg_error {return 0;}
+    let dia=cg_number(j_get(feature,"diameterMm"));
+    if cg_error || dia<=0 {return cg_fail("Pipe sweep needs positive diameterMm");}
+    let rad=dia/2;
+    let segs=j_integer(feature,"segments");if segs<=0 {segs=12;}
+    if segs<6 {segs=6;}if segs>32 {segs=32;}
+    let bend_r=0;
+    if j_get(feature,"bendRadiusMm") {
+        bend_r=cg_number(j_get(feature,"bendRadiusMm"));
+        if cg_error || bend_r<0 {cg_error=0;bend_r=0;}
+    }
+    let pts=pc_pipe_expand(raw,bend_r);
+    let n=cg_count(pts);
+    if n<2 {return cg_fail("Pipe sweep path collapsed");}
+    // Parallel-transport (Bishop) frames
+    let t0=cg_normal(cg_sub(cg_at(pts,1),cg_at(pts,0)));
+    if !t0 {return cg_fail("Pipe sweep has zero-length segment");}
+    let up=cg_v(0,0,1000000000);
+    if cg_abs(load64(t0+16))>900000000 {up=cg_v(1000000000,0,0);}
+    let n0=cg_normal(cg_cross(up,t0));
+    if !n0 {return cg_fail("Pipe sweep frame failed");}
+    let b0=cg_normal(cg_cross(t0,n0));
+
+    let rings=cg_array();
+    let cur_t=t0;let cur_n=n0;let cur_b=b0;
+    let i=0;
+    while i<n && !cg_error {
+        if i>0 {
+            let next_t=0;
+            if i<n-1 {
+                let t_a=cg_normal(cg_sub(cg_at(pts,i),cg_at(pts,i-1)));
+                let t_b=cg_normal(cg_sub(cg_at(pts,i+1),cg_at(pts,i)));
+                if t_a && t_b {
+                    next_t=cg_normal(cg_v(load64(t_a)+load64(t_b),load64(t_a+8)+load64(t_b+8),load64(t_a+16)+load64(t_b+16)));
+                }
+                if !next_t {next_t=t_a;}
+            }else {
+                next_t=cg_normal(cg_sub(cg_at(pts,i),cg_at(pts,i-1)));
+            }
+            if next_t {
+                // Project cur_n orthogonal to next_t
+                let dot=cg_dot(cur_n,next_t);
+                let pn=cg_v(load64(cur_n)-load64(next_t)*dot/1000000000,
+                    load64(cur_n+8)-load64(next_t+8)*dot/1000000000,
+                    load64(cur_n+16)-load64(next_t+16)*dot/1000000000);
+                let nn=cg_normal(pn);
+                if nn {cur_n=nn;}
+                cur_t=next_t;
+                cur_b=cg_normal(cg_cross(cur_t,cur_n));
+            }
+        }
+        let ring=cg_array();
+        let c=cg_at(pts,i);
+        let k=0;
+        while k<segs {
+            let ang=k*360000/segs;
+            let ca=cg_cos(ang);let sa=cg_sin(ang);
+            let vx=load64(c)+(load64(cur_n)*ca+load64(cur_b)*sa)/1000000000*rad/1000000;
+            let vy=load64(c+8)+(load64(cur_n+8)*ca+load64(cur_b+8)*sa)/1000000000*rad/1000000;
+            let vz=load64(c+16)+(load64(cur_n+16)*ca+load64(cur_b+16)*sa)/1000000000*rad/1000000;
+            cg_push(ring,cg_v(vx,vy,vz));
+            k=k+1;
+        }
+        cg_push(rings,ring);
+        i=i+1;
+    }
+    let out=cg_array();
+    // Start cap (outward normal = -t0)
+    let r0=cg_at(rings,0);let c0=cg_at(pts,0);
+    let k=0;
+    while k<segs {
+        cg_face(out,c0,cg_at(r0,(k+1)%segs),cg_at(r0,k),0);
+        k=k+1;
+    }
+    // Side walls (two triangles per quad)
+    i=0;
+    while i<n-1 {
+        let ra=cg_at(rings,i);let rb=cg_at(rings,i+1);
+        k=0;
+        while k<segs {
+            let k1=(k+1)%segs;
+            let a0=cg_at(ra,k);let a1=cg_at(ra,k1);
+            let b0=cg_at(rb,k);let b1=cg_at(rb,k1);
+            cg_face(out,a0,a1,b1,0);
+            cg_face(out,a0,b1,b0,0);
+            k=k+1;
+        }
+        i=i+1;
+    }
+    // End cap (outward normal = +t_end)
+    let rn=cg_at(rings,n-1);let cn=cg_at(pts,n-1);
+    k=0;
+    while k<segs {
+        cg_face(out,cn,cg_at(rn,k),cg_at(rn,(k+1)%segs),0);
+        k=k+1;
+    }
+    return out;
+}
 fn pc_profile_feature(nodes,feature,bodies,sources) {
+    if m_eq(j_string(feature,"type"),"pipeSweep") {return pc_pipe_sweep(feature);}
+    if m_eq(j_string(feature,"type"),"faceted") {return cf_solid(feature);}
     if m_eq(j_string(feature,"type"),"loft") {return pc_loft(nodes,feature,sources);}
     let sketch=pc_find(nodes,j_string(feature,"sketchId"));let frame=pc_profile_frame(nodes,sketch,sources);
     if !frame || cg_error {return 0;}
@@ -231,7 +378,7 @@ fn pc_walk_part_features(part,sources,statuses,stop,full_timeline,seen,normalize
                 if !cg_error {
                     if m_eq(kind,"edgeFinish") {pc_apply_edge_finish(bodies,row);}
                     else if m_eq(kind,"chamfer") {pc_check_chamfer_result(chamfers,nodes,sources,row);}
-                    else if !m_eq(kind,"extrude") && !m_eq(kind,"revolve") && !m_eq(kind,"loft") {cg_fail("Unsupported solid feature");}
+                    else if !m_eq(kind,"extrude") && !m_eq(kind,"revolve") && !m_eq(kind,"loft") && !m_eq(kind,"pipeSweep") && !m_eq(kind,"faceted") {cg_fail("Unsupported solid feature");}
                     else {
                         let shape=pc_profile_feature(nodes,row,bodies,sources);
                         if chamfers && shape && !cg_error && m_eq(kind,"extrude") {
@@ -257,7 +404,7 @@ fn pc_walk_part_features(part,sources,statuses,stop,full_timeline,seen,normalize
                     // A failed extrusion can already have registered its face
                     // frame. A later sketch cannot use that abandoned source.
                     store64(sources,source_count);
-                    if !m_eq(kind,"extrude") && !m_eq(kind,"loft") && !m_eq(kind,"edgeFinish") && !m_eq(kind,"revolve") && !m_eq(kind,"chamfer") {return bodies;}
+                    if !m_eq(kind,"extrude") && !m_eq(kind,"loft") && !m_eq(kind,"pipeSweep") && !m_eq(kind,"faceted") && !m_eq(kind,"edgeFinish") && !m_eq(kind,"revolve") && !m_eq(kind,"chamfer") {return bodies;}
                     if cg_work>2000000 || m_now()>cg_deadline || m_eq(cg_error,"Geometry polygon/vertex limit exceeded") {return bodies;}
                     state="error";message=cg_error;cg_error=0;
                 }

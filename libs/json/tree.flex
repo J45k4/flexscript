@@ -5,7 +5,7 @@ global j_pos=0;
 global j_size=0;
 global j_error=0;
 
-fn j_new(kind,value) {let p=m_take(40);store64(p,kind);store64(p+8,value);store64(p+16,0);store64(p+24,0);store64(p+32,0);return p;}
+fn j_new(kind,value) {let p=m_take(48);store64(p,kind);store64(p+8,value);store64(p+16,0);store64(p+24,0);store64(p+32,0);store64(p+40,0);return p;}
 fn j_kind(p) {if !p {return -1;}return load64(p);}
 fn j_value(p) {if !p {return 0;}return load64(p+8);}
 fn j_text(text) {return j_new(2,text);}
@@ -13,8 +13,11 @@ fn j_number(number) {return j_new(1,number);}
 fn j_object() {return j_new(4,0);}
 fn j_array() {return j_new(3,0);}
 fn j_add(parent,key,value) {
-    if !parent || !value {return 0;}store64(value+32,key);let child=load64(parent+16);
-    if !child {store64(parent+16,value);}else {while load64(child+24) {child=load64(child+24);}store64(child+24,value);}return value;
+    if !parent || !value {return 0;}store64(value+32,key);store64(value+24,0);let child=load64(parent+16);
+    if !child {store64(parent+16,value);store64(parent+40,value);return value;}
+    let tail=load64(parent+40);if !tail {tail=child;}
+    while load64(tail+24) {tail=load64(tail+24);}
+    store64(tail+24,value);store64(parent+40,value);return value;
 }
 fn j_get(parent,key) {if j_kind(parent)!=4 {return 0;}let p=load64(parent+16);while p {if m_eq(load64(p+32),key) {return p;}p=load64(p+24);}return 0;}
 fn j_string(parent,key) {let p=j_get(parent,key);if j_kind(p)!=2 {return "";}return j_value(p);}
@@ -56,9 +59,12 @@ fn j_parse_value(depth) {
     if c==123 || c==91 {
         let object=c==123;let end=93;let result=j_array();if object {end=125;result=j_object();}j_pos=j_pos+1;j_ws();
         if j_pos<j_size && load8(j_source+j_pos)==end {j_pos=j_pos+1;return result;}
+        let tail=0;
         while !j_error && j_pos<j_size {
             let key=0;if object {key=j_parse_string();if j_get(result,key) {j_error=1;return 0;}j_ws();if j_pos>=j_size || load8(j_source+j_pos)!=58 {j_error=1;return 0;}j_pos=j_pos+1;}
-            j_add(result,key,j_parse_value(depth+1));j_ws();if j_pos>=j_size {j_error=1;return 0;}c=load8(j_source+j_pos);j_pos=j_pos+1;
+            let item=j_parse_value(depth+1);
+            if item {store64(item+32,key);if !tail {store64(result+16,item);}else {store64(tail+24,item);}tail=item;store64(result+40,tail);}
+            j_ws();if j_pos>=j_size {j_error=1;return 0;}c=load8(j_source+j_pos);j_pos=j_pos+1;
             if c==end {return result;}if c!=44 {j_error=1;return 0;}j_ws();
         }j_error=1;return 0;
     }
