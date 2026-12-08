@@ -64,6 +64,7 @@ fn pc_v4_node_access(node,nodes) {
         if m_eq(type,"extrude") && j_get(node,"endCondition") && !m_eq(end,"blind") && !m_eq(end,"symmetric") && !m_eq(end,"through-all") && !m_eq(end,"up-to-body") {return m_cat("Unsupported extrusion extent: ",end);}
         return 0;
     }
+    if m_eq(type,"pipeSweep") || m_eq(type,"faceted") {return 0;}
     if m_eq(type,"edgeFinish") {
         let kind=j_string(node,"kind");if m_eq(kind,"chamfer") || m_eq(kind,"fillet") {return 0;}
         return m_cat("Unsupported edge finish: ",kind);
