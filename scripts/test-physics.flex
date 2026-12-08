@@ -18,6 +18,8 @@ fn main(argc,argv) {
     h_ok(h_args(compiler,core,"-o","build/physics/test-core",0,0));
     let native=h_ok(h_args("build/physics/test-core",0,0,0,0,0));
     h_print(1,h_out(native));
+    h_ok(h_args(compiler,"libs/physics/tests/manipulation.flex","-o","build/physics/test-manipulation",0,0));
+    h_ok(h_args("build/physics/test-manipulation",0,0,0,0,0));
     h_ok(h_args(compiler,"--target","wasm32",core,"-o","build/physics/test-core.wasm"));
     let request=j_object();
     j_set(request,"module",j_string(h_real("build/physics/test-core.wasm")));
@@ -27,6 +29,7 @@ fn main(argc,argv) {
     h_print(1,"Native and WebAssembly physics agree\n");
     if gpu {
         h_ok(h_args(compiler,"libs/physics/tests/gpu.flex","-o","build/physics/test-gpu",0,0));
+        h_ok(h_args(compiler,"libs/physics/tests/gpu-graph.flex","-o","build/physics/test-gpu-graph",0,0));
         let targets=h_args("hip","rdna-gfx1201",0,0,0,0);
         i=0;
         while i<h_count(targets) {
@@ -35,6 +38,7 @@ fn main(argc,argv) {
             h_ok(h_args(compiler,"--target",target,"libs/physics/kernels/rollout.flex","-o",image));
             let result=h_ok(h_args("build/physics/test-gpu",image,0,0,0,0));
             h_print(1,h_cat3(target,": ",h_out(result)));
+            h_ok(h_args("build/physics/test-gpu-graph",image,0,0,0,0));
             i=i+1;
         }
     }

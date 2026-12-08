@@ -346,3 +346,18 @@ collision/parameter queues and three- or six-worker fused contact iterations. It
 host polling/clock hooks and content-addressed build artifacts without robot or
 renderer dependencies. It is an explicit native backend with its own qualified
 contact model; the common scalar/Wasm/GPU paths remain unchanged.
+## Reusable host-side tools
+
+- [Flexible ribbons](ribbon.md) add width, shear and torsion to oriented body chains.
+- `support.flex` provides `ph_support_reachable` for caller-defined compound
+  groups and anchored surfaces. Supply caller-owned scratch using
+  `ph_support_workspace_bytes`. The query follows positive load-bearing contacts.
+- `snapshot.flex` copies the relocatable numerical world, including warm contact
+  history, with `ph_snapshot_save` and `ph_snapshot_restore`. Restore into a
+  world with the same capacities. These functions handle in-process arena
+  buffers; a portable file format and application state belong to the caller.
+- [Robotics tools](../robotics/README.md) include axial contact travel and
+  sampled pose checks.
+- `lib/hip-graphs.flex` captures a repeated sequence of caller-configured HIP
+  launches in one executable graph. The caller owns the stream, kernels,
+  and devices referenced by those launches.
