@@ -1,0 +1,14 @@
+plugin render.ui_quad_vertex v1 {}
+shader vertex {
+    input vid: u32 builtin(vertex_index)
+    output pos: vec4f builtin(position)
+    output uv: vec2f location(0)
+
+    fn main() -> void {
+        let p: vec2f = vec2f(0.0, 0.0)
+        if vid == 1u { p = vec2f(2.0, 0.0) }
+        if vid == 2u { p = vec2f(0.0, 2.0) }
+        uv = vec2f(p.x, 1.0 - p.y)
+        pos = vec4f(p * 2.0 - vec2f(1.0), 0.0, 1.0)
+    }
+}

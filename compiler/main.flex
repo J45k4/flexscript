@@ -42,7 +42,7 @@ global token = 0;
 global token_size = 0;
 global token_value = 0;
 global global_count = 0;
-global source_function_capacity = 4096;
+global source_function_capacity = 8192;
 global locals = 0;
 global local_count = 0;
 global slots = 0;
@@ -1152,7 +1152,7 @@ fn load_module(path) {
     }
     let known = source_known(path, device, inode);
     if known >= 0 { if fd >= 0 { syscall(3, fd, 0, 0, 0, 0, 0); } return known; }
-    if module_count == 256 { fail("too many imported files (maximum 256 including entry)"); }
+    if module_count == 512 { fail("too many imported files (maximum 512 including entry)"); }
     if import_depth == 64 { fail("import nesting exceeds 64 files"); }
     if remote {
         if !source_deadline { source_deadline = net_now() + 30000; }
@@ -1995,8 +1995,8 @@ fn compiler_initialize() {
     lowering_entries=alloc(2048*32);lowering_count=0;
     ffi_entries = alloc(40);
     ffi_fixups = alloc(64);
-    modules = alloc(256 * 64);
-    module_urls = alloc(256 * 8);
+    modules = alloc(512 * 64);
+    module_urls = alloc(512 * 8);
     input_stat = alloc(144);
     tx_sites=alloc(source_function_capacity*24);tx_literal_flags=alloc(source_function_capacity*8);tx_requests=alloc(16*48);tx_inputs=alloc(8192*16);
     if source < 0 || output < 0 || globals < 0 || functions < 0 || locals < 0

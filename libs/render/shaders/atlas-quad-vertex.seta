@@ -1,0 +1,21 @@
+plugin render.atlas_quad_vertex v1 {}
+shader vertex {
+    struct AtlasQuad {
+        center_across: vec4f,
+        down_band: vec4f
+    }
+    input vid: u32 builtin(vertex_index)
+    output pos: vec4f builtin(position)
+    output uv: vec2f location(0)
+    uniform quad: AtlasQuad binding(2)
+
+    fn main() -> void {
+        let px: f32 = -1.0
+        let py: f32 = -1.0
+        if vid == 1u or vid == 3u or vid == 4u { px = 1.0 }
+        if vid == 2u or vid == 4u or vid == 5u { py = 1.0 }
+        let xy: vec2f = quad.center_across.xy + px * quad.center_across.zw + py * quad.down_band.xy
+        pos = vec4f(xy.x, -xy.y, 0.0, 1.0)
+        uv = vec2f((px + 1.0) * 0.5, quad.down_band.z + (py + 1.0) * 0.5 * quad.down_band.w)
+    }
+}

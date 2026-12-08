@@ -34,7 +34,9 @@ fn sg_emit_type(ty) {
 }
 fn sg_variable(prefix,id,ty) {if shader_target!=2 {sg_emit_type(ty);sg_text(" ");sg_id(prefix,id);}else {sg_id(prefix,id);sg_text(": ");sg_emit_type(ty);}return 0;}
 fn sg_builtin_word(id) {
-    if id==1 {return "sin";}if id==2 {return "cos";}if id==3 {return "abs";}if id==4 {return "sqrt";}if id==5 {return "floor";}if id==6 {return "ceil";}if id==7 {return "fract";}if id==8 {return "normalize";}if id==9 {return "length";}if id==10 {return "dot";}if id==11 {return "cross";}if id==12 {return "min";}if id==13 {return "max";}if id==14 {return "clamp";}if id==15 {return "mix";}return "pow";
+    if id==1 {return "sin";}if id==2 {return "cos";}if id==3 {return "abs";}if id==4 {return "sqrt";}if id==5 {return "floor";}if id==6 {return "ceil";}if id==7 {return "fract";}if id==8 {return "normalize";}if id==9 {return "length";}if id==10 {return "dot";}if id==11 {return "cross";}if id==12 {return "min";}if id==13 {return "max";}if id==14 {return "clamp";}if id==15 {return "mix";}
+    if id==21 {if shader_target==2 {return "dpdx";}return "dFdx";}
+    if id==22 {if shader_target==2 {return "dpdy";}return "dFdy";}return "pow";
 }
 fn sg_emit_args(args,count) {let i=0;while i<count {if i {sg_text(", ");}sg_emit_expr(load64(args+i*8));i=i+1;}return 0;}
 fn sg_operator(op) {
@@ -82,7 +84,8 @@ fn sg_emit_statement(n) {
     else if kind==23 {
         sg_text("for (");if shader_target==2 {sg_text("var ");}sg_variable("sw_v",a,1);sg_text(" = ");sg_number(b);sg_text("; ");sg_id("sw_v",a);sg_text(" < ");sg_number(c);sg_text("; ");sg_id("sw_v",a);sg_text(" = ");sg_id("sw_v",a);sg_text(" + 1) ");sg_emit_statement(load64(n+40));
     }else if kind==24 {sg_emit_expr(a);sg_text(" ");if c!=61 {let op=43;if c==273 {op=45;}if c==274 {op=42;}if c==275 {op=47;}sg_operator(op);}sg_text("= ");sg_emit_expr(b);sg_text(";\n");}
-    else if kind==25 {sg_emit_expr(a);sg_text(";\n");}return 0;
+    else if kind==25 {sg_emit_expr(a);sg_text(";\n");}
+    else if kind==26 {sg_text("discard;\n");}return 0;
 }
 fn sg_attribute(p) {
     let builtin=load64(p+40);if !builtin {sg_text("@location(");sg_number(load64(p+32));sg_text(") ");if sg_scalar(load64(p+16))!=4 && ((load64(p+24)==2 && sg_stage==1) || (load64(p+24)==1 && sg_stage==2)) {sg_text("@interpolate(flat) ");}return 0;}
@@ -92,7 +95,8 @@ fn sg_gl_builtin(id) {
     if id==1 {if sg_stage==1 {return sg_text("gl_Position");}return sg_text("gl_FragCoord");}
     if id==2 {return sg_text("uint(gl_VertexID)");}if id==3 {return sg_text("uint(gl_InstanceID)");}
     if id==4 {return sg_text("gl_FrontFacing");}if id==5 {return sg_text("gl_FragDepth");}
-    if id==6 {return sg_text("gl_GlobalInvocationID");}if id==7 {return sg_text("gl_LocalInvocationID");}return sg_text("gl_WorkGroupID");
+    if id==6 {return sg_text("gl_GlobalInvocationID");}if id==7 {return sg_text("gl_LocalInvocationID");}
+    if id==9 {return sg_text("gl_PointSize");}if id==10 {return sg_text("gl_PointCoord");}return sg_text("gl_WorkGroupID");
 }
 // Structs come first so resources, prototypes and locals can name them. The
 // layout comment is the host ABI: byte offsets and the padded struct size.
@@ -137,18 +141,21 @@ fn sg_emit_function(f,id,prototype) {
     let block=load64(f+48);let n=load64(block+16);while n {sg_emit_statement(n);n=load64(n+56);}sg_text("}\n");return 0;
 }
 fn sg_emit_entry() {
-    let outputs=0;let i=0;while i<sg_decl_count {if load64(sg_decls+i*64+24)==2 {outputs=outputs+1;}i=i+1;}
+    let outputs=0;let i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 && (shader_target!=2 || load64(p+40)!=9) {outputs=outputs+1;}i=i+1;}
     if shader_target==2 {
-        if outputs {sg_text("struct sw_Output {\n");i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 {sg_attribute(p);sg_variable("sw_o",i,load64(p+16));sg_text(",\n");}i=i+1;}sg_text("}\n");}
+        if outputs {sg_text("struct sw_Output {\n");i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 && load64(p+40)!=9 {sg_attribute(p);sg_variable("sw_o",i,load64(p+16));sg_text(",\n");}i=i+1;}sg_text("}\n");}
         if sg_stage==1 {sg_text("@vertex ");}if sg_stage==2 {sg_text("@fragment ");}if sg_stage==3 {sg_text("@compute @workgroup_size(");sg_number(load64(sg_work));sg_text(", ");sg_number(load64(sg_work+8));sg_text(", ");sg_number(load64(sg_work+16));sg_text(") ");}
-        sg_text("fn main(");let first=1;i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==1 {if !first {sg_text(", ");}first=0;sg_attribute(p);sg_variable("sw_i",i,load64(p+16));}i=i+1;}sg_text(")");if outputs {sg_text(" -> sw_Output");}sg_text(" {\n");
+        sg_text("fn main(");let first=1;i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==1 && load64(p+40)!=10 {if !first {sg_text(", ");}first=0;sg_attribute(p);sg_variable("sw_i",i,load64(p+16));}i=i+1;}sg_text(")");if outputs {sg_text(" -> sw_Output");}sg_text(" {\n");
     }else {sg_text("void main() {\n");}
     // WGSL private variables start at zero. Explicitly give GLSL outputs the
     // same value before user code, including conditionally assigned outputs.
     if shader_target!=2 {i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 {sg_id("sw_r",i);sg_text(" = ");sg_emit_type(load64(p+16));sg_text("(0);\n");}i=i+1;}}
-    i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==1 {if shader_target==2 || load64(p+40) {sg_id("sw_r",i);sg_text(" = ");if shader_target==2 {sg_id("sw_i",i);}else {sg_gl_builtin(load64(p+40));}sg_text(";\n");}}i=i+1;}
+    i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==1 {
+        if shader_target==2 && load64(p+40)==10 {sg_id("sw_r",i);sg_text(" = vec2f(0.5f, 0.5f);\n");}
+        else if shader_target==2 || load64(p+40) {sg_id("sw_r",i);sg_text(" = ");if shader_target==2 {sg_id("sw_i",i);}else {sg_gl_builtin(load64(p+40));}sg_text(";\n");}
+    }i=i+1;}
     sg_id("sw_f",sg_entry);sg_text("();\n");
-    if shader_target==2 && outputs {sg_text("return sw_Output(");let first=1;i=0;while i<sg_decl_count {if load64(sg_decls+i*64+24)==2 {if !first {sg_text(", ");}first=0;sg_id("sw_r",i);}i=i+1;}sg_text(");\n");}
+    if shader_target==2 && outputs {sg_text("return sw_Output(");let first=1;i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 && load64(p+40)!=9 {if !first {sg_text(", ");}first=0;sg_id("sw_r",i);}i=i+1;}sg_text(");\n");}
     else if shader_target!=2 {i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 && load64(p+40) {sg_gl_builtin(load64(p+40));sg_text(" = ");sg_id("sw_r",i);sg_text(";\n");}i=i+1;}}
     sg_text("}\n");return 0;
 }

@@ -1,0 +1,10 @@
+plugin render.ui_quad_fragment v1 {}
+shader fragment {
+    input uv: vec2f location(0)
+    output color: vec4f location(0)
+    texture bar binding(0)
+
+    fn main() -> void {
+        color = sample(bar, uv)
+    }
+}

@@ -3,7 +3,7 @@ import "../../lib/ffi-words.flex";
 // depth-only. A depth variant may use its own vertex shader for deformation.
 fn render_material(d,vertex,fragment) {
     let program=render_program(d,vertex,fragment);if !program {return 0;}
-    let m=gui__zero(alloc(64),64);store64(m,d);store64(m+8,program);store64(m+32,1);store64(m+48,1);store64(m+56,1);return m;
+    let m=gui__zero(alloc(72),72);store64(m,d);store64(m+8,program);store64(m+32,1);store64(m+48,1);store64(m+56,1);return m;
 }
 fn render_depth_variant(m,vertex,fragment) {
     if !m || !load64(m+8) {return gui__fail("Material is closed");}
@@ -20,6 +20,19 @@ fn render_material_bind(m,pass) {
     if !m || !load64(m+8) || pass<0 || pass>2 {return gui__fail("Invalid material pass");}
     let d=load64(m);if !render_live(d) {return 0;}
     let p=load64(m+8);if pass==2 {p=load64(m+16);if !p {return gui__fail("Material has no depth shader variant");}}
+    if render_is_webgpu(d) {
+        render__wgpu_call("wgpu_bind_program",load64(d+56),p,0,0,0,0);
+        render__wgpu_call("wgpu_state",load64(d+56),1,load64(m+48),0,0,0);
+        render__wgpu_call("wgpu_state",load64(d+56),4,load64(m+32),0,0,0);
+        if pass==1 && load64(m+24) {
+            render__wgpu_call("wgpu_state",load64(d+56),0,1,0,0,0);
+            render__wgpu_call("wgpu_state",load64(d+56),2,0,0,0,0);
+        }else {
+            render__wgpu_call("wgpu_state",load64(d+56),0,0,0,0,0);
+            render__wgpu_call("wgpu_state",load64(d+56),2,load64(m+56),0,0,0);
+        }
+        return 1;
+    }
     render_gl(d,"glUseProgram",p,0,0,0,0,0);
     if load64(m+48) {render_gl(d,"glEnable",0x0b71,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b71,0,0,0,0,0);}
     if load64(m+32) {render_gl(d,"glEnable",0x0b44,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b44,0,0,0,0,0);}
@@ -46,15 +59,27 @@ fn render_matrix(m,pass,name,matrix) {
 }
 fn render_texture(m,pass,name,unit,target,texture) {
     if unit<0 || unit>15 || !render_material_bind(m,pass) {return 0;}
+    let d=load64(m);
+    if render_is_webgpu(d) {
+        render__wgpu_call("wgpu_bind_texture",load64(d+56),unit,texture,0,0,0);
+        return 1;
+    }
     let location=render_uniform(m,pass,name);if location<0 {return gui__fail("Required texture uniform is missing");}
-    let d=load64(m);render_gl(d,"glActiveTexture",0x84c0+unit,0,0,0,0,0);
+    render_gl(d,"glActiveTexture",0x84c0+unit,0,0,0,0,0);
     render_gl(d,"glBindTexture",target,texture,0,0,0,0);render_gl(d,"glUniform1i",location,unit,0,0,0,0);return 1;
 }
 // Named uniform blocks work with compiler-generated sw_blockN names and with
 // caller-written GLSL. Storage is reused by binding across material variants.
-fn render_block(m,pass,name,binding,data,bytes) {
-    if !data || binding<0 || binding>31 || bytes<1 || bytes>65536 || !render_material_bind(m,pass) {return 0;}
-    let d=load64(m);let program=load64(m+8);if pass==2 {program=load64(m+16);}
+fn render_block_update(m,pass,name,binding,data,bytes) {
+    if !m || !load64(m+8) || pass<0 || pass>2 || !data || binding<0 || binding>31 || bytes<1 || bytes>65536 {return 0;}
+    let d=load64(m);if !render_live(d) {return 0;}
+    let program=load64(m+8);if pass==2 {program=load64(m+16);if !program {return 0;}}
+    if render_is_webgpu(d) {
+        render__wgpu_call("wgpu_bind_program",load64(d+56),program,0,0,0,0);
+        render__wgpu_call("wgpu_bind_block",load64(d+56),binding,data,bytes,0,0);
+        return 1;
+    }
+    render_gl(d,"glUseProgram",program,0,0,0,0,0);
     let index=render_gl(d,"glGetUniformBlockIndex",program,name,0,0,0,0)&4294967295;
     if index==4294967295 {return gui__fail("Required uniform block is missing");}
     let required=load64(d+24);render_gl(d,"glGetActiveUniformBlockiv",program,index,0x8a40,required,0,0);
@@ -66,6 +91,10 @@ fn render_block(m,pass,name,binding,data,bytes) {
     }
     if !render_upload(d,load64(block+8),0x8a11,bytes,data,0x88e8) {return 0;}store64(block+16,bytes);
     render_gl(d,"glUniformBlockBinding",program,index,binding,0,0,0);render_gl(d,"glBindBufferBase",0x8a11,binding,load64(block+8),0,0,0);return 1;
+}
+fn render_block(m,pass,name,binding,data,bytes) {
+    if !data || binding<0 || binding>31 || bytes<1 || bytes>65536 || !render_material_bind(m,pass) {return 0;}
+    return render_block_update(m,pass,name,binding,data,bytes);
 }
 fn render_mesh(d,stride,attributes,count) {
     let vao=render_array(d);if !vao {return 0;}let buffer=render_buffer(d);
@@ -133,12 +162,18 @@ fn render_depth_target(d,width,height) {
 }
 fn render_begin(d,target,width,height) {
     if !render_live(d) || width<1 || height<1 {return 0;}
+    if render_is_webgpu(d) {
+        return render__wgpu_call("wgpu_begin",load64(d+56),width,height,0,0,0)!=0;
+    }
     let fbo=0;if target {if load64(target)!=d || !load64(target+16) {return gui__fail("Invalid render target");}fbo=load64(target+16);width=load64(target+24);height=load64(target+32);}
     render_gl(d,"glBindFramebuffer",0x8d40,fbo,0,0,0,0);render_gl(d,"glViewport",0,0,width,height,0,0);
     render_gl(d,"glDepthMask",1,0,0,0,0,0);render_gl(d,"glClear",0x4100,0,0,0,0,0);return 1;
 }
 fn render_clear_color(d,r,g,b,a) {
     if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {
+        return render__wgpu_call("wgpu_clear_color",load64(d+56),r,g,b,a,0)!=0;
+    }
     let clear=alloc(16);
     render_float(clear,r,255);render_float(clear+4,g,255);
     render_float(clear+8,b,255);render_float(clear+12,a,255);
@@ -148,9 +183,55 @@ fn render_clear_color(d,r,g,b,a) {
 }
 fn render_finish(d,do_swap) {
     if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {
+        return render__wgpu_call("wgpu_finish",load64(d+56),do_swap!=0,0,0,0,0)!=0;
+    }
     if do_swap {return gui_gl_swap(load64(d));}
     render_gl(d,"glFinish",0,0,0,0,0,0);
     return 1;
+}
+fn render_viewport(d,x,y,width,height) {
+    if !render_live(d) || width<1 || height<1 {return 0;}
+    if render_is_webgpu(d) {return render__wgpu_call("wgpu_viewport",load64(d+56),x,y,width,height,0)!=0;}
+    render_gl(d,"glViewport",x,y,width,height,0,0);return 1;
+}
+fn render_blend(d,enabled) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {return render__wgpu_call("wgpu_state",load64(d+56),0,enabled!=0,0,0,0)!=0;}
+    if enabled {render_gl(d,"glEnable",0x0be2,0,0,0,0,0);render_gl(d,"glBlendFunc",0x0302,0x0303,0,0,0,0);}
+    else {render_gl(d,"glDisable",0x0be2,0,0,0,0,0);}return 1;
+}
+fn render_depth_test(d,enabled) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {return render__wgpu_call("wgpu_state",load64(d+56),1,enabled!=0,0,0,0)!=0;}
+    if enabled {render_gl(d,"glEnable",0x0b71,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b71,0,0,0,0,0);}return 1;
+}
+fn render_depth_write(d,enabled) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {return render__wgpu_call("wgpu_state",load64(d+56),2,enabled!=0,0,0,0)!=0;}
+    render_gl(d,"glDepthMask",enabled!=0,0,0,0,0,0);return 1;
+}
+fn render_depth_lequal(d,lequal) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {return render__wgpu_call("wgpu_state",load64(d+56),3,lequal!=0,0,0,0)!=0;}
+    let fn_mode=0x0201;if lequal {fn_mode=0x0203;}
+    render_gl(d,"glDepthFunc",fn_mode,0,0,0,0,0);return 1;
+}
+fn render_cull(d,enabled) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {return render__wgpu_call("wgpu_state",load64(d+56),4,enabled!=0,0,0,0)!=0;}
+    if enabled {render_gl(d,"glEnable",0x0b44,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b44,0,0,0,0,0);}return 1;
+}
+fn render_front_ccw(d,ccw) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {return render__wgpu_call("wgpu_state",load64(d+56),5,ccw!=0,0,0,0)!=0;}
+    let mode=0x0900;if ccw {mode=0x0901;}
+    render_gl(d,"glFrontFace",mode,0,0,0,0,0);return 1;
+}
+fn render_point_size(d,enabled) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) || load64(d+64) {return 1;}
+    if enabled {render_gl(d,"glEnable",0x8642,0,0,0,0,0);}else {render_gl(d,"glDisable",0x8642,0,0,0,0,0);}return 1;
 }
 fn render_target_texture(t) {
     if !t || !load64(t+16) {return 0;}return load64(t+8);

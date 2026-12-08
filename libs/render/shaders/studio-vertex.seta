@@ -1,0 +1,75 @@
+plugin render.studio_vertex v1 {}
+shader vertex {
+    struct StudioBlock {
+        camera: mat4f,
+        camera_pan: vec4f,
+        cam_eye: vec4f,
+        cam_right: vec4f,
+        cam_up: vec4f,
+        cam_fwd: vec4f,
+        axis: vec4f,
+        pivot: vec4f,
+        sel_mode: vec4i
+    }
+    input position: vec3f location(0)
+    input vertexColor: vec4f location(1)
+    input vertexNormal: vec3f location(2)
+    input vid: u32 builtin(vertex_index)
+    output pos: vec4f builtin(position)
+    output world: vec3f location(0)
+    output vNormal: vec3f location(1)
+    output picked: i32 location(2)
+    output ink: vec4f location(3)
+    output pt_size: f32 builtin(point_size)
+    uniform block: StudioBlock binding(0)
+
+    fn main() -> void {
+        ink = vertexColor
+        let vid_i: i32 = i32(vid)
+        if vid_i >= block.sel_mode.x and vid_i < block.sel_mode.y {
+            picked = 1
+        } else {
+            picked = 0
+        }
+        let w: vec3f = position
+        let n: vec3f = vertexNormal
+        let moving: i32 = block.sel_mode.z
+        if moving == 2 {
+            w = position + block.pivot.xyz
+        } else if moving != 0 {
+            let p: vec3f = block.pivot.xyz
+            let ax: vec3f = block.axis.xyz
+            let cs_x: f32 = block.axis.w
+            let cs_y: f32 = block.pivot.w
+            let r: vec3f = position - p
+            w = p + cs_x * r + cs_y * cross(ax, r) + (1.0 - cs_x) * dot(ax, r) * ax
+            n = cs_x * n + cs_y * cross(ax, n) + (1.0 - cs_x) * dot(ax, n) * ax
+        }
+        world = w
+        vNormal = n
+        let clip: vec4f = block.camera * vec4f(w - block.camera_pan.xyz, 1.0)
+        let ortho_x: f32 = block.camera_pan.w
+        let ortho_y: f32 = block.cam_eye.w
+        let cx: f32 = clip.x
+        let cy: f32 = clip.y
+        let cz: f32 = clip.z
+        let cw: f32 = clip.w
+        if ortho_x > 0.0 {
+            cz = ortho_x * (2.0 * (cw - 0.001) / (ortho_y - 0.001) - 1.0)
+            cw = ortho_x
+        }
+        let lo: i32 = block.sel_mode.w
+        if lo == 2 { cz = cz - 0.00025 * cw }
+        if lo == 3 { cz = cz - 0.00002 * cw }
+        if lo == 6 { cz = cz - 0.0003 * cw }
+        cz = cz * block.cam_right.w + cw * block.cam_up.w
+        pos = vec4f(cx, cy, cz, cw)
+        if lo == 5 {
+            pt_size = 11.0
+        } else if lo == 6 {
+            pt_size = 17.0
+        } else {
+            pt_size = 5.0
+        }
+    }
+}

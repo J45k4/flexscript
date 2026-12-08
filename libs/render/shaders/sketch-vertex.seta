@@ -1,0 +1,50 @@
+plugin render.sketch_vertex v1 {}
+shader vertex {
+    struct SketchBlock {
+        camera: mat4f,
+        camera_pan: vec4f,
+        sk_origin: vec4f,
+        sk_u: vec4f,
+        sk_v: vec4f,
+        flags: vec4i
+    }
+    input point: vec3f location(0)
+    output pos: vec4f builtin(position)
+    output distancePx: f32 location(0)
+    output pt_size: f32 builtin(point_size)
+    uniform block: SketchBlock binding(0)
+
+    fn main() -> void {
+        let clip: vec4f = vec4f(point.xy, 0.0, 1.0)
+        let cx: f32 = clip.x
+        let cy: f32 = clip.y
+        let cz: f32 = clip.z
+        let cw: f32 = clip.w
+        if block.flags.y != 0 {
+            let world: vec3f = block.sk_origin.xyz + point.x * block.sk_u.xyz + point.y * block.sk_v.xyz
+            let c3d: vec4f = block.camera * vec4f(world - block.camera_pan.xyz, 1.0)
+            cx = c3d.x
+            cy = c3d.y
+            cz = c3d.z
+            cw = c3d.w
+            let ortho_x: f32 = block.camera_pan.w
+            let ortho_y: f32 = block.sk_origin.w
+            if ortho_x > 0.0 {
+                cz = ortho_x * (2.0 * (cw - 0.001) / (ortho_y - 0.001) - 1.0)
+                cw = ortho_x
+            }
+            cz = cz - 0.00035 * cw
+        }
+        cz = cz * block.sk_u.w + cw * block.sk_v.w
+        pos = vec4f(cx, cy, cz, cw)
+        distancePx = point.z
+        let g: i32 = block.flags.x
+        if g == 5 {
+            pt_size = 13.0
+        } else if g == 8 or g == 9 {
+            pt_size = 11.0
+        } else {
+            pt_size = 7.0
+        }
+    }
+}

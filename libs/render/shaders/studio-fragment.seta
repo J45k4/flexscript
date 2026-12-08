@@ -1,0 +1,129 @@
+plugin render.studio_fragment v1 {}
+shader fragment {
+    struct StudioBlock {
+        camera: mat4f,
+        camera_pan: vec4f,
+        cam_eye: vec4f,
+        cam_right: vec4f,
+        cam_up: vec4f,
+        cam_fwd: vec4f,
+        axis: vec4f,
+        pivot: vec4f,
+        sel_mode: vec4i
+    }
+    input world: vec3f location(0)
+    input vNormal: vec3f location(1)
+    input picked: i32 location(2)
+    input ink: vec4f location(3)
+    input pt_coord: vec2f builtin(point_coord)
+    output color: vec4f location(0)
+    uniform block: StudioBlock binding(0)
+
+    fn smoothstep_f(e0: f32, e1: f32, x: f32) -> f32 {
+        let t: f32 = clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    fn reflect3(i: vec3f, n: vec3f) -> vec3f {
+        return i - n * (2.0 * dot(n, i))
+    }
+
+    fn main() -> void {
+        let flatN: vec3f = cross(dpdx(world), dpdy(world))
+        let lo: i32 = block.sel_mode.w
+        if lo == 1 or lo == 2 {
+            color = vec4f(ink.rgb, 1.0)
+            return
+        }
+        if lo == 4 {
+            color = vec4f(ink.rgb, ink.a)
+            return
+        }
+        if lo == 5 {
+            let d: f32 = length(pt_coord - vec2f(0.5))
+            if d > 0.5 { discard }
+            if d > 0.30 {
+                color = vec4f(0.92, 0.96, 0.98, 1.0)
+            } else {
+                color = vec4f(0.22, 0.58, 0.74, 1.0)
+            }
+            return
+        }
+        if lo == 6 {
+            let d: f32 = length(pt_coord - vec2f(0.5))
+            if d > 0.5 or d < 0.32 { discard }
+            color = vec4f(ink.rgb, 0.95)
+            return
+        }
+        let n: vec3f = vec3f(0.0, 0.0, 1.0)
+        if dot(vNormal, vNormal) > 0.01 {
+            n = normalize(vNormal)
+        } else {
+            n = normalize(flatN)
+        }
+        let v: vec3f = normalize(block.cam_eye.xyz - world)
+        if block.camera_pan.w > 0.0 {
+            v = normalize(-block.cam_fwd.xyz)
+        }
+        if dot(n, v) < 0.0 { n = -n }
+        let matId: i32 = 0
+        if picked != 1 {
+            matId = 255 - i32(floor(ink.a * 255.0 + 0.5))
+        }
+        let camRight: vec3f = block.cam_right.xyz
+        let camUp: vec3f = block.cam_up.xyz
+        let camFwd: vec3f = block.cam_fwd.xyz
+        let keyDir: vec3f = normalize(-0.48 * camRight + 0.56 * camUp - 0.67 * camFwd)
+        let fillDir: vec3f = normalize(0.78 * camRight - 0.18 * camUp - 0.60 * camFwd)
+        let rimDir: vec3f = normalize(0.30 * camRight + 0.72 * camUp + 0.62 * camFwd)
+        let keyDiff: f32 = max(0.0, dot(n, keyDir))
+        let fillDiff: f32 = max(0.0, dot(n, fillDir))
+        let rimDiff: f32 = max(0.0, dot(n, rimDir))
+        let keyHalf: vec3f = normalize(keyDir + v)
+        let kh: f32 = max(0.0, dot(n, keyHalf))
+        let fillHalf: vec3f = normalize(fillDir + v)
+        let fh: f32 = max(0.0, dot(n, fillHalf))
+        let ndv: f32 = max(0.0, dot(n, v))
+        let hemi: f32 = 0.5 + 0.5 * dot(n, camUp)
+        let ambient: vec3f = mix(vec3f(0.20, 0.24, 0.29), vec3f(0.34, 0.37, 0.40), hemi)
+        let base: vec3f = ink.rgb
+        if picked == 1 {
+            base = vec3f(0.98, 0.69, 0.28)
+        }
+        let metallic: f32 = 0.0
+        let ambS: f32 = 1.0
+        let diffS: f32 = 1.0
+        let broadA: f32 = 0.11
+        let broadE: f32 = 18.0
+        let sharpA: f32 = 0.34
+        let sharpE: f32 = 64.0
+        let fillA: f32 = 0.12
+        let fresA: f32 = 0.14
+        let fresE: f32 = 3.2
+        let envR: f32 = 0.0
+        if matId == 1 {
+            metallic = 0.82; ambS = 0.78; diffS = 0.62; broadA = 0.28; broadE = 10.0; sharpA = 0.62; sharpE = 44.0; fillA = 0.28; fresA = 0.34; fresE = 2.4; envR = 0.32
+        } else if matId == 2 {
+            metallic = 0.88; ambS = 0.62; diffS = 0.54; broadA = 0.26; broadE = 14.0; sharpA = 0.78; sharpE = 72.0; fillA = 0.30; fresA = 0.40; fresE = 2.6; envR = 0.36
+        } else if matId == 3 {
+            metallic = 0.86; ambS = 0.72; diffS = 0.58; broadA = 0.30; broadE = 12.0; sharpA = 0.68; sharpE = 56.0; fillA = 0.26; fresA = 0.34; fresE = 2.5; envR = 0.30
+        } else if matId == 4 {
+            metallic = 0.88; ambS = 0.68; diffS = 0.56; broadA = 0.32; broadE = 12.0; sharpA = 0.74; sharpE = 64.0; fillA = 0.28; fresA = 0.36; fresE = 2.4; envR = 0.32
+        } else if matId == 5 {
+            ambS = 0.94; diffS = 1.02; broadA = 0.14; broadE = 24.0; sharpA = 0.58; sharpE = 96.0; fillA = 0.16; fresA = 0.22; fresE = 3.0; envR = 0.08
+        } else if matId == 6 {
+            ambS = 1.06; diffS = 0.98; broadA = 0.06; broadE = 10.0; sharpA = 0.05; sharpE = 24.0; fillA = 0.04; fresA = 0.06; fresE = 3.6
+        } else if matId == 7 {
+            ambS = 0.86; diffS = 0.90; broadA = 0.04; broadE = 8.0; sharpA = 0.02; sharpE = 16.0; fillA = 0.02; fresA = 0.14; fresE = 2.2
+        } else if matId == 8 {
+            ambS = 0.96; diffS = 1.02; broadA = 0.10; broadE = 14.0; sharpA = 0.14; sharpE = 36.0; fillA = 0.06; fresA = 0.08; fresE = 3.4
+        } else if matId == 9 {
+            metallic = 0.08; ambS = 0.84; diffS = 0.80; broadA = 0.18; broadE = 28.0; sharpA = 0.88; sharpE = 128.0; fillA = 0.26; fresA = 0.48; fresE = 2.0; envR = 0.26
+        }
+        let specTint: vec3f = mix(vec3f(1.0), base, metallic)
+        let envCol: vec3f = mix(vec3f(0.18, 0.22, 0.28), vec3f(0.96, 0.97, 1.0), smoothstep_f(-0.35, 0.65, dot(reflect3(-v, n), camUp)))
+        let diffuse: vec3f = ambient * ambS + (vec3f(0.68, 0.67, 0.64) * keyDiff + vec3f(0.22, 0.26, 0.32) * fillDiff + vec3f(0.18, 0.22, 0.27) * rimDiff) * diffS
+        let spec: vec3f = specTint * (vec3f(0.96, 0.98, 1.0) * (broadA * pow(kh, broadE) + sharpA * pow(kh, sharpE)) + vec3f(0.84, 0.92, 1.0) * (fillA * pow(fh, 32.0)) + vec3f(0.86, 0.94, 1.0) * (fresA * pow(1.0 - ndv, fresE)) + envCol * envR)
+        color = vec4f(clamp(base * diffuse + spec, vec3f(0.0), vec3f(1.0)), 1.0)
+    }
+}

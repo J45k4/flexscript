@@ -1,0 +1,78 @@
+plugin render.sketch_fragment v1 {}
+shader fragment {
+    struct SketchBlock {
+        camera: mat4f,
+        camera_pan: vec4f,
+        sk_origin: vec4f,
+        sk_u: vec4f,
+        sk_v: vec4f,
+        flags: vec4i
+    }
+    input distancePx: f32 location(0)
+    input pt_coord: vec2f builtin(point_coord)
+    output color: vec4f location(0)
+    uniform block: SketchBlock binding(0)
+
+    fn fmod(x: f32, y: f32) -> f32 {
+        return x - y * floor(x / y)
+    }
+
+    fn main() -> void {
+        let guide: i32 = block.flags.x
+        if guide == 11 {
+            color = vec4f(0.32, 0.72, 0.94, 0.24)
+            return
+        }
+        if guide == 12 {
+            color = vec4f(1.0, 0.72, 0.18, 0.22)
+            return
+        }
+        if guide == 6 and fmod(distancePx, 12.0) > 8.0 { discard }
+        if guide == 10 {
+            if fmod(distancePx, 10.0) > 6.0 { discard }
+            color = vec4f(1.0, 0.84, 0.04, 1.0)
+            return
+        }
+        if guide == 5 {
+            let d: f32 = length(pt_coord - vec2f(0.5))
+            if d > 0.5 { discard }
+            if d > 0.32 {
+                color = vec4f(0.87, 0.94, 0.97, 1.0)
+            } else {
+                color = vec4f(0.22, 0.58, 0.74, 1.0)
+            }
+            return
+        }
+        if guide == 8 {
+            let d: f32 = length(pt_coord - vec2f(0.5))
+            if d > 0.5 { discard }
+            if d > 0.26 {
+                color = vec4f(1.0, 0.65, 0.0, 1.0)
+            } else {
+                color = vec4f(1.0, 0.95, 0.82, 1.0)
+            }
+            return
+        }
+        if guide == 9 {
+            let p: vec2f = abs(pt_coord - vec2f(0.5))
+            if max(p.x, p.y) < 0.26 { discard }
+            color = vec4f(1.0, 0.84, 0.04, 1.0)
+            return
+        }
+        if guide == 3 {
+            let p: vec2f = abs(pt_coord - vec2f(0.5))
+            if p.x < 0.24 and p.y < 0.24 { discard }
+        }
+        if guide == 7 {
+            color = vec4f(0.44, 0.75, 0.96, 1.0)
+        } else if guide == 4 or guide == 6 {
+            color = vec4f(0.22, 0.58, 0.74, 1.0)
+        } else if guide == 2 {
+            color = vec4f(1.0, 0.69, 0.27, 1.0)
+        } else if guide == 1 {
+            color = vec4f(0.20, 0.28, 0.30, 1.0)
+        } else {
+            color = vec4f(0.56, 0.85, 0.72, 1.0)
+        }
+    }
+}

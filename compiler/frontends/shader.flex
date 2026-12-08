@@ -95,7 +95,8 @@ fn sg_builtin(name,size) {
     if s_equal(name,size,"mix",3) {return 15;}if s_equal(name,size,"pow",3) {return 16;}
     if s_equal(name,size,"sample",6) {return 17;}if s_equal(name,size,"sample_level",12) {return 18;}
     if s_equal(name,size,"array_length",12) {return 19;}
-    if s_equal(name,size,"sample_compare",14) {return 20;}return 0;
+    if s_equal(name,size,"sample_compare",14) {return 20;}
+    if s_equal(name,size,"dpdx",4) {return 21;}if s_equal(name,size,"dpdy",4) {return 22;}return 0;
 }
 fn sg_arg_type(args,i) {return load64(load64(args+i*8)+8);}
 // Compare decimal literals to the exact finite f32 maximum without depending
@@ -138,6 +139,11 @@ fn sg_call_type(id,args,count) {
         sg_require(sg_arg_type(args,1),5);sg_require(sg_arg_type(args,2),4);if sg_stage!=2 {s_fail("sample_compare requires fragment stage");}return 4;
     }
     if id==19 {let n=load64(args);if load64(n)!=3 {s_fail("array_length requires a buffer");}let kind=load64(sg_decls+load64(n+16)*64+24);if kind!=4 && kind!=5 {s_fail("array_length requires a buffer");}return 3;}
+    if id==21 || id==22 {
+        if sg_stage!=2 {s_fail("shader derivatives require fragment stage");}
+        if scalar!=4 {s_fail("shader derivatives require floating values");}
+        return ty;
+    }
     if !sg_numeric(ty) {s_fail("shader builtin requires numeric values");}
     if id!=3 && id!=12 && id!=13 && id!=14 && scalar!=4 {s_fail("shader builtin requires f32 values");}
     if id==3 && scalar==3 {s_fail("abs requires signed or floating values");}
@@ -253,6 +259,9 @@ fn sg_statement() {
         s_next();sg_name();let name=ir_source+s_start;let size=s_size;s_next();if !s_is("in") {s_fail("expected in");}s_next();let low=s_literal();s_expect(271);let high=s_literal();
         if low< -1000000 || high>1000000 || high<low || high-low>1000000 {s_fail("shader loop bounds exceed one million");}
         let before=sg_local_count;sg_depth=sg_depth+1;let id=sg_local(name,size,1,1);let body=sg_block();sg_depth=sg_depth-1;sg_local_count=before;n=sg_node(23,15,id,low,high);store64(n+40,body);
+    }else if s_is("discard") {
+        if sg_stage!=2 {s_fail("shader discard requires fragment stage");}
+        s_next();s_semicolon();n=sg_node(26,15,0,0,0);
     }else if s_is("while") || s_is("repeat") {s_fail("shader loops require literal-bounded for");}
     else if s_token==123 {n=sg_block();}
     else {
@@ -265,13 +274,16 @@ fn sg_statement() {
 fn sg_builtin_id() {
     if s_is("position") {return 1;}if s_is("vertex_index") {return 2;}if s_is("instance_index") {return 3;}
     if s_is("front_facing") {return 4;}if s_is("frag_depth") {return 5;}
-    if s_is("global_id") {return 6;}if s_is("local_id") {return 7;}if s_is("workgroup_id") {return 8;}return 0;
+    if s_is("global_id") {return 6;}if s_is("local_id") {return 7;}if s_is("workgroup_id") {return 8;}
+    if s_is("point_size") {return 9;}if s_is("point_coord") {return 10;}return 0;
 }
 fn sg_builtin_valid(kind,ty,builtin) {
     if builtin==1 {return ty==7 && ((sg_stage==1 && kind==2) || (sg_stage==2 && kind==1));}
     if builtin==2 || builtin==3 {return sg_stage==1 && kind==1 && ty==3;}
     if builtin==4 {return sg_stage==2 && kind==1 && ty==2;}
     if builtin==5 {return sg_stage==2 && kind==2 && ty==4;}
+    if builtin==9 {return sg_stage==1 && kind==2 && ty==4;}
+    if builtin==10 {return sg_stage==2 && kind==1 && ty==5;}
     if builtin>=6 {return sg_stage==3 && kind==1 && ty==12;}return 0;
 }
 fn sg_declaration(kind) {
