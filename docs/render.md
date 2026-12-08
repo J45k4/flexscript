@@ -8,7 +8,12 @@ remain in Setaworld in this first extraction.
 
 ## Device and lifetime
 
-`render_open(title,width,height,flags)` owns a native OpenGL 4.5 window.
+`render_open(title,width,height,flags)` owns a native OpenGL 4.5 window with
+4x hardware MSAA enabled by default (falling back to 1x if unavailable).
+`render_open_msaa(title,width,height,flags,samples)` requests an explicit MSAA
+sample count (`0..16`, with 1x fallback), `render_multisample(device,enable)`
+toggles `GL_MULTISAMPLE` on desktop GL, and `render_samples(device)` returns
+the active framebuffer sample count (`>= 1`).
 `render_attach(gui_window)` uses an existing window and leaves it alive on
 `render_close(device)`. `render_window(device)` returns the live GUI window handle.
 Programs, vertex buffers/arrays, textures and depth targets created

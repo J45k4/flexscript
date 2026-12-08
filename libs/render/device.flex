@@ -28,15 +28,24 @@ fn render_attach(window) {
     }
     return d;
 }
-fn render_open(title,width,height,flags) {
+fn render_open_msaa(title,width,height,flags,samples) {
+    if samples<0 || samples>16 {return gui__fail("Invalid MSAA sample count");}
     if render__wgpu_available() {
         let w=gui_open(title,width,height,flags);if !w {return 0;}
-        let d=render_attach(w);if !d {gui_close(w);return 0;}
+        let ctx=render__wgpu_call("wgpu_open",w,samples,0,0,0,0);
+        if !ctx {gui_close(w);return 0;}
+        let d=gui__zero(alloc(72),72);
+        store64(d,w);store64(d+24,alloc(16));store64(d+56,ctx);
         store64(d+40,1);return d;
     }
-    let w=gui_gl_open(title,width,height,flags,4,5,0);if !w {return 0;}
+    let w=gui_gl_open_msaa(title,width,height,flags,4,5,0,samples);if !w {return 0;}
     let d=render_attach(w);if !d {gui_close(w);return 0;}
-    store64(d+40,1);return d;
+    store64(d+40,1);
+    if samples>1 && !load64(d+64) {render_gl(d,"glEnable",0x809d,0,0,0,0,0);}
+    return d;
+}
+fn render_open(title,width,height,flags) {
+    return render_open_msaa(title,width,height,flags,4);
 }
 fn render_live(d) {
     if !d || load64(d+8) {return gui__fail("Renderer is closed");}

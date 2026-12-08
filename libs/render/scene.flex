@@ -233,6 +233,26 @@ fn render_point_size(d,enabled) {
     if render_is_webgpu(d) || load64(d+64) {return 1;}
     if enabled {render_gl(d,"glEnable",0x8642,0,0,0,0,0);}else {render_gl(d,"glDisable",0x8642,0,0,0,0,0);}return 1;
 }
+fn render_multisample(d,enabled) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) || load64(d+64) {return 1;}
+    if enabled {render_gl(d,"glEnable",0x809d,0,0,0,0,0);}else {render_gl(d,"glDisable",0x809d,0,0,0,0,0);}return 1;
+}
+fn render_samples(d) {
+    if !render_live(d) {return 0;}
+    if render_is_webgpu(d) {
+        if render__wgpu_sym("wgpu_samples") {
+            let n=render__wgpu_call("wgpu_samples",load64(d+56),0,0,0,0,0);
+            if n>1 {return n;}
+        }
+        return 1;
+    }
+    let p=load64(d+24);gui__put32(p,0);
+    render_gl(d,"glGetIntegerv",0x80a9,p,0,0,0,0);
+    let n=gui__u32(p);
+    if n>1 {return n;}
+    return 1;
+}
 fn render_target_texture(t) {
     if !t || !load64(t+16) {return 0;}return load64(t+8);
 }

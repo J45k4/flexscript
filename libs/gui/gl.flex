@@ -1,17 +1,32 @@
 import "window.flex";
 // Desktop core profile or OpenGL ES. Request the version the renderer needs.
-fn gui_gl_open(title,width,height,flags,major,minor,es) {
-    if major<1 || major>9 || minor<0 || minor>9 {return gui__fail("Invalid OpenGL version");}
-    if !gui_init() {return 0;}
+fn gui__gl_try_open(title,width,height,flags,major,minor,es,samples) {
     gui__call("SDL_GL_ResetAttributes",0,0,0,0,0,0);
     let profile=1;if es {profile=4;}
     if gui__int("SDL_GL_SetAttribute",17,major,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",18,minor,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",21,profile,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",5,1,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",6,24,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",7,8,0,0,0,0)<0 {return gui__sdl_error();}
+    if samples>1 {
+        if gui__int("SDL_GL_SetAttribute",13,1,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",14,samples,0,0,0,0)<0 {return gui__sdl_error();}
+    }
     let window=gui__create(title,width,height,flags,1);if !window {return 0;}
     let p=gui__record(window);let context=gui__call("SDL_GL_CreateContext",load64(p),0,0,0,0,0);
     if !context {gui__sdl_error();gui_close(window);return 0;}
     store64(p+24,context);gui__gl_current=0;
     if !gui_gl_current(window) {gui_close(window);return 0;}
     gui__dimensions(p);return window;
+}
+fn gui_gl_open_msaa(title,width,height,flags,major,minor,es,samples) {
+    if major<1 || major>9 || minor<0 || minor>9 {return gui__fail("Invalid OpenGL version");}
+    if samples<0 || samples>16 {return gui__fail("Invalid MSAA sample count");}
+    if !gui_init() {return 0;}
+    let window=gui__gl_try_open(title,width,height,flags,major,minor,es,samples);
+    if !window && samples>1 {
+        gui_error=0;
+        window=gui__gl_try_open(title,width,height,flags,major,minor,es,0);
+    }
+    return window;
+}
+fn gui_gl_open(title,width,height,flags,major,minor,es) {
+    return gui_gl_open_msaa(title,width,height,flags,major,minor,es,0);
 }
 fn gui_gl_current(window) {
     let p=gui__record(window);if !p {return 0;}

@@ -96,6 +96,13 @@ fn rt_device(directory) {
     let replacement=render_open("Replacement context",64,64,GUI_HIDDEN);rt(!render_live(attached),"Window generation prevents stale renderer reuse");render_close(attached);rt(render_live(replacement),"Closing stale renderer preserves replacement");render_close(replacement);
 
     let sdev=render_open("Studio capture test",128,96,GUI_HIDDEN);rt(sdev,"Studio test device opened");
+    let msaa_samples=render_samples(sdev);
+    rt(msaa_samples>=1,"Default device reports valid sample count");
+    rt(render_multisample(sdev,1) && render_multisample(sdev,0) && render_multisample(sdev,1) && !render_gl(sdev,"glGetError",0,0,0,0,0,0),"Multisample toggle leaves GL error-free");
+    let no_msaa=render_open_msaa("No MSAA test",64,64,GUI_HIDDEN,0);
+    rt(no_msaa && render_samples(no_msaa)==1,"Zero-sample device reports 1 sample");
+    render_close(no_msaa);
+    rt(!render_open_msaa("Invalid MSAA test",64,64,GUI_HIDDEN,32),"Out-of-range MSAA sample count rejected");
     let smat=render_studio_material(sdev);rt(smat,"Studio PBR-lite shader compiled");
     let cmesh=render_colored_mesh(sdev);let smesh=render_shaded_mesh(sdev);
     rt(cmesh && smesh,"Standard colored and shaded meshes created");
