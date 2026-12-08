@@ -40,6 +40,7 @@ Bodies start at header offset 72 and have a 448-byte stride:
 | 192,216 | Transient linear/angular position-repair velocities, 3 floats each |
 | 256,328 | Cached world rotation and inverse inertia matrices, 9 floats each |
 | 400 | Internal dynamic-body color mask |
+| 408,416 | Optional collision group and mask bitfields (zero = collide with all) |
 
 Shapes have a 256-byte stride:
 
@@ -70,6 +71,16 @@ these private caches each step; warm-start records do not copy them.
 Welds have a 128-byte stride: body IDs at 0/8, enabled at 16, body-A-local
 relative position at 24, relative quaternion x,y,z,w at 48. Connected bodies
 do not collide while the weld is enabled.
+
+When `joint+16` low 3 bits equal `2` (general 6-DOF joint) or `3` (1-DOF angular
+ratio/gear coupler), the same 128-byte slot holds:
+- `kind = 2`: `flags` at 16 (`bits 8..13` lock mask, `16..18` drive mode, `20`
+  limits, `21` no-collide), packed f32x2 local anchors at 24/32/40, local frame
+  quaternions at 48/56 (A) and 64/72 (B), `target_pos`/`target_vel` at 80,
+  `max_force`/`kp` at 88, `limit_lo`/`limit_hi` at 96, `damping`/`accum_motor`
+  at 104, and `accum_limit`/`current_coord` at 112.
+- `kind = 3`: `parent_a`/`parent_b` at 24/32, packed f32x2 local axes at
+  40/48/56, `ratio`/`max_torque` at 64, and `accum_gear_impulse` at 72.
 
 After the weld arena, each contact-capacity slot reserves a 128-byte prior-contact
 cache record. Records retain the previous canonical contact order, body IDs,

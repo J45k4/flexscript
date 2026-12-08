@@ -159,9 +159,364 @@ fn ph_angular_impulse(b,impulse,sign,t) {
     ph_mad(b+88,b+88,t,sign);
     return 0;
 }
-fn ph_weld_solve_at(w,joint,t) {
-    if !load64(joint+16) {
+fn ph_angular_mass(b,axis) {
+    if !load64(b+112) {
         return 0;
+    }
+    let x=load64(axis);
+    let y=load64(axis+8);
+    let z=load64(axis+16);
+    let ix=ph_dot(load64(b+328),load64(b+352),load64(b+376),x,y,z);
+    let iy=ph_dot(load64(b+336),load64(b+360),load64(b+384),x,y,z);
+    let iz=ph_dot(load64(b+344),load64(b+368),load64(b+392),x,y,z);
+    return ph_dot(x,y,z,ix,iy,iz);
+}
+fn ph_joint_reset_at(w,joint) {
+    let jf=load64(joint+16);
+    let kind=jf&7;
+    if kind==2 {
+        let damp=ph_lo32(load64(joint+104));
+        store64(joint+104,ph_pack2(damp,0));
+        let coord=ph_hi32(load64(joint+112));
+        store64(joint+112,ph_pack2(0,coord));
+    }
+    else if kind==3 {
+        store64(joint+72,0);
+    }
+    return 0;
+}
+fn ph_joint_6dof_solve_at(w,joint,t) {
+    let jf=load64(joint+16);
+    let lock_mask=(jf>>8)&63;
+    let drive_mode=(jf>>16)&7;
+    let has_limits=(jf>>20)&1;
+    let a=ph_body(w,load64(joint));
+    let b=ph_body(w,load64(joint+8));
+    let dt=load64(w+120);
+    let gain=ph_div(load64(w+208),dt);
+
+    // Local anchors -> world lever arms r_A (t+256), r_B (t+280).
+    let w24=load64(joint+24);
+    let w32=load64(joint+32);
+    let w40=load64(joint+40);
+    ph_vset(t+672,ph_lo32(w24),ph_hi32(w24),ph_lo32(w32));
+    ph_rotate(t+256,a+256,t+672);
+    ph_vset(t+672,ph_hi32(w32),ph_lo32(w40),ph_hi32(w40));
+    ph_rotate(t+280,b+256,t+672);
+
+    // World joint frames: q_wA (t+304), q_wB (t+336), R_wA (t+368), R_wB (t+440).
+    let w48=load64(joint+48);
+    let w56=load64(joint+56);
+    store64(t+672,ph_lo32(w48));
+    store64(t+680,ph_hi32(w48));
+    store64(t+688,ph_lo32(w56));
+    store64(t+696,ph_hi32(w56));
+    ph_qmul(t+304,a+32,t+672);
+    ph_qmatrix(t+368,t+304);
+
+    let w64=load64(joint+64);
+    let w72=load64(joint+72);
+    store64(t+672,ph_lo32(w64));
+    store64(t+680,ph_hi32(w64));
+    store64(t+688,ph_lo32(w72));
+    store64(t+696,ph_hi32(w72));
+    ph_qmul(t+336,b+32,t+672);
+    ph_qmatrix(t+440,t+336);
+
+    // Anchor gap dp = (p_B + r_B) - (p_A + r_A) at t+512.
+    ph_vadd(t+512,b+8,t+280);
+    ph_vsub(t+512,t+512,a+8);
+    ph_vsub(t+512,t+512,t+256);
+
+    // Linear locked axes (bits 0..2 along R_wA columns u_x, u_y, u_z).
+    let k=0;
+    while k<3 {
+        if (lock_mask>>k)&1 {
+            let axis=t+368+k*24;
+            let err=ph_vdot(t+512,axis);
+            let bias=ph_clamp(ph_mul(err,gain),0xc0a00000,0x40a00000);
+            ph_relative(t+536,a,b,t+256,t+280,t);
+            let vn=ph_vdot(t+536,axis);
+            let km=ph_add(ph_mass(a,t+256,axis,t),ph_mass(b,t+280,axis,t));
+            if ph_lt(0x2b8cbccc,km) {
+                let lam=ph_div(ph_neg(ph_add(vn,bias)),km);
+                ph_scale(t+560,axis,lam);
+                ph_impulse(a,t+256,t+560,0xbf800000,t);
+                ph_impulse(b,t+280,t+560,1065353216,t);
+            }
+        }
+        k=k+1;
+    }
+
+    // Angular locked axes (bits 3..5).
+    let ang_mask=(lock_mask>>3)&7;
+    if ang_mask==7 {
+        store64(t+584,ph_neg(load64(t+304)));
+        store64(t+592,ph_neg(load64(t+312)));
+        store64(t+600,ph_neg(load64(t+320)));
+        store64(t+608,load64(t+328));
+        ph_qmul(t+616,t+336,t+584);
+        let qsign=1073741824;
+        if ph_lt(load64(t+640),0) {
+            qsign=0xc0000000;
+        }
+        ph_vsub(t+648,b+88,a+88);
+        k=0;
+        while k<3 {
+            let err=ph_mul(load64(t+616+k*8),qsign);
+            let bias=ph_clamp(ph_mul(err,gain),0xc1200000,0x41200000);
+            let wrel=load64(t+648+k*8);
+            let km=ph_add(load64(a+328+(k*3+k)*8),load64(b+328+(k*3+k)*8));
+            if ph_lt(0x2b8cbccc,km) {
+                let lam=ph_div(ph_neg(ph_add(wrel,bias)),km);
+                ph_vset(t+560,0,0,0);
+                store64(t+560+k*8,lam);
+                ph_angular_impulse(a,t+560,0xbf800000,t);
+                ph_angular_impulse(b,t+560,1065353216,t);
+            }
+            k=k+1;
+        }
+    }
+    else if ang_mask==3 {
+        // Align w_z (t+488) with u_z (t+416) along u_x (t+368) and u_y (t+392).
+        let ex=ph_neg(ph_vdot(t+488,t+392));
+        let biasx=ph_clamp(ph_mul(ex,gain),0xc1200000,0x41200000);
+        ph_vsub(t+648,b+88,a+88);
+        let wx=ph_vdot(t+648,t+368);
+        let kmx=ph_add(ph_angular_mass(a,t+368),ph_angular_mass(b,t+368));
+        if ph_lt(0x2b8cbccc,kmx) {
+            let lamx=ph_div(ph_neg(ph_add(wx,biasx)),kmx);
+            ph_scale(t+560,t+368,lamx);
+            ph_angular_impulse(a,t+560,0xbf800000,t);
+            ph_angular_impulse(b,t+560,1065353216,t);
+        }
+        let ey=ph_vdot(t+488,t+368);
+        let biasy=ph_clamp(ph_mul(ey,gain),0xc1200000,0x41200000);
+        ph_vsub(t+648,b+88,a+88);
+        let wy=ph_vdot(t+648,t+392);
+        let kmy=ph_add(ph_angular_mass(a,t+392),ph_angular_mass(b,t+392));
+        if ph_lt(0x2b8cbccc,kmy) {
+            let lamy=ph_div(ph_neg(ph_add(wy,biasy)),kmy);
+            ph_scale(t+560,t+392,lamy);
+            ph_angular_impulse(a,t+560,0xbf800000,t);
+            ph_angular_impulse(b,t+560,1065353216,t);
+        }
+    }
+
+    // Free Z axis: angular Z free (hinge/cylindrical/planar) or linear Z free (slider).
+    let uz=t+416;
+    let w80=load64(joint+80);
+    let w88=load64(joint+88);
+    let w96=load64(joint+96);
+    let w104=load64(joint+104);
+    let w112=load64(joint+112);
+    let tpos=ph_lo32(w80);
+    let tvel=ph_hi32(w80);
+    let maxf=ph_lo32(w88);
+    let kp=ph_hi32(w88);
+    let lim_lo=ph_lo32(w96);
+    let lim_hi=ph_hi32(w96);
+    let damp=ph_lo32(w104);
+    let acc_m=ph_hi32(w104);
+    let acc_l=ph_lo32(w112);
+
+    if !(lock_mask&32) {
+        let coord=ph_atan2(ph_vdot(t+440,t+392),ph_vdot(t+440,t+368));
+        let km=ph_add(ph_angular_mass(a,uz),ph_angular_mass(b,uz));
+        if ph_lt(0x2b8cbccc,km) {
+            ph_vsub(t+648,b+88,a+88);
+            let wrel=ph_vdot(t+648,uz);
+            if drive_mode==1 || drive_mode==2 {
+                let wdes=tvel;
+                if drive_mode==2 {
+                    let perr=ph_wrap_pi(ph_sub(coord,tpos));
+                    wdes=ph_sub(tvel,ph_mul(kp,perr));
+                }
+                let dlam=ph_div(ph_sub(wdes,wrel),km);
+                let new_acc=ph_add(acc_m,dlam);
+                if ph_lt(0,maxf) {
+                    let max_imp=ph_mul(maxf,dt);
+                    new_acc=ph_clamp(new_acc,ph_neg(max_imp),max_imp);
+                }
+                let apply=ph_sub(new_acc,acc_m);
+                acc_m=new_acc;
+                ph_scale(t+560,uz,apply);
+                ph_angular_impulse(a,t+560,0xbf800000,t);
+                ph_angular_impulse(b,t+560,1065353216,t);
+            }
+            else if ph_lt(0,damp) {
+                let dlam=ph_div(ph_neg(ph_mul(ph_mul(damp,dt),wrel)),ph_add(1065353216,ph_mul(ph_mul(damp,dt),km)));
+                ph_scale(t+560,uz,dlam);
+                ph_angular_impulse(a,t+560,0xbf800000,t);
+                ph_angular_impulse(b,t+560,1065353216,t);
+            }
+            if has_limits {
+                ph_vsub(t+648,b+88,a+88);
+                wrel=ph_vdot(t+648,uz);
+                if ph_lt(coord,lim_lo) {
+                    let bias=ph_clamp(ph_mul(ph_sub(lim_lo,coord),gain),0,0x41200000);
+                    let dlam=ph_div(ph_sub(bias,wrel),km);
+                    let new_l=ph_max(0,ph_add(acc_l,dlam));
+                    let apply=ph_sub(new_l,acc_l);
+                    acc_l=new_l;
+                    ph_scale(t+560,uz,apply);
+                    ph_angular_impulse(a,t+560,0xbf800000,t);
+                    ph_angular_impulse(b,t+560,1065353216,t);
+                }
+                else if ph_lt(lim_hi,coord) {
+                    let bias=ph_clamp(ph_mul(ph_sub(lim_hi,coord),gain),0xc1200000,0);
+                    let dlam=ph_div(ph_sub(bias,wrel),km);
+                    let new_l=ph_min(0,ph_add(acc_l,dlam));
+                    let apply=ph_sub(new_l,acc_l);
+                    acc_l=new_l;
+                    ph_scale(t+560,uz,apply);
+                    ph_angular_impulse(a,t+560,0xbf800000,t);
+                    ph_angular_impulse(b,t+560,1065353216,t);
+                }
+            }
+        }
+        store64(joint+104,ph_pack2(damp,acc_m));
+        store64(joint+112,ph_pack2(acc_l,coord));
+    }
+    else if !(lock_mask&4) {
+        let coord=ph_vdot(t+512,uz);
+        let km=ph_add(ph_mass(a,t+256,uz,t),ph_mass(b,t+280,uz,t));
+        if ph_lt(0x2b8cbccc,km) {
+            ph_relative(t+536,a,b,t+256,t+280,t);
+            let vrel=ph_vdot(t+536,uz);
+            if drive_mode==1 || drive_mode==2 {
+                let vdes=tvel;
+                if drive_mode==2 {
+                    let perr=ph_sub(coord,tpos);
+                    vdes=ph_sub(tvel,ph_mul(kp,perr));
+                }
+                let dlam=ph_div(ph_sub(vdes,vrel),km);
+                let new_acc=ph_add(acc_m,dlam);
+                if ph_lt(0,maxf) {
+                    let max_imp=ph_mul(maxf,dt);
+                    new_acc=ph_clamp(new_acc,ph_neg(max_imp),max_imp);
+                }
+                let apply=ph_sub(new_acc,acc_m);
+                acc_m=new_acc;
+                ph_scale(t+560,uz,apply);
+                ph_impulse(a,t+256,t+560,0xbf800000,t);
+                ph_impulse(b,t+280,t+560,1065353216,t);
+            }
+            else if ph_lt(0,damp) {
+                let dlam=ph_div(ph_neg(ph_mul(ph_mul(damp,dt),vrel)),ph_add(1065353216,ph_mul(ph_mul(damp,dt),km)));
+                ph_scale(t+560,uz,dlam);
+                ph_impulse(a,t+256,t+560,0xbf800000,t);
+                ph_impulse(b,t+280,t+560,1065353216,t);
+            }
+            if has_limits {
+                ph_relative(t+536,a,b,t+256,t+280,t);
+                vrel=ph_vdot(t+536,uz);
+                if ph_lt(coord,lim_lo) {
+                    let bias=ph_clamp(ph_mul(ph_sub(lim_lo,coord),gain),0,0x40a00000);
+                    let dlam=ph_div(ph_sub(bias,vrel),km);
+                    let new_l=ph_max(0,ph_add(acc_l,dlam));
+                    let apply=ph_sub(new_l,acc_l);
+                    acc_l=new_l;
+                    ph_scale(t+560,uz,apply);
+                    ph_impulse(a,t+256,t+560,0xbf800000,t);
+                    ph_impulse(b,t+280,t+560,1065353216,t);
+                }
+                else if ph_lt(lim_hi,coord) {
+                    let bias=ph_clamp(ph_mul(ph_sub(lim_hi,coord),gain),0xc0a00000,0);
+                    let dlam=ph_div(ph_sub(bias,vrel),km);
+                    let new_l=ph_min(0,ph_add(acc_l,dlam));
+                    let apply=ph_sub(new_l,acc_l);
+                    acc_l=new_l;
+                    ph_scale(t+560,uz,apply);
+                    ph_impulse(a,t+256,t+560,0xbf800000,t);
+                    ph_impulse(b,t+280,t+560,1065353216,t);
+                }
+            }
+        }
+        store64(joint+104,ph_pack2(damp,acc_m));
+        store64(joint+112,ph_pack2(acc_l,coord));
+    }
+    return 0;
+}
+fn ph_gear_solve_at(w,joint,t) {
+    let a=ph_body(w,load64(joint));
+    let b=ph_body(w,load64(joint+8));
+    let pa_id=load64(joint+24);
+    let pb_id=load64(joint+32);
+    let pa=ph_body(w,pa_id);
+    let pb=ph_body(w,pb_id);
+    let dt=load64(w+120);
+
+    let w40=load64(joint+40);
+    let w48=load64(joint+48);
+    let w56=load64(joint+56);
+    let w64=load64(joint+64);
+    let ratio=ph_lo32(w64);
+    let max_tq=ph_hi32(w64);
+    let acc=ph_lo32(load64(joint+72));
+
+    // World axes n_a (t+256) in parent_a frame, n_b (t+280) in parent_b frame.
+    ph_vset(t+400,ph_lo32(w40),ph_hi32(w40),ph_lo32(w48));
+    ph_rotate(t+256,pa+256,t+400);
+    ph_vset(t+400,ph_hi32(w48),ph_lo32(w56),ph_hi32(w56));
+    ph_rotate(t+280,pb+256,t+400);
+
+    ph_vsub(t+400,a+88,pa+88);
+    let wa=ph_vdot(t+400,t+256);
+    ph_vsub(t+400,b+88,pb+88);
+    let wb=ph_vdot(t+400,t+280);
+    let cvel=ph_sub(wb,ph_mul(ratio,wa));
+
+    ph_scale(t+304,t+256,ph_neg(ratio));
+    ph_vcopy(t+328,t+280);
+    let km=ph_add(ph_angular_mass(a,t+304),ph_angular_mass(b,t+328));
+    if pa_id==pb_id {
+        ph_scale(t+352,t+256,ratio);
+        ph_vsub(t+352,t+352,t+280);
+        km=ph_add(km,ph_angular_mass(pa,t+352));
+    }
+    else {
+        ph_scale(t+352,t+256,ratio);
+        ph_scale(t+376,t+280,0xbf800000);
+        km=ph_add(km,ph_add(ph_angular_mass(pa,t+352),ph_angular_mass(pb,t+376)));
+    }
+    if ph_lt(0x2b8cbccc,km) {
+        let dlam=ph_div(ph_neg(cvel),km);
+        let new_acc=ph_add(acc,dlam);
+        if ph_lt(0,max_tq) {
+            let max_imp=ph_mul(max_tq,dt);
+            new_acc=ph_clamp(new_acc,ph_neg(max_imp),max_imp);
+        }
+        let apply=ph_sub(new_acc,acc);
+        store64(joint+72,ph_pack2(new_acc,0));
+        ph_scale(t+424,t+304,apply);
+        ph_angular_impulse(a,t+424,1065353216,t);
+        ph_scale(t+424,t+328,apply);
+        ph_angular_impulse(b,t+424,1065353216,t);
+        if pa_id==pb_id {
+            ph_scale(t+424,t+352,apply);
+            ph_angular_impulse(pa,t+424,1065353216,t);
+        }
+        else {
+            ph_scale(t+424,t+352,apply);
+            ph_angular_impulse(pa,t+424,1065353216,t);
+            ph_scale(t+424,t+376,apply);
+            ph_angular_impulse(pb,t+424,1065353216,t);
+        }
+    }
+    return 0;
+}
+fn ph_weld_solve_at(w,joint,t) {
+    let jf=load64(joint+16);
+    if !jf {
+        return 0;
+    }
+    let kind=jf&7;
+    if kind==2 {
+        return ph_joint_6dof_solve_at(w,joint,t);
+    }
+    if kind==3 {
+        return ph_gear_solve_at(w,joint,t);
     }
     let a=ph_body(w,load64(joint));
     let b=ph_body(w,load64(joint+8));
@@ -392,6 +747,11 @@ fn ph_step(w) {
         }
     }
     let iteration=0;
+    i=0;
+    while i<load64(w+32) {
+        ph_joint_reset_at(w,ph_joint(w,i));
+        i=i+1;
+    }
     while iteration<load64(w+168) {
         if colors<0 {
             i=0;

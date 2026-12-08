@@ -588,6 +588,13 @@ fn ph_collide_pair(w,a,b,t) {
     let ba=ph_body(w,load64(a));
     let bb=ph_body(w,load64(b));
     let skip=load64(a)==load64(b) || (!load64(ba+112) && !load64(bb+112));
+    let ga=load64(ba+408);
+    let ma=load64(ba+416);
+    let gb=load64(bb+408);
+    let mb=load64(bb+416);
+    if (ga || gb) && (!(ga&mb) || !(gb&ma)) {
+        skip=1;
+    }
     let k=0;
     while k<3 {
         if ph_lt(load64(a+216+k*8),load64(b+192+k*8)) || ph_lt(load64(b+216+k*8),load64(a+192+k*8)) {
@@ -598,7 +605,8 @@ fn ph_collide_pair(w,a,b,t) {
     k=0;
     while k<load64(w+32) {
         let joint=ph_joint(w,k);
-        if load64(joint+16) && ((load64(joint)==load64(a) && load64(joint+8)==load64(b)) || (load64(joint)==load64(b) && load64(joint+8)==load64(a))) {
+        let jf=load64(joint+16);
+        if (jf==1 || (jf && ((jf>>21)&1))) && ((load64(joint)==load64(a) && load64(joint+8)==load64(b)) || (load64(joint)==load64(b) && load64(joint+8)==load64(a))) {
             skip=1;
         }
         k=k+1;

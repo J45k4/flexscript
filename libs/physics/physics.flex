@@ -1,6 +1,6 @@
 // Host construction API. The solver itself imports no allocation, syscalls,
 // JSON, graphics, MuJoCo, HIP or platform runtime.
-import "solver.flex";
+import "api.flex";
 import "../../scripts/lib/host.flex";
 fn ph_positive(x) {
     return ph_finite(x) && ph_lt(0,x) && ph_lt(0x2b8cbccc,x) && ph_lt(x,0x501502f9);
@@ -152,4 +152,39 @@ fn ph_cylinder_body(w,kind,x,y,z,mass,radius,halfheight) {
     let body=ph_body_add(w,kind,x,y,z,mass,transverse,transverse,axial);
     ph_cylinder(w,body,0,0,0,radius,halfheight);
     return body;
+}
+fn ph_body_filter(w,id,group,mask) {
+    h_assert(id>=0 && id<load64(w+8),"invalid physics body ID");
+    return ph_body_set_filter_raw(w,id,group,mask);
+}
+fn ph_shape_quaternion(w,id,x,y,z,qw) {
+    h_assert(id>=0 && id<load64(w+16) && ph_finite(x) && ph_finite(y) && ph_finite(z) && ph_finite(qw),"invalid shape quaternion");
+    return ph_shape_set_quat_raw(w,id,x,y,z,qw);
+}
+fn ph_joint_6dof(w,a,b,lock_mask,no_collide,ax,ay,az,bx,by,bz,qax,qay,qaz,qaw,qbx,qby,qbz,qbw) {
+    h_assert(a>=0 && b>=0 && a<load64(w+8) && b<load64(w+8) && a!=b,"invalid 6-DOF joint body IDs");
+    h_assert(load64(w+32)<load64(w+64),"joint capacity exceeded");
+    return ph_joint_6dof_add_raw(w,a,b,lock_mask,no_collide,ax,ay,az,bx,by,bz,qax,qay,qaz,qaw,qbx,qby,qbz,qbw);
+}
+fn ph_hinge(w,a,b,ax,ay,az,bx,by,bz,qax,qay,qaz,qaw,qbx,qby,qbz,qbw) {
+    return ph_joint_6dof(w,a,b,31,1,ax,ay,az,bx,by,bz,qax,qay,qaz,qaw,qbx,qby,qbz,qbw);
+}
+fn ph_slider(w,a,b,ax,ay,az,bx,by,bz,qax,qay,qaz,qaw,qbx,qby,qbz,qbw) {
+    return ph_joint_6dof(w,a,b,59,1,ax,ay,az,bx,by,bz,qax,qay,qaz,qaw,qbx,qby,qbz,qbw);
+}
+fn ph_ball(w,a,b,ax,ay,az,bx,by,bz) {
+    return ph_joint_6dof(w,a,b,7,1,ax,ay,az,bx,by,bz,0,0,0,1065353216,0,0,0,1065353216);
+}
+fn ph_joint_motor(w,id,mode,target_pos,target_vel,max_force,kp,damping) {
+    h_assert(id>=0 && id<load64(w+32),"invalid physics joint ID");
+    return ph_joint_set_motor_raw(w,id,mode,target_pos,target_vel,max_force,kp,damping);
+}
+fn ph_joint_limits(w,id,enabled,lo,hi) {
+    h_assert(id>=0 && id<load64(w+32),"invalid physics joint ID");
+    return ph_joint_set_limits_raw(w,id,enabled,lo,hi);
+}
+fn ph_gear(w,a,pa,b,pb,nax,nay,naz,nbx,nby,nbz,ratio,max_torque) {
+    h_assert(a>=0 && b>=0 && pa>=0 && pb>=0 && a<load64(w+8) && b<load64(w+8) && pa<load64(w+8) && pb<load64(w+8),"invalid gear body IDs");
+    h_assert(load64(w+32)<load64(w+64),"joint capacity exceeded");
+    return ph_gear_add_raw(w,a,pa,b,pb,nax,nay,naz,nbx,nby,nbz,ratio,max_torque);
 }

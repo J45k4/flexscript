@@ -40,6 +40,11 @@ machine-code image directly, without HIPRTC or LLVM compilation.
   matches per body pair, normal checks, 1 mm position tolerance and 0.8 decay.
 - Six-degree-of-freedom weld constraints that capture the current relative pose,
   follow moving kinematic bodies and can be released without resetting velocity.
+- General 6-DOF articulated joints (`api.flex` / `physics.flex`: hinge/revolute,
+  slider/prismatic, cylindrical, planar, ball, or custom 6-bit lock mask) with
+  optional free-axis limits, viscous damping, torque/force-clamped velocity
+  motors or PD position servos, collision group/mask filtering, and 1-DOF angular
+  ratio/gear couplers.
 - Adaptive compensated binary32 cross products for nearly collinear EPA
   triangles, connected visible-face expansion and consistent horizon winding.
   Tiny cylinder-axis components use scaled square roots to avoid subnormal

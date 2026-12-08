@@ -213,3 +213,60 @@ fn ph_prev_axis(axis) {
     }
     return axis-1;
 }
+fn ph_pack2(lo,hi) {
+    return (lo&4294967295)|((hi&4294967295)<<32);
+}
+fn ph_lo32(word) {
+    return word&4294967295;
+}
+fn ph_hi32(word) {
+    return (word>>32)&4294967295;
+}
+// Minimax atan(t) on [0, 1], binary32-safe without branches or SFUs.
+fn ph_atan_unit(t) {
+    let t2=ph_mul(t,t);
+    let p=ph_add(0xbdae5a48,ph_mul(t2,0x3caaaad0));
+    p=ph_add(0x3e38767d,ph_mul(t2,p));
+    p=ph_add(0xbea91d9b,ph_mul(t2,p));
+    p=ph_add(0x3f7ff738,ph_mul(t2,p));
+    return ph_mul(t,p);
+}
+fn ph_atan2(y,x) {
+    let ay=ph_abs(y);
+    let ax=ph_abs(x);
+    if !ax && !ay {
+        return 0;
+    }
+    let pi=0x40490fdb;
+    let half_pi=0x3fc90fdb;
+    let a=0;
+    if ph_lt(ax,ay) {
+        a=ph_sub(half_pi,ph_atan_unit(ph_div(ax,ay)));
+    }
+    else {
+        a=ph_atan_unit(ph_div(ay,ax));
+    }
+    if x&2147483648 {
+        a=ph_sub(pi,a);
+    }
+    if y&2147483648 {
+        a=ph_neg(a);
+    }
+    return a;
+}
+fn ph_wrap_pi(a) {
+    let pi=0x40490fdb;
+    let neg_pi=0xc0490fdb;
+    let two_pi=0x40c90fdb;
+    let k=0;
+    while k<8 && ph_lt(pi,a) {
+        a=ph_sub(a,two_pi);
+        k=k+1;
+    }
+    k=0;
+    while k<8 && !ph_lt(neg_pi,a) {
+        a=ph_add(a,two_pi);
+        k=k+1;
+    }
+    return a;
+}

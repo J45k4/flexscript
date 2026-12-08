@@ -286,7 +286,12 @@ fn ph_contact_solve_register_core(w,c,t,a,b) {
 }
 
 fn ph_weld_prepare_at(w,joint,cache,t) {
-    if !load64(joint+16) {
+    let jf=load64(joint+16);
+    if !jf {
+        return 0;
+    }
+    if (jf&7)!=1 {
+        ph_joint_reset_at(w,joint);
         return 0;
     }
     let a=ph_body(w,load64(joint));
@@ -325,8 +330,12 @@ fn ph_weld_prepare_at(w,joint,cache,t) {
 }
 
 fn ph_weld_solve_prepared(w,joint,cache,t) {
-    if !load64(joint+16) {
+    let jf=load64(joint+16);
+    if !jf {
         return 0;
+    }
+    if (jf&7)!=1 {
+        return ph_weld_solve_at(w,joint,t);
     }
     let a=ph_body(w,load64(joint));
     let b=ph_body(w,load64(joint+8));
