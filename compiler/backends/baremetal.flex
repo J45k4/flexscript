@@ -30,7 +30,7 @@ fn baremetal_callback() {
     if vm_mode && !native_ir_target && !tx_recording {fail("native_callback requires native x86-64 code");}
     expect(40);if token!=256 {fail("native_callback expects a function name");}
     let name=source+token_start;let size=token_size;next();expect(41);
-    if call_count>=65536 {fail("too many calls");}
+    if call_count>=131072 {fail("too many calls");}
     if vm_mode {
         // Native-only address producer. Semantic transforms may inspect this
         // instruction in a source snapshot; it is never a callable VM pointer.
@@ -41,7 +41,7 @@ fn baremetal_callback() {
     return native_callback_address(name,size);
 }
 fn native_callback_address(name,size) {
-    if call_count>=65536 {fail("too many calls");}
+    if call_count>=131072 {fail("too many calls");}
     let skip=jump(233);let address=output_size;
     bm_hex("55 48 89 E5 57 56 52 51 41 50 41 51 E8");
     let site=calls+call_count*32;store64(site,name);store64(site+8,size);

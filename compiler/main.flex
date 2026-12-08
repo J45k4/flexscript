@@ -594,7 +594,7 @@ fn call(name, size) {
         if vm_mode {vm_emit(17,builtin);return 0;}
         native_builtin(builtin);
     } else {
-        if call_count >= 65536 { fail("too many calls"); }
+        if call_count >= 131072 { fail("too many calls"); }
         if vm_mode {
             let site=calls+call_count*32;
             store64(site,name);store64(site+8,size);store64(site+16,vm_emit(8,0)+8);
@@ -1991,7 +1991,7 @@ fn compiler_initialize() {
     source = source_arena;
     compiler_allocate_code_and_records(output_limit,ir_function_capacity);
     locals = alloc(4096 * 32);
-    calls = alloc(65536 * 32);
+    calls = alloc(131072 * 32);
     lowering_entries=alloc(2048*32);lowering_count=0;
     ffi_entries = alloc(40);
     ffi_fixups = alloc(64);

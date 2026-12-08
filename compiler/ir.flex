@@ -120,7 +120,7 @@ fn ir_native() {
             }else if op==19 || op==20 {ir_native_word_io(op==20);}
             else if op==7 {binary(arg);}else if op==9 {epilogue();}
             else if op==8 {
-                if call_count>=65536 {fail("too many calls");}
+                if call_count>=131072 {fail("too many calls");}
                 let target=functions+arg*32;let site=calls+call_count*32;call_count=call_count+1;
                 store64(site,load64(target));store64(site+8,load64(target+8));store64(site+24,load64(target+24));
                 emit(232);store64(site+16,output_size);emit32(0);
