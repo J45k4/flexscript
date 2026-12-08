@@ -2,9 +2,10 @@ import "../gui.flex";
 import "webgpu.flex";
 import "shaders-compiled.flex";
 // Device: window, closed, dispatch table, scratch, resource list, owned window,
-// lazy fullscreen VAO, webgpu context, is_gles flag.
+// lazy fullscreen VAO, webgpu context, is_gles flag, msaa_samples, msaa_fbo,
+// msaa_color_rb, msaa_depth_rb, msaa_w, msaa_h, msaa_dirty.
 // Resource records: next, GL kind (1 program, 2 buffer, 3 VAO, 4 texture,
-// 5 framebuffer), name. All owned objects are released before the context.
+// 5 framebuffer, 6 renderbuffer), name. All owned objects are released before the context.
 fn render_shader_for(d,id) {
     if render_is_webgpu(d) {return render_shader_wgsl(id);}
     if load64(d+64) {return render_shader_gles(id);}
@@ -14,14 +15,15 @@ fn render_attach(window) {
     if render__wgpu_available() {
         let ctx=render__wgpu_call("wgpu_open",window,0,0,0,0,0);
         if ctx {
-            let d=gui__zero(alloc(72),72);
-            store64(d,window);store64(d+24,alloc(16));store64(d+56,ctx);return d;
+            let d=gui__zero(alloc(128),128);
+            store64(d,window);store64(d+24,alloc(16));store64(d+56,ctx);
+            store64(d+72,1);return d;
         }
     }
     if !gui_gl_current(window) {return 0;}
-    let d=gui__zero(alloc(72),72);
+    let d=gui__zero(alloc(128),128);
     store64(d,window);store64(d+16,gui__zero(alloc(8192),8192));
-    store64(d+24,alloc(16));
+    store64(d+24,alloc(16));store64(d+72,1);
     let drv=gui_video_driver();
     if drv && load8(drv)==119 && load8(drv+1)==101 && load8(drv+2)==98 && load8(drv+3)==0 {
         store64(d+64,1);
@@ -34,14 +36,19 @@ fn render_open_msaa(title,width,height,flags,samples) {
         let w=gui_open(title,width,height,flags);if !w {return 0;}
         let ctx=render__wgpu_call("wgpu_open",w,samples,0,0,0,0);
         if !ctx {gui_close(w);return 0;}
-        let d=gui__zero(alloc(72),72);
+        let d=gui__zero(alloc(128),128);
         store64(d,w);store64(d+24,alloc(16));store64(d+56,ctx);
-        store64(d+40,1);return d;
+        store64(d+40,1);
+        if samples>1 {store64(d+72,samples);}else {store64(d+72,1);}
+        return d;
     }
-    let w=gui_gl_open_msaa(title,width,height,flags,4,5,0,samples);if !w {return 0;}
+    let w=gui_gl_open(title,width,height,flags,4,5,0);if !w {return 0;}
     let d=render_attach(w);if !d {gui_close(w);return 0;}
     store64(d+40,1);
-    if samples>1 && !load64(d+64) {render_gl(d,"glEnable",0x809d,0,0,0,0,0);}
+    if samples>1 && !load64(d+64) {
+        store64(d+72,samples);
+        render_gl(d,"glEnable",0x809d,0,0,0,0,0);
+    }
     return d;
 }
 fn render_open(title,width,height,flags) {
@@ -116,6 +123,7 @@ fn render_delete(d,kind,id) {
     if kind==3 {render_gl(d,"glDeleteVertexArrays",1,p,0,0,0,0);}
     if kind==4 {render_gl(d,"glDeleteTextures",1,p,0,0,0,0);}
     if kind==5 {render_gl(d,"glDeleteFramebuffers",1,p,0,0,0,0);}
+    if kind==6 {render_gl(d,"glDeleteRenderbuffers",1,p,0,0,0,0);}
     return 1;
 }
 fn render_upload(d,buffer,target,bytes,data,usage) {

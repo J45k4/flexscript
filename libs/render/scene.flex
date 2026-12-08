@@ -160,12 +160,79 @@ fn render_depth_target(d,width,height) {
     if !complete {render_delete(d,5,fbo);render_delete(d,4,texture);return gui__fail("Depth framebuffer is incomplete");}
     let t=alloc(40);store64(t,d);store64(t+8,texture);store64(t+16,fbo);store64(t+24,width);store64(t+32,height);return t;
 }
+fn render__msaa_ensure(d,width,height) {
+    let samples=load64(d+72);
+    if samples<=1 || render_is_webgpu(d) || load64(d+64) {return 0;}
+    let fbo=load64(d+80);
+    if fbo && load64(d+104)==width && load64(d+112)==height {return fbo;}
+    let old_crb=load64(d+88);if old_crb {render_delete(d,6,old_crb);store64(d+88,0);}
+    let old_drb=load64(d+96);if old_drb {render_delete(d,6,old_drb);store64(d+96,0);}
+    let p=load64(d+24);
+    if !fbo {
+        gui__put32(p,0);render_gl(d,"glGenFramebuffers",1,p,0,0,0,0);
+        fbo=render_track(d,5,gui__u32(p));store64(d+80,fbo);
+    }
+    gui__put32(p,0);render_gl(d,"glGenRenderbuffers",1,p,0,0,0,0);let crb=render_track(d,6,gui__u32(p));
+    gui__put32(p,0);render_gl(d,"glGenRenderbuffers",1,p,0,0,0,0);let drb=render_track(d,6,gui__u32(p));
+    if !fbo || !crb || !drb {
+        if crb {render_delete(d,6,crb);}
+        if drb {render_delete(d,6,drb);}
+        if fbo {render_delete(d,5,fbo);store64(d+80,0);}
+        store64(d+72,1);return 0;
+    }
+    render_gl(d,"glGetError",0,0,0,0,0,0);
+    render_gl(d,"glBindRenderbuffer",0x8d41,crb,0,0,0,0);
+    render_gl(d,"glRenderbufferStorageMultisample",0x8d41,samples,0x8058,width,height,0);
+    render_gl(d,"glBindRenderbuffer",0x8d41,drb,0,0,0,0);
+    render_gl(d,"glRenderbufferStorageMultisample",0x8d41,samples,0x88f0,width,height,0);
+    render_gl(d,"glBindFramebuffer",0x8d40,fbo,0,0,0,0);
+    render_gl(d,"glFramebufferRenderbuffer",0x8d40,0x8ce0,0x8d41,crb,0,0);
+    render_gl(d,"glFramebufferRenderbuffer",0x8d40,0x821a,0x8d41,drb,0,0);
+    let complete=render_gl(d,"glCheckFramebufferStatus",0x8d40,0,0,0,0,0)==0x8cd5;
+    let err=render_gl(d,"glGetError",0,0,0,0,0,0);
+    if !complete || err {
+        render_gl(d,"glBindRenderbuffer",0x8d41,0,0,0,0,0);
+        render_gl(d,"glBindFramebuffer",0x8d40,0,0,0,0,0);
+        render_delete(d,6,crb);render_delete(d,6,drb);render_delete(d,5,fbo);
+        store64(d+80,0);store64(d+88,0);store64(d+96,0);store64(d+104,0);store64(d+112,0);
+        store64(d+72,1);return 0;
+    }
+    render_gl(d,"glBindRenderbuffer",0x8d41,crb,0,0,0,0);
+    gui__put32(p,0);render_gl(d,"glGetRenderbufferParameteriv",0x8d41,0x8cab,p,0,0,0);
+    let actual=gui__u32(p);if actual>1 {store64(d+72,actual);}
+    render_gl(d,"glBindRenderbuffer",0x8d41,0,0,0,0,0);
+    store64(d+88,crb);store64(d+96,drb);store64(d+104,width);store64(d+112,height);
+    return fbo;
+}
+fn render__msaa_resolve(d) {
+    if !d || render_is_webgpu(d) || load64(d+64) || !load64(d+80) || !load64(d+120) {return 1;}
+    let w=load64(d+104);let h=load64(d+112);
+    let blit=gui_gl_cached_proc(load64(d),"glBlitFramebuffer");
+    if !blit || w<1 || h<1 {store64(d+120,0);return 0;}
+    render_gl(d,"glBindFramebuffer",0x8ca8,load64(d+80),0,0,0,0);
+    render_gl(d,"glBindFramebuffer",0x8ca9,0,0,0,0,0);
+    let args=gui__zero(alloc(88),88);
+    store64(args+16,w);store64(args+24,h);
+    store64(args+48,w);store64(args+56,h);
+    store64(args+64,0x4000);store64(args+72,0x2600);
+    ffi_call_words(blit,args);
+    syscall(11,args,88,0,0,0,0);
+    render_gl(d,"glBindFramebuffer",0x8d40,0,0,0,0,0);
+    store64(d+120,0);return 1;
+}
 fn render_begin(d,target,width,height) {
     if !render_live(d) || width<1 || height<1 {return 0;}
     if render_is_webgpu(d) {
         return render__wgpu_call("wgpu_begin",load64(d+56),width,height,0,0,0)!=0;
     }
-    let fbo=0;if target {if load64(target)!=d || !load64(target+16) {return gui__fail("Invalid render target");}fbo=load64(target+16);width=load64(target+24);height=load64(target+32);}
+    let fbo=0;
+    if target {
+        if load64(target)!=d || !load64(target+16) {return gui__fail("Invalid render target");}
+        fbo=load64(target+16);width=load64(target+24);height=load64(target+32);
+    }else {
+        let mfbo=render__msaa_ensure(d,width,height);
+        if mfbo {fbo=mfbo;store64(d+120,1);}else {store64(d+120,0);}
+    }
     render_gl(d,"glBindFramebuffer",0x8d40,fbo,0,0,0,0);render_gl(d,"glViewport",0,0,width,height,0,0);
     render_gl(d,"glDepthMask",1,0,0,0,0,0);render_gl(d,"glClear",0x4100,0,0,0,0,0);return 1;
 }
@@ -186,6 +253,7 @@ fn render_finish(d,do_swap) {
     if render_is_webgpu(d) {
         return render__wgpu_call("wgpu_finish",load64(d+56),do_swap!=0,0,0,0,0)!=0;
     }
+    render__msaa_resolve(d);
     if do_swap {return gui_gl_swap(load64(d));}
     render_gl(d,"glFinish",0,0,0,0,0,0);
     return 1;
@@ -247,6 +315,7 @@ fn render_samples(d) {
         }
         return 1;
     }
+    if !render_is_webgpu(d) && !load64(d+64) && load64(d+72)>1 {return load64(d+72);}
     let p=load64(d+24);gui__put32(p,0);
     render_gl(d,"glGetIntegerv",0x80a9,p,0,0,0,0);
     let n=gui__u32(p);
@@ -400,6 +469,7 @@ fn render_read_rgb8(d, x, y, width, height, pixels, bytes) {
     }
     let read = gui_gl_cached_proc(load64(d), "glReadPixels");
     if !read { return gui__fail("RGB framebuffer read is unavailable"); }
+    render__msaa_resolve(d);
     let transfer = alloc(40);
     render__tight_pixels(d, transfer, 1, 0);
     let args = gui__zero(alloc(88), 88);

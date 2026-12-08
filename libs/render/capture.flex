@@ -166,6 +166,7 @@ fn render_capture_png(d,path,max_w,max_h,out_dims) {
     let bytes=pw*ph*4;
     let buf=alloc(bytes);
     if buf<=0 {return 0;}
+    render__msaa_resolve(d);
     render_gl(d,"glReadBuffer",0x0405,0,0,0,0,0);
     render_gl(d,"glPixelStorei",0x0d05,1,0,0,0,0);
     let args=gui__zero(alloc(64),64);

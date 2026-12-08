@@ -99,8 +99,27 @@ fn rt_device(directory) {
     let msaa_samples=render_samples(sdev);
     rt(msaa_samples>=1,"Default device reports valid sample count");
     rt(render_multisample(sdev,1) && render_multisample(sdev,0) && render_multisample(sdev,1) && !render_gl(sdev,"glGetError",0,0,0,0,0,0),"Multisample toggle leaves GL error-free");
-    let no_msaa=render_open_msaa("No MSAA test",64,64,GUI_HIDDEN,0);
+    // Verify genuine subpixel MSAA blending on diagonal edges vs 1x binary edges.
+    let aa_mat=render_material(sdev,
+        "#version 450 core\nvoid main(){vec2 v[3]=vec2[3](vec2(-0.8,-0.8),vec2(0.8,-0.6),vec2(-0.4,0.8));gl_Position=vec4(v[gl_VertexID],0,1);}",
+        "#version 450 core\nout vec4 c;void main(){c=vec4(1,1,1,1);}");
+    rt(aa_mat && render_material_depth(aa_mat,0,0),"MSAA edge probe material compiled");
+    rt(render_begin(sdev,0,128,96) && render_clear_color(sdev,0,0,0,255) && render_fullscreen(aa_mat,0) && render_finish(sdev,0),"MSAA diagonal triangle draw");
+    let aa_buf=alloc(128*96*3);
+    rt(render_read_rgb8(sdev,0,0,128,96,aa_buf,128*96*3),"MSAA RGB readback");
+    let blended=0;let ai=0;while ai<128*96 {let ar=load8(aa_buf+ai*3);if ar>20 && ar<235 {blended=blended+1;}ai=ai+1;}
+    rt(blended>20,"4x MSAA produces intermediate anti-aliased edge pixels");
+    render_material_close(aa_mat);
+    let no_msaa=render_open_msaa("No MSAA test",128,96,GUI_HIDDEN,0);
     rt(no_msaa && render_samples(no_msaa)==1,"Zero-sample device reports 1 sample");
+    let aa_mat0=render_material(no_msaa,
+        "#version 450 core\nvoid main(){vec2 v[3]=vec2[3](vec2(-0.8,-0.8),vec2(0.8,-0.6),vec2(-0.4,0.8));gl_Position=vec4(v[gl_VertexID],0,1);}",
+        "#version 450 core\nout vec4 c;void main(){c=vec4(1,1,1,1);}");
+    rt(render_begin(no_msaa,0,128,96) && render_clear_color(no_msaa,0,0,0,255) && render_fullscreen(aa_mat0,0) && render_finish(no_msaa,0),"1x diagonal triangle draw");
+    rt(render_read_rgb8(no_msaa,0,0,128,96,aa_buf,128*96*3),"1x RGB readback");
+    let blended0=0;ai=0;while ai<128*96 {let ar0=load8(aa_buf+ai*3);if ar0>20 && ar0<235 {blended0=blended0+1;}ai=ai+1;}
+    rt(blended0==0,"1x device produces binary non-antialiased edge pixels");
+    syscall(11,aa_buf,128*96*3,0,0,0,0);render_material_close(aa_mat0);
     render_close(no_msaa);
     rt(!render_open_msaa("Invalid MSAA test",64,64,GUI_HIDDEN,32),"Out-of-range MSAA sample count rejected");
     let smat=render_studio_material(sdev);rt(smat,"Studio PBR-lite shader compiled");
