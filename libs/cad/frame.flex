@@ -68,6 +68,28 @@ fn pc_face_frame(face,sources) {
 fn pc_source_frame(source,number) {
     let frame=load64(source+8);let region=load64(source+16);let start=load64(source+24);
     let normal=load64(frame+24);let i=0;
+    if pc_circle_smooth_render {
+        let auth_sides=0;let smooth_sides=0;
+        let ri=0;let rc=cg_count(region);
+        while ri<rc {
+            let entry=cg_at(region,ri);
+            let sc=cg_count(load64(entry));
+            smooth_sides=smooth_sides+sc;
+            let row=load64(entry+8);
+            let ac=sc;
+            if row && m_eq(j_string(row,"type"),"sketchPrimitive") {
+                let pr=j_get(row,"primitive");
+                if pr && m_eq(j_string(pr,"type"),"circle") {
+                    let segs=j_integer(pr,"segments");
+                    if segs>=3 {ac=segs;}
+                }
+            }
+            auth_sides=auth_sides+ac;
+            ri=ri+1;
+        }
+        if number==auth_sides+1 {number=smooth_sides+1;}
+        else if number==auth_sides+2 {number=smooth_sides+2;}
+    }
     while i<cg_count(region) {
         let points=load64(cg_at(region,i));let count=cg_count(points);
         if number<=count {

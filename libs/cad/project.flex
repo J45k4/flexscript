@@ -270,10 +270,23 @@ fn pc_profile_feature(nodes,feature,bodies,sources) {
     pc_save_source(sources,feature,frame,region,face_start,face_depth);
     return solid;
 }
+fn pc_part_has_edge_refs(part) {
+    let node=pc_first(pc_nodes(part));
+    while node {
+        let kind=j_string(node,"type");
+        if m_eq(kind,"chamfer") || m_eq(kind,"edgeFinish") || m_eq(kind,"fillet") || m_eq(kind,"edge") {return 1;}
+        node=load64(node+24);
+    }
+    return 0;
+}
 fn pc_part_bodies(part) {return pc_evaluate_part(part,cg_array());}
 fn pc_evaluate_part(part,sources) {
     if pc_legacy_solid_part(part) {return pc_legacy_part_bodies(part,sources);}
-    return pc_walk_features(part,sources,0);
+    let saved_smooth=pc_circle_smooth_render;
+    if saved_smooth && pc_part_has_edge_refs(part) {pc_circle_smooth_render=0;}
+    let res=pc_walk_features(part,sources,0);
+    pc_circle_smooth_render=saved_smooth;
+    return res;
 }
 fn pc_model_feature(row) {
     let kind=j_string(row,"type");

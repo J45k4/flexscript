@@ -8,6 +8,8 @@ import "project-legacy-primitives.flex";
 
 import "project-line-records.flex";
 
+global pc_circle_smooth_render=0;
+
 fn pc_oriented_point(origin,x,y,cosine,sine) {
     let px=load64(origin)+(x*cosine-y*sine)/1000000;
     let py=load64(origin+8)+(x*sine+y*cosine)/1000000;
@@ -83,6 +85,13 @@ fn pc_primitive_loop(row) {
     }
     if !m_eq(kind,"circle") {return cg_fail("Unsupported sketch profile geometry");}
     if rx<=0 || n<3 || n>4096 {return cg_fail("Invalid sketch radius or segment count");}
+    if pc_circle_smooth_render {
+        let min_n=16;
+        if rx>16000000 {min_n=48;}
+        else if rx>6000000 {min_n=36;}
+        else if rx>2500000 {min_n=28;}
+        if n<min_n {n=min_n;}
+    }
     let loop=cg_array();let i=0;
     while i<n && !cg_error {
         let angle=i*360000/n;
