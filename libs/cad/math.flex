@@ -7,11 +7,13 @@ global cg_work=0;
 global cg_deadline=0;
 global cg_work_limit=2000000;
 global cg_triangle_limit=10000;
+global cg_vertex_limit=16000;
 fn cg_begin() {
     cg_error=0;
     cg_work=0;
     cg_work_limit=2000000;
     cg_triangle_limit=10000;
+    cg_vertex_limit=16000;
     cg_deadline=m_now()+1500;
     return 0;
 }
@@ -83,7 +85,7 @@ fn cg_push(a,item) {
     }
     let n=load64(a);
     let capacity=load64(a+8);
-    if n>=16000 {
+    if n>=cg_vertex_limit {
         return cg_fail("Geometry polygon/vertex limit exceeded");
     }
     if n==capacity {

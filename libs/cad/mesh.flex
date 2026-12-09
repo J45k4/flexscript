@@ -188,8 +188,9 @@ fn cg_tessellate_faces(solids,map_faces) {
     cg_mesh_bins=m_take(4096*8);let slot=0;
     while slot<4096 {store64(cg_mesh_bins+slot*8,0);slot=slot+1;}
     let normals=0;if map_faces {normals=cg_array();}
-    let boundaries=cg_array();let seen=m_take(16000*8);slot=0;
-    while slot<16000 {store64(seen+slot*8,0);slot=slot+1;}
+    let vlim=cg_vertex_limit;if vlim<16000 {vlim=16000;}
+    let boundaries=cg_array();let seen=m_take(vlim*8);slot=0;
+    while slot<vlim {store64(seen+slot*8,0);slot=slot+1;}
     let i=0;
     while i<cg_count(solids) {
         let boundary=cg_array();cg_push(boundaries,boundary);

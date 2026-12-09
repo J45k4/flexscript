@@ -180,12 +180,16 @@ fn pc_assembly_poses(data) {
     if m_eq(mb,"large") {
         cg_work_limit=40000000;
         cg_triangle_limit=100000;
+        if pc_circle_smooth_render {cg_triangle_limit=131072;}
+        cg_vertex_limit=65536;
         cg_deadline=m_now()+15000;
     }else if m_eq(mb,"xl") {
         cg_work_limit=100000000;
         cg_triangle_limit=250000;
+        cg_vertex_limit=131072;
         cg_deadline=m_now()+30000;
     }
+    if pc_circle_smooth_render && cg_vertex_limit<65536 {cg_vertex_limit=65536;}
     if !pc_solve_instances(data,rows,world) {return 0;}
     return rows;
 }
