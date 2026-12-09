@@ -184,16 +184,27 @@ fn cad_project_inspect_source(text) {
     let items=j_get(doc,"items");let version=j_get(doc,"version");
     if j_kind(version)!=1 || j_kind(items)!=3 {return cg_fail("Expected a PuppyCAD project with version and items");}
     if j_value(version)!=4 {return pc_access_issue(report,0,0,m_cat("Unsupported PuppyCAD version ",cg_int(j_value(version))));}
-    let item=pc_first(items);
-    while item {
-        let type=j_string(item,"type");let issue=0;
-        if m_eq(type,"part") {issue=pc_v4_part_access(report,item);}
-        else if m_eq(type,"assembly") {issue=pc_v4_assembly_access(report,item);}
-        else {issue=pc_access_issue(report,item,0,m_cat("Unsupported project item: ",type));}
-        if issue {return report;}item=load64(item+24);
-    }
+    if pc_v4_items_access(report,items) {return report;}
     if !cad_project_item(doc) {return cg_fail("Project has no CAD item");}
     return report;
+}
+fn pc_v4_items_access(report,items) {
+    let item=pc_first(items);
+    while item {
+        let issue=0;
+        if m_eq(j_string(item,"kind"),"folder") {
+            let sub=j_get(item,"items");
+            if sub && j_kind(sub)==3 {issue=pc_v4_items_access(report,sub);}
+        }else {
+            let type=j_string(item,"type");
+            if m_eq(type,"part") {issue=pc_v4_part_access(report,item);}
+            else if m_eq(type,"assembly") {issue=pc_v4_assembly_access(report,item);}
+            else {issue=pc_access_issue(report,item,0,m_cat("Unsupported project item: ",type));}
+        }
+        if issue {return issue;}
+        item=load64(item+24);
+    }
+    return 0;
 }
 // The preview is never a manufacturing result. Stop before an unsupported
 // solid in the selected part and respect an earlier saved rollback position.
