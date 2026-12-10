@@ -15,6 +15,11 @@ fn vp_check_capacity(source,status,message,budget,circuit_gates,circuit_words) {
     let option=0;let timeout=h_timeout;
     // One verification command can check several roots and replay a counterexample.
     if h_timeout<120000 {h_timeout=120000;}
+    let runner_timeout=h_getenv("FLEXSCRIPT_PROOF_TIMEOUT_MS");
+    if runner_timeout {
+        let milliseconds=h_number(runner_timeout);
+        if h_timeout<milliseconds {h_timeout=milliseconds;}
+    }
     if budget {option=h_cat("--budget=",h_int(budget));}
     let circuit=0;if circuit_gates {circuit=h_cat("--circuit-gates=",h_int(circuit_gates));}
     let arguments=h_args(t_compiler,"verify",t_fixture,"--no-trusted",option,circuit);

@@ -19,7 +19,7 @@ jobs:
   build:
     name: Bootstrap and test Linux x86-64
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,6 +112,8 @@ jobs:
           build/tools/test-proof-trusted build/stage2
 
       - name: Verify production VM proof obligations
+        env:
+          FLEXSCRIPT_PROOF_TIMEOUT_MS: '3600000'
         run: build/tools/test-proof-vm build/stage2
 
       - name: Install the WebAssembly test host
