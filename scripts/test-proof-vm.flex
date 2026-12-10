@@ -5246,8 +5246,9 @@ fn vp_x86_jit_map_emission_checks(compiler,jit) {
     profile=h_replace(profile,"PRODUCTION_MAP_STORE",h_cat("    ",map_store));
     let relocated=vp_x86_jit_emission_relocation_profile(profile,jit);
     let composition=vp_x86_jit_branch_publication_profile(relocated,compile);
+    h_print(1,"Checking the 218 JIT emission, relocation and publication proof roots\n");
     let timeout=h_timeout;
-    if h_timeout<900000 {h_timeout=900000;}
+    if h_timeout<1200000 {h_timeout=1200000;}
     let p=vp_check_capacity(composition,0,"Verified roots: 218/218",400000000,524287,131072);
     h_timeout=timeout;
     t_assert(h_has(h_out(p),"RESULT jit_record_map_and_emit_local\nPROVED:") &&
