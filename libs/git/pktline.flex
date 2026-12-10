@@ -1,6 +1,6 @@
-// Git wire protocol pkt-line framing, ref-advertisement parser, and sideband demuxer.
+// Git wire protocol pkt-line framing, v1/v2 ref-advertisement parser, and sideband demuxer.
 
-import "merge.flex";
+import "pack.flex";
 
 fn git_pkt_write(buf, data, len) {
     let total = len + 4;
@@ -226,6 +226,140 @@ fn git_pkt_extract_pack(data, len, out_pack_buf, out_err_buf) {
                 } else if band == 3 {
                     if out_err_buf && n > 1 { g_buf_append(out_err_buf, p + 1, n - 1); }
                     return g_set_err(g_strndup(p + 1, n - 1));
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// ---- Git Wire Protocol v2 Parsers ----
+
+// Check if /info/refs response is Protocol v2 ("version 2").
+// Accepts both `# service=git-upload-pack\n0000` + `version 2\n` AND direct `version 2\n`.
+// If yes: sets *out_is_v2_p = 1, stores newline-joined capability lines into *out_v2_caps_p, returns 1.
+// If no (Protocol v1 or dumb HTTP): sets *out_is_v2_p = 0, returns 0.
+fn git_pkt_parse_v2_caps(data, len, out_is_v2_p, out_v2_caps_p) {
+    if out_is_v2_p { store64(out_is_v2_p, 0); }
+    if out_v2_caps_p { store64(out_v2_caps_p, 0); }
+    if len < 14 { return 0; }
+
+    let is_pkt = g_hex_val(load8(data)) >= 0 && g_hex_val(load8(data + 1)) >= 0
+        && g_hex_val(load8(data + 2)) >= 0 && g_hex_val(load8(data + 3)) >= 0;
+    if !is_pkt { return 0; }
+
+    let pos_p = g_alloc(8);
+    let ptr_p = g_alloc(8);
+    let plen_p = g_alloc(8);
+    store64(pos_p, 0);
+
+    let st = git_pkt_read(data, len, pos_p, ptr_p, plen_p);
+    if st != 1 { return 0; }
+    let p = load64(ptr_p);
+    let n = load64(plen_p);
+    // Optional Smart HTTP `# service=git-upload-pack\n` banner followed by `0000` flush
+    if n > 0 && load8(p) == 35 {
+        st = git_pkt_read(data, len, pos_p, ptr_p, plen_p);
+        while st == 1 { st = git_pkt_read(data, len, pos_p, ptr_p, plen_p); }
+        if st != 0 { return 0; }
+        st = git_pkt_read(data, len, pos_p, ptr_p, plen_p);
+        if st != 1 { return 0; }
+        p = load64(ptr_p);
+        n = load64(plen_p);
+    }
+
+    while n > 0 && (load8(p + n - 1) == 10 || load8(p + n - 1) == 13) { n = n - 1; }
+    if n != 9 || g_memcmp(p, "version 2", 9) != 0 { return 0; }
+
+    let caps = g_buf_new(512);
+    let done = 0;
+    while !done && load64(pos_p) < len {
+        st = git_pkt_read(data, len, pos_p, ptr_p, plen_p);
+        if st <= 0 { done = 1; }
+        else {
+            p = load64(ptr_p);
+            n = load64(plen_p);
+            while n > 0 && (load8(p + n - 1) == 10 || load8(p + n - 1) == 13) { n = n - 1; }
+            if n > 0 {
+                g_buf_append(caps, p, n);
+                g_buf_push(caps, 10);
+            }
+        }
+    }
+    if out_is_v2_p { store64(out_is_v2_p, 1); }
+    if out_v2_caps_p { store64(out_v2_caps_p, g_buf_to_str(caps)); }
+    g_buf_free(caps);
+    return 1;
+}
+
+// Query newline-delimited Protocol v2 capability string.
+// Example: git_v2_caps_has(caps, "fetch", "filter") or git_v2_caps_has(caps, "ls-refs", 0).
+fn git_v2_caps_has(v2_caps, cap_name, sub_opt) {
+    if !v2_caps || !cap_name { return 0; }
+    let clen = g_strlen(cap_name);
+    let slen = g_strlen(v2_caps);
+    let pos = 0;
+    while pos < slen {
+        let l0 = pos;
+        while pos < slen && load8(v2_caps + pos) != 10 { pos = pos + 1; }
+        let ll = pos - l0;
+        if pos < slen { pos = pos + 1; }
+        if ll == clen && g_memcmp(v2_caps + l0, cap_name, clen) == 0 {
+            if !sub_opt { return 1; }
+        } else if ll > clen && g_memcmp(v2_caps + l0, cap_name, clen) == 0 && load8(v2_caps + l0 + clen) == 61 {
+            if !sub_opt { return 1; }
+            let val = g_strndup(v2_caps + l0 + clen + 1, ll - clen - 1);
+            if git_caps_has(val, sub_opt) { return 1; }
+        }
+    }
+    return 0;
+}
+
+// Parse Protocol v2 `ls-refs` response packets:
+// "<40-hex> <refname>[ symref-target:<target>][ peeled:<40-hex>]\n"
+fn git_pkt_parse_v2_ls_refs(data, len, out_refs, out_symref_p) {
+    if out_symref_p { store64(out_symref_p, 0); }
+    let pos_p = g_alloc(8);
+    let ptr_p = g_alloc(8);
+    let plen_p = g_alloc(8);
+    store64(pos_p, 0);
+
+    let done = 0;
+    while !done && load64(pos_p) < len {
+        let st = git_pkt_read(data, len, pos_p, ptr_p, plen_p);
+        if st <= 0 { done = 1; }
+        else {
+            let p = load64(ptr_p);
+            let n = load64(plen_p);
+            while n > 0 && (load8(p + n - 1) == 10 || load8(p + n - 1) == 13) { n = n - 1; }
+            if n >= 42 && load8(p + 40) == 32 {
+                let oid = g_alloc(24);
+                if g_hex_to_oid(p, oid) {
+                    let r0 = 41;
+                    let r1 = r0;
+                    while r1 < n && load8(p + r1) != 32 { r1 = r1 + 1; }
+                    let rname = g_strndup(p + r0, r1 - r0);
+                    let peeled = 0;
+                    let ap = r1;
+                    while ap < n {
+                        while ap < n && load8(p + ap) == 32 { ap = ap + 1; }
+                        let a0 = ap;
+                        while ap < n && load8(p + ap) != 32 { ap = ap + 1; }
+                        let al = ap - a0;
+                        if al > 14 && g_memcmp(p + a0, "symref-target:", 14) == 0 {
+                            if g_streq(rname, "HEAD") && out_symref_p && !load64(out_symref_p) {
+                                store64(out_symref_p, g_strndup(p + a0 + 14, al - 14));
+                            }
+                        } else if al == 47 && g_memcmp(p + a0, "peeled:", 7) == 0 {
+                            let po = g_alloc(24);
+                            if g_hex_to_oid(p + a0 + 7, po) { peeled = po; }
+                        }
+                    }
+                    let rec = g_alloc(24);
+                    store64(rec, rname);
+                    store64(rec + 8, oid);
+                    store64(rec + 16, peeled);
+                    g_vec_push(out_refs, rec);
                 }
             }
         }

@@ -78,10 +78,25 @@ fn g_oidset_add(s, oid20) {
     return 1;
 }
 
-// ---- Commit Graph Walker (ordered by committer timestamp descending) ----
+// ---- Commit Graph Walker (ordered by committer timestamp descending, shallow-aware) ----
 // Queue node (24 bytes): [0]=oid20, [8]=commit_obj, [16]=ts
 
+fn gm_load_shallow_set(repo) {
+    let sh = gr_read_shallow_oids(repo);
+    if g_vec_len(sh) == 0 { g_vec_free(sh); return 0; }
+    let s = g_oidset_new(g_vec_len(sh) + 4);
+    let tmp = g_alloc(24);
+    let i = 0;
+    while i < g_vec_len(sh) {
+        if g_hex_to_oid(g_vec_get(sh, i), tmp) { g_oidset_add(s, tmp); }
+        i = i + 1;
+    }
+    g_vec_free(sh);
+    return s;
+}
+
 fn gm_mark_reachable_commits(repo, start_oids, set) {
+    let shallow_set = gm_load_shallow_set(repo);
     let q = g_vec_new(64);
     let i = 0;
     while i < g_vec_len(start_oids) {
@@ -93,24 +108,29 @@ fn gm_mark_reachable_commits(repo, start_oids, set) {
     while head < g_vec_len(q) {
         let cur = g_vec_get(q, head);
         head = head + 1;
-        let cm = git_commit_read(repo, cur);
-        if cm {
-            let parents = load64(cm + 8);
-            let k = 0;
-            while k < g_vec_len(parents) {
-                let p = g_vec_get(parents, k);
-                if g_oidset_add(set, p) { g_vec_push(q, p); }
-                k = k + 1;
+        if !(shallow_set && g_oidset_has(shallow_set, cur)) {
+            let cm = git_commit_read(repo, cur);
+            if cm {
+                let parents = load64(cm + 8);
+                let k = 0;
+                while k < g_vec_len(parents) {
+                    let p = g_vec_get(parents, k);
+                    if g_oidset_add(set, p) { g_vec_push(q, p); }
+                    k = k + 1;
+                }
             }
         }
     }
     g_vec_free(q);
+    if shallow_set { g_oidset_free(shallow_set); }
     return 0;
 }
 
 // Walk commits starting from start_oids, excluding commits reachable from stop_oids.
+// Respects .git/shallow boundary commits (never traverses past shallow commits).
 // Returns g_vec of 20-byte commit OIDs in reverse chronological order (up to max_count, 0=unlimited).
 fn git_rev_walk(repo, start_oids, stop_oids, max_count) {
+    let shallow_set = gm_load_shallow_set(repo);
     let excluded = g_oidset_new(64);
     if stop_oids && g_vec_len(stop_oids) > 0 {
         gm_mark_reachable_commits(repo, stop_oids, excluded);
@@ -152,41 +172,66 @@ fn git_rev_walk(repo, start_oids, stop_oids, max_count) {
         let last = g_vec_pop(pq);
         if best_i < g_vec_len(pq) { g_vec_set(pq, best_i, last); }
 
-        g_vec_push(result, load64(node));
-        let cm = load64(node + 8);
-        let parents = load64(cm + 8);
-        k = 0;
-        while k < g_vec_len(parents) {
-            let p = g_vec_get(parents, k);
-            if !g_oidset_has(excluded, p) && g_oidset_add(seen, p) {
-                let pcm = git_commit_read(repo, p);
-                if pcm {
-                    let pnode = g_alloc(24);
-                    store64(pnode, p);
-                    store64(pnode + 8, pcm);
-                    store64(pnode + 16, load64(pcm + 48));
-                    g_vec_push(pq, pnode);
+        let cur_oid = load64(node);
+        g_vec_push(result, cur_oid);
+        if !(shallow_set && g_oidset_has(shallow_set, cur_oid)) {
+            let cm = load64(node + 8);
+            let parents = load64(cm + 8);
+            k = 0;
+            while k < g_vec_len(parents) {
+                let p = g_vec_get(parents, k);
+                if !g_oidset_has(excluded, p) && g_oidset_add(seen, p) {
+                    let pcm = git_commit_read(repo, p);
+                    if pcm {
+                        let pnode = g_alloc(24);
+                        store64(pnode, p);
+                        store64(pnode + 8, pcm);
+                        store64(pnode + 16, load64(pcm + 48));
+                        g_vec_push(pq, pnode);
+                    }
                 }
+                k = k + 1;
             }
-            k = k + 1;
         }
     }
 
     g_vec_free(pq);
     g_oidset_free(seen);
     g_oidset_free(excluded);
+    if shallow_set { g_oidset_free(shallow_set); }
     return result;
 }
 
+// Parse partial-clone filter spec:
+// Returns -2 (no filter), -1 (blob:none), or >= 0 (byte limit for blob:limit=<N>[k|m|g]).
+fn gm_parse_blob_filter(filter_spec) {
+    if !filter_spec || g_strlen(filter_spec) == 0 { return -2; }
+    if g_streq(filter_spec, "blob:none") { return -1; }
+    if g_starts_with(filter_spec, "blob:limit=") {
+        let s = filter_spec + 11;
+        let slen = g_strlen(s);
+        if slen <= 0 { return -2; }
+        let mult = 1;
+        let last = load8(s + slen - 1);
+        if last == 107 || last == 75 { mult = 1024; slen = slen - 1; }
+        else if last == 109 || last == 77 { mult = 1048576; slen = slen - 1; }
+        else if last == 103 || last == 71 { mult = 1073741824; slen = slen - 1; }
+        let val = g_str_to_i64(g_strndup(s, slen));
+        return val * mult;
+    }
+    return -2;
+}
+
 // Collect all objects (commits, trees, blobs, tags) reachable from want_oids
-// that are NOT reachable from have_oids. Used for building push packfiles.
-fn gm_collect_tree_objs(repo, tree_oid20, exclude_set, out_set, out_vec) {
+// that are NOT reachable from have_oids. Supports blob_limit (-2=all, -1=blob:none, >=0=limit).
+fn gm_collect_tree_objs_ex(repo, tree_oid20, exclude_set, out_set, out_vec, blob_limit) {
     if g_oidset_has(exclude_set, tree_oid20) { return 0; }
     if !g_oidset_add(out_set, tree_oid20) { return 0; }
     if out_vec { g_vec_push(out_vec, tree_oid20); }
 
     let buf = g_buf_new(4096);
     let t_p = g_alloc(8);
+    let sz_p = g_alloc(8);
     if git_odb_read(repo, tree_oid20, t_p, buf) < 0 || load64(t_p) != 2 {
         g_buf_free(buf);
         return 0;
@@ -199,10 +244,18 @@ fn gm_collect_tree_objs(repo, tree_oid20, exclude_set, out_set, out_vec) {
         let mode = load64(e);
         let oid = load64(e + 16);
         if (mode & 61440) == 16384 {
-            gm_collect_tree_objs(repo, oid, exclude_set, out_set, out_vec);
+            gm_collect_tree_objs_ex(repo, oid, exclude_set, out_set, out_vec, blob_limit);
         } else if (mode & 61440) != 57344 { // skip gitlinks
-            if !g_oidset_has(exclude_set, oid) && g_oidset_add(out_set, oid) {
-                if out_vec { g_vec_push(out_vec, oid); }
+            if blob_limit != -1 && !g_oidset_has(exclude_set, oid) {
+                let keep = 1;
+                if blob_limit >= 0 {
+                    if git_odb_object_info(repo, oid, 0, sz_p) == 0 && load64(sz_p) >= blob_limit {
+                        keep = 0;
+                    }
+                }
+                if keep && g_oidset_add(out_set, oid) {
+                    if out_vec { g_vec_push(out_vec, oid); }
+                }
             }
         }
         i = i + 1;
@@ -211,9 +264,15 @@ fn gm_collect_tree_objs(repo, tree_oid20, exclude_set, out_set, out_vec) {
     return 0;
 }
 
-fn git_collect_objects(repo, want_oids, have_oids) {
+fn gm_collect_tree_objs(repo, tree_oid20, exclude_set, out_set, out_vec) {
+    return gm_collect_tree_objs_ex(repo, tree_oid20, exclude_set, out_set, out_vec, -2);
+}
+
+// Shallow + partial-filter aware object collector (for local file:// clone/fetch with --depth/--deepen/--unshallow/--filter!)
+fn git_collect_objects_ex(repo, want_oids, have_oids, depth, deepen, unshallow, client_shallow_hex, filter_spec, out_add_shallow, out_unshallow) {
+    let blob_limit = gm_parse_blob_filter(filter_spec);
     let exclude = g_oidset_new(128);
-    if have_oids && g_vec_len(have_oids) > 0 {
+    if have_oids && g_vec_len(have_oids) > 0 && depth <= 0 && deepen <= 0 && !unshallow {
         let have_commits = git_rev_walk(repo, have_oids, 0, 0);
         let i = 0;
         while i < g_vec_len(have_commits) {
@@ -221,7 +280,7 @@ fn git_collect_objects(repo, want_oids, have_oids) {
             g_oidset_add(exclude, co);
             let cm = git_commit_read(repo, co);
             if cm {
-                gm_collect_tree_objs(repo, load64(cm), g_oidset_new(4), exclude, 0);
+                gm_collect_tree_objs_ex(repo, load64(cm), g_oidset_new(4), exclude, 0, -2);
             }
             i = i + 1;
         }
@@ -246,7 +305,133 @@ fn git_collect_objects(repo, want_oids, have_oids) {
     }
     g_buf_free(buf);
 
-    let commits = git_rev_walk(repo, want_oids, have_oids, 0);
+    let commits = 0;
+    if depth > 0 {
+        // BFS from want_oids up to `depth` commits; record new shallow boundaries
+        commits = g_vec_new(64);
+        let q_oid = g_vec_new(64);
+        let q_dep = g_vec_new(64);
+        let seen_c = g_oidset_new(64);
+        i = 0;
+        while i < g_vec_len(want_oids) {
+            let peeled = g_alloc(24);
+            if git_peel_to_type(repo, g_vec_get(want_oids, i), 1, peeled) == 0 {
+                if g_oidset_add(seen_c, peeled) {
+                    g_vec_push(q_oid, peeled);
+                    g_vec_push(q_dep, 1);
+                }
+            }
+            i = i + 1;
+        }
+        let qh = 0;
+        while qh < g_vec_len(q_oid) {
+            let co = g_vec_get(q_oid, qh);
+            let cd = g_vec_get(q_dep, qh);
+            qh = qh + 1;
+            g_vec_push(commits, co);
+            let cm = git_commit_read(repo, co);
+            if cm {
+                let parents = load64(cm + 8);
+                if cd >= depth {
+                    if g_vec_len(parents) > 0 && out_add_shallow {
+                        g_vec_push(out_add_shallow, g_oid_hex_alloc(co));
+                    }
+                } else {
+                    let k = 0;
+                    while k < g_vec_len(parents) {
+                        let p = g_vec_get(parents, k);
+                        if g_oidset_add(seen_c, p) {
+                            g_vec_push(q_oid, p);
+                            g_vec_push(q_dep, cd + 1);
+                        }
+                        k = k + 1;
+                    }
+                }
+            }
+        }
+        if client_shallow_hex && out_unshallow {
+            i = 0;
+            while i < g_vec_len(client_shallow_hex) {
+                let ch = g_vec_get(client_shallow_hex, i);
+                if !(out_add_shallow && gr_vec_has_str(out_add_shallow, ch)) {
+                    g_vec_push(out_unshallow, ch);
+                }
+                i = i + 1;
+            }
+        }
+        g_vec_free(q_oid); g_vec_free(q_dep); g_oidset_free(seen_c);
+    } else if deepen > 0 && client_shallow_hex && g_vec_len(client_shallow_hex) > 0 {
+        // Relative deepening from existing client shallow commits by `deepen` hops
+        commits = g_vec_new(64);
+        let q_oid = g_vec_new(64);
+        let q_dep = g_vec_new(64);
+        let seen_c = g_oidset_new(64);
+        i = 0;
+        while i < g_vec_len(client_shallow_hex) {
+            let ch = g_vec_get(client_shallow_hex, i);
+            let soid = g_alloc(24);
+            if g_hex_to_oid(ch, soid) {
+                let cm = git_commit_read(repo, soid);
+                if cm {
+                    let parents = load64(cm + 8);
+                    if g_vec_len(parents) > 0 {
+                        if out_unshallow { g_vec_push(out_unshallow, ch); }
+                        let k = 0;
+                        while k < g_vec_len(parents) {
+                            let p = g_vec_get(parents, k);
+                            if g_oidset_add(seen_c, p) {
+                                g_vec_push(q_oid, p);
+                                g_vec_push(q_dep, 1);
+                            }
+                            k = k + 1;
+                        }
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        let qh = 0;
+        while qh < g_vec_len(q_oid) {
+            let co = g_vec_get(q_oid, qh);
+            let cd = g_vec_get(q_dep, qh);
+            qh = qh + 1;
+            g_vec_push(commits, co);
+            let cm = git_commit_read(repo, co);
+            if cm {
+                let parents = load64(cm + 8);
+                if cd >= deepen {
+                    if g_vec_len(parents) > 0 && out_add_shallow {
+                        g_vec_push(out_add_shallow, g_oid_hex_alloc(co));
+                    }
+                } else {
+                    let k = 0;
+                    while k < g_vec_len(parents) {
+                        let p = g_vec_get(parents, k);
+                        if g_oidset_add(seen_c, p) {
+                            g_vec_push(q_oid, p);
+                            g_vec_push(q_dep, cd + 1);
+                        }
+                        k = k + 1;
+                    }
+                }
+            }
+        }
+        g_vec_free(q_oid); g_vec_free(q_dep); g_oidset_free(seen_c);
+    } else {
+        let stop_v = have_oids;
+        if unshallow {
+            stop_v = 0;
+            if client_shallow_hex && out_unshallow {
+                i = 0;
+                while i < g_vec_len(client_shallow_hex) {
+                    g_vec_push(out_unshallow, g_vec_get(client_shallow_hex, i));
+                    i = i + 1;
+                }
+            }
+        }
+        commits = git_rev_walk(repo, want_oids, stop_v, 0);
+    }
+
     i = 0;
     while i < g_vec_len(commits) {
         let co = g_vec_get(commits, i);
@@ -255,7 +440,7 @@ fn git_collect_objects(repo, want_oids, have_oids) {
         }
         let cm = git_commit_read(repo, co);
         if cm {
-            gm_collect_tree_objs(repo, load64(cm), exclude, out_set, out_vec);
+            gm_collect_tree_objs_ex(repo, load64(cm), exclude, out_set, out_vec, blob_limit);
         }
         i = i + 1;
     }
@@ -264,6 +449,10 @@ fn git_collect_objects(repo, want_oids, have_oids) {
     g_oidset_free(exclude);
     g_oidset_free(out_set);
     return out_vec;
+}
+
+fn git_collect_objects(repo, want_oids, have_oids) {
+    return git_collect_objects_ex(repo, want_oids, have_oids, 0, 0, 0, 0, 0, 0, 0);
 }
 
 // ---- Ancestry & Merge-Base (LCA) ----

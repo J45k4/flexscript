@@ -503,6 +503,97 @@ fn gd_read_blob_buf(repo, oid20, out_buf) {
     return 0;
 }
 
+fn gd_read_file_head(abs_path, max_n, out_buf) {
+    g_buf_clear(out_buf);
+    let fd = syscall(2, abs_path, 0, 0, 0, 0, 0);
+    if fd < 0 { return -1; }
+    g_buf_reserve(out_buf, max_n + 16);
+    let dst = g_buf_data(out_buf);
+    let got = 0;
+    let done = 0;
+    while got < max_n && !done {
+        let nr = syscall(0, fd, dst + got, max_n - got, 0, 0, 0);
+        if nr == -4 { nr = 0; }
+        else if nr <= 0 { done = 1; }
+        else { got = got + nr; }
+    }
+    syscall(3, fd, 0, 0, 0, 0, 0);
+    store64(out_buf + 8, got);
+    store8(dst + got, 0);
+    return 0;
+}
+
+// Large-file aware diff formatter: avoids inflating/loading multi-GiB binary files!
+fn gd_diff_pair(repo, path, old_mode, old_oid, new_mode, new_oid, wt_abs_opt, opts, out_buf, stat2, ob, nb) {
+    if opts == 1 {
+        g_buf_puts(out_buf, path);
+        g_buf_push(out_buf, 10);
+        return 0;
+    }
+
+    let old_sz = 0;
+    let new_sz = 0;
+    let sz_p = g_alloc(8);
+    if old_oid && old_mode != 0 {
+        if git_odb_object_info(repo, old_oid, 0, sz_p) == 0 { old_sz = load64(sz_p); }
+    }
+    if new_mode != 0 {
+        if wt_abs_opt {
+            if (new_mode & 61440) != 40960 {
+                let st = g_alloc(144);
+                if g_lstat(wt_abs_opt, st) == 0 { new_sz = g_stat_size(st); }
+            }
+        } else if new_oid {
+            if git_odb_object_info(repo, new_oid, 0, sz_p) == 0 { new_sz = load64(sz_p); }
+        }
+    }
+
+    // Fast 8 KiB binary sniff guard for >= 1 MiB files (0 full-file inflate/read on large binaries!)
+    if old_sz >= 1048576 || new_sz >= 1048576 {
+        g_buf_clear(ob);
+        g_buf_clear(nb);
+        let is_bin = 0;
+        if old_oid && old_mode != 0 {
+            git_odb_stream_to_fd(repo, old_oid, -1, 8000, 0, 0, ob);
+            if gd_is_binary(g_buf_data(ob), g_buf_len(ob)) { is_bin = 1; }
+        }
+        if !is_bin && new_mode != 0 {
+            if wt_abs_opt {
+                if (new_mode & 61440) != 40960 {
+                    gd_read_file_head(wt_abs_opt, 8000, nb);
+                }
+            } else if new_oid {
+                git_odb_stream_to_fd(repo, new_oid, -1, 8000, 0, 0, nb);
+            }
+            if gd_is_binary(g_buf_data(nb), g_buf_len(nb)) { is_bin = 1; }
+        }
+        if is_bin {
+            // Pass real (old_sz, new_sz) with NUL-containing sniff buffers (gd_is_binary only inspects <=8000 B!)
+            if g_buf_len(ob) == 0 && old_sz > 0 { g_buf_push(ob, 0); }
+            if g_buf_len(nb) == 0 && new_sz > 0 { g_buf_push(nb, 0); }
+            return git_diff_format_file(path, old_mode, old_oid, g_buf_data(ob), old_sz,
+                new_mode, new_oid, g_buf_data(nb), new_sz, opts, out_buf, stat2);
+        }
+    }
+
+    gd_read_blob_buf(repo, old_oid, ob);
+    g_buf_clear(nb);
+    if new_mode != 0 {
+        if wt_abs_opt {
+            if (new_mode & 61440) == 40960 {
+                let lnk = g_readlink(wt_abs_opt);
+                if lnk { g_buf_puts(nb, lnk); }
+            } else {
+                g_read_file(wt_abs_opt, nb);
+            }
+        } else {
+            gd_read_blob_buf(repo, new_oid, nb);
+        }
+    }
+    return git_diff_format_file(path, old_mode, old_oid, g_buf_data(ob), g_buf_len(ob),
+        new_mode, new_oid, g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+}
+
 fn gd_emit_stat_footer(out_buf, files_changed, stat2) {
     if files_changed <= 0 { return 0; }
     g_buf_puts(out_buf, " ");
@@ -592,34 +683,33 @@ fn git_diff_worktree(repo, opts, out_buf) {
         if code != 0 {
             let e = g_vec_get(entries, i);
             if git_idx_entry_stage(e) == 0 {
+                let path = git_idx_entry_path(e);
+                let old_mode = git_idx_entry_mode(e);
+                let old_oid = git_idx_entry_oid(e);
                 let dirty = 0;
-                if code == 2 { dirty = 2; }
-                else if code == 3 { dirty = 1; }
-                else { dirty = git_wt_entry_dirty(repo, e); }
-                if dirty > 0 {
-                    if !ob { ob = g_buf_new(4096); nb = g_buf_new(4096); }
-                    let path = git_idx_entry_path(e);
-                    let old_mode = git_idx_entry_mode(e);
-                    let old_oid = git_idx_entry_oid(e);
-                    gd_read_blob_buf(repo, old_oid, ob);
-                    g_buf_clear(nb);
-                    let new_mode = 0;
-                    let new_oid = 0;
-                    if dirty == 1 {
-                        let abs = g_path_join(wt, path);
-                        let m_p = g_alloc(8);
-                        new_oid = g_alloc(24);
-                        git_wt_hash_file(repo, abs, 0, m_p, new_oid, 0);
+                let new_mode = 0;
+                let new_oid = 0;
+                let abs = 0;
+                if code == 2 {
+                    dirty = 2;
+                } else {
+                    abs = g_path_join(wt, path);
+                    let m_p = g_alloc(8);
+                    new_oid = g_alloc(24);
+                    if git_wt_hash_file(repo, abs, 0, m_p, new_oid, 0) < 0 {
+                        dirty = 2;
+                        new_oid = 0;
+                        abs = 0;
+                    } else {
                         new_mode = load64(m_p);
-                        if (new_mode & 61440) == 40960 {
-                            let lnk = g_readlink(abs);
-                            if lnk { g_buf_puts(nb, lnk); }
-                        } else {
-                            g_read_file(abs, nb);
+                        if new_mode != old_mode || !g_oid_eq(new_oid, old_oid) {
+                            dirty = 1;
                         }
                     }
-                    git_diff_format_file(path, old_mode, old_oid, g_buf_data(ob), g_buf_len(ob),
-                        new_mode, new_oid, g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+                }
+                if dirty > 0 {
+                    if !ob { ob = g_buf_new(8192); nb = g_buf_new(8192); }
+                    gd_diff_pair(repo, path, old_mode, old_oid, new_mode, new_oid, abs, opts, out_buf, stat2, ob, nb);
                     changed = changed + 1;
                 }
             }
@@ -654,26 +744,19 @@ fn git_diff_flat_lists(repo, fa, fb, opts, out_buf) {
 
         if cmp < 0 {
             let a = g_vec_get(fa, ia);
-            gd_read_blob_buf(repo, load64(a + 16), ob);
-            git_diff_format_file(load64(a + 8), load64(a), load64(a + 16), g_buf_data(ob), g_buf_len(ob),
-                0, 0, "", 0, opts, out_buf, stat2);
+            gd_diff_pair(repo, load64(a + 8), load64(a), load64(a + 16), 0, 0, 0, opts, out_buf, stat2, ob, nb);
             changed = changed + 1;
             ia = ia + 1;
         } else if cmp > 0 {
             let b = g_vec_get(fb, ib);
-            gd_read_blob_buf(repo, load64(b + 16), nb);
-            git_diff_format_file(load64(b + 8), 0, 0, "", 0,
-                load64(b), load64(b + 16), g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+            gd_diff_pair(repo, load64(b + 8), 0, 0, load64(b), load64(b + 16), 0, opts, out_buf, stat2, ob, nb);
             changed = changed + 1;
             ib = ib + 1;
         } else {
             let a = g_vec_get(fa, ia);
             let b = g_vec_get(fb, ib);
             if load64(a) != load64(b) || !g_oid_eq(load64(a + 16), load64(b + 16)) {
-                gd_read_blob_buf(repo, load64(a + 16), ob);
-                gd_read_blob_buf(repo, load64(b + 16), nb);
-                git_diff_format_file(load64(a + 8), load64(a), load64(a + 16), g_buf_data(ob), g_buf_len(ob),
-                    load64(b), load64(b + 16), g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+                gd_diff_pair(repo, load64(a + 8), load64(a), load64(a + 16), load64(b), load64(b + 16), 0, opts, out_buf, stat2, ob, nb);
                 changed = changed + 1;
             }
             ia = ia + 1;
@@ -729,13 +812,9 @@ fn gd_diff_tree_add_or_del(repo, tree_oid20, prefix, is_add, opts, out_buf, stat
             g_buf_puts(out_buf, load64(e + 8));
             g_buf_push(out_buf, 10);
         } else if is_add {
-            gd_read_blob_buf(repo, load64(e + 16), nb);
-            git_diff_format_file(load64(e + 8), 0, 0, "", 0,
-                load64(e), load64(e + 16), g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+            gd_diff_pair(repo, load64(e + 8), 0, 0, load64(e), load64(e + 16), 0, opts, out_buf, stat2, ob, nb);
         } else {
-            gd_read_blob_buf(repo, load64(e + 16), ob);
-            git_diff_format_file(load64(e + 8), load64(e), load64(e + 16), g_buf_data(ob), g_buf_len(ob),
-                0, 0, "", 0, opts, out_buf, stat2);
+            gd_diff_pair(repo, load64(e + 8), load64(e), load64(e + 16), 0, 0, 0, opts, out_buf, stat2, ob, nb);
         }
         store64(changed_p, load64(changed_p) + 1);
         i = i + 1;
@@ -788,9 +867,7 @@ fn gd_diff_trees_rec(repo, tree_a_oid, tree_b_oid, prefix, opts, out_buf, stat2,
             if (load64(a) & 61440) == 16384 {
                 gd_diff_tree_add_or_del(repo, load64(a + 16), full, 0, opts, out_buf, stat2, changed_p, ob, nb);
             } else {
-                gd_read_blob_buf(repo, load64(a + 16), ob);
-                git_diff_format_file(full, load64(a), load64(a + 16), g_buf_data(ob), g_buf_len(ob),
-                    0, 0, "", 0, opts, out_buf, stat2);
+                gd_diff_pair(repo, full, load64(a), load64(a + 16), 0, 0, 0, opts, out_buf, stat2, ob, nb);
                 store64(changed_p, load64(changed_p) + 1);
             }
             ia = ia + 1;
@@ -801,9 +878,7 @@ fn gd_diff_trees_rec(repo, tree_a_oid, tree_b_oid, prefix, opts, out_buf, stat2,
             if (load64(b) & 61440) == 16384 {
                 gd_diff_tree_add_or_del(repo, load64(b + 16), full, 1, opts, out_buf, stat2, changed_p, ob, nb);
             } else {
-                gd_read_blob_buf(repo, load64(b + 16), nb);
-                git_diff_format_file(full, 0, 0, "", 0,
-                    load64(b), load64(b + 16), g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+                gd_diff_pair(repo, full, 0, 0, load64(b), load64(b + 16), 0, opts, out_buf, stat2, ob, nb);
                 store64(changed_p, load64(changed_p) + 1);
             }
             ib = ib + 1;
@@ -819,19 +894,14 @@ fn gd_diff_trees_rec(repo, tree_a_oid, tree_b_oid, prefix, opts, out_buf, stat2,
                     gd_diff_trees_rec(repo, load64(a + 16), load64(b + 16), full, opts, out_buf, stat2, changed_p, ob, nb);
                 } else if da {
                     gd_diff_tree_add_or_del(repo, load64(a + 16), full, 0, opts, out_buf, stat2, changed_p, ob, nb);
-                    gd_read_blob_buf(repo, load64(b + 16), nb);
-                    git_diff_format_file(full, 0, 0, "", 0, load64(b), load64(b + 16), g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+                    gd_diff_pair(repo, full, 0, 0, load64(b), load64(b + 16), 0, opts, out_buf, stat2, ob, nb);
                     store64(changed_p, load64(changed_p) + 1);
                 } else if db {
-                    gd_read_blob_buf(repo, load64(a + 16), ob);
-                    git_diff_format_file(full, load64(a), load64(a + 16), g_buf_data(ob), g_buf_len(ob), 0, 0, "", 0, opts, out_buf, stat2);
+                    gd_diff_pair(repo, full, load64(a), load64(a + 16), 0, 0, 0, opts, out_buf, stat2, ob, nb);
                     store64(changed_p, load64(changed_p) + 1);
                     gd_diff_tree_add_or_del(repo, load64(b + 16), full, 1, opts, out_buf, stat2, changed_p, ob, nb);
                 } else {
-                    gd_read_blob_buf(repo, load64(a + 16), ob);
-                    gd_read_blob_buf(repo, load64(b + 16), nb);
-                    git_diff_format_file(full, load64(a), load64(a + 16), g_buf_data(ob), g_buf_len(ob),
-                        load64(b), load64(b + 16), g_buf_data(nb), g_buf_len(nb), opts, out_buf, stat2);
+                    gd_diff_pair(repo, full, load64(a), load64(a + 16), load64(b), load64(b + 16), 0, opts, out_buf, stat2, ob, nb);
                     store64(changed_p, load64(changed_p) + 1);
                 }
             }

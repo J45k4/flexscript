@@ -79,6 +79,35 @@ fn git_wt_hash_file(repo, abs_path, write_odb, out_mode_ptr, out_oid20, out_st) 
     if (smode & 73) != 0 { gmode = 33261; }
     if out_mode_ptr { store64(out_mode_ptr, gmode); }
 
+    let fsz = g_stat_size(st);
+    if fsz >= 1048576 {
+        if write_odb {
+            return git_odb_write_file(repo, 3, abs_path, out_oid20, 0);
+        }
+        // Streaming constant-RAM SHA-1 for large files (>= 1 MiB)
+        let fd = syscall(2, abs_path, 0, 0, 0, 0, 0);
+        if fd < 0 { return -1; }
+        let sctx = g_alloc(128);
+        g_sha1_init(sctx);
+        let hdr = g_strjoin3("blob", " ", g_i64_to_str(fsz));
+        g_sha1_update(sctx, hdr, g_strlen(hdr) + 1);
+        let cbuf = g_raw_alloc(262144);
+        let ok = (cbuf != 0);
+        let done = 0;
+        while !done && ok {
+            let nr = syscall(0, fd, cbuf, 262144, 0, 0, 0);
+            if nr == -4 { nr = 0; }
+            else if nr < 0 { ok = 0; }
+            else if nr == 0 { done = 1; }
+            else { g_sha1_update(sctx, cbuf, nr); }
+        }
+        if cbuf { g_raw_free(cbuf, 262144); }
+        syscall(3, fd, 0, 0, 0, 0, 0);
+        if !ok { return -1; }
+        g_sha1_final(sctx, out_oid20);
+        return 0;
+    }
+
     let buf = g_buf_new(4096);
     if g_read_file(abs_path, buf) < 0 { g_buf_free(buf); return -1; }
     let rc = 0;
@@ -928,28 +957,44 @@ fn git_wt_materialize_entry(repo, rel_path, mode, oid20, out_st) {
 
     g_mkdir_p(g_path_dirname(abs), 493);
 
-    let buf = g_buf_new(4096);
-    let t_p = g_alloc(8);
-    if git_odb_read(repo, oid20, t_p, buf) < 0 || load64(t_p) != 3 {
+    if (mode & 61440) == 40960 {
+        let buf = g_buf_new(4096);
+        let t_p = g_alloc(8);
+        if git_odb_read(repo, oid20, t_p, buf) < 0 || load64(t_p) != 3 {
+            g_buf_free(buf);
+            return g_set_err("cannot read blob during checkout");
+        }
+        if g_exists(abs) { g_unlink(abs); }
+        let target = g_buf_to_str(buf);
+        let rc = g_symlink(target, abs);
         g_buf_free(buf);
+        if rc < 0 { return g_set_err("cannot write symlink"); }
+        if out_st { g_lstat(abs, out_st); }
+        return 0;
+    }
+
+    // Stream regular/executable files straight from ODB -> fd (constant ~2-16 MiB RAM for multi-GiB blobs!)
+    let t_p = g_alloc(8);
+    let sz_p = g_alloc(8);
+    if git_odb_object_info(repo, oid20, t_p, sz_p) < 0 || load64(t_p) != 3 {
         return g_set_err("cannot read blob during checkout");
     }
-
+    let osz = load64(sz_p);
     if g_exists(abs) { g_unlink(abs); }
-
-    let rc = 0;
-    if (mode & 61440) == 40960 {
-        let target = g_buf_to_str(buf);
-        rc = g_symlink(target, abs);
-    } else {
-        let perm = 420;
-        if (mode & 73) != 0 { perm = 493; }
-        rc = g_write_file(abs, g_buf_data(buf), g_buf_len(buf), perm);
-        if rc == 0 { g_chmod(abs, perm); }
+    let perm = 420;
+    if (mode & 73) != 0 { perm = 493; }
+    let fd = syscall(2, abs, 577, perm, 0, 0, 0);
+    if fd < 0 { return g_set_err("cannot create working tree file"); }
+    let rc = git_odb_stream_to_fd(repo, oid20, fd, 0, t_p, 0, 0);
+    if rc == 0 {
+        syscall(91, fd, perm, 0, 0, 0, 0); // fchmod (umask-safe)
+        if out_st { syscall(5, fd, out_st, 0, 0, 0, 0); } // fstat
     }
-    g_buf_free(buf);
-    if rc < 0 { return g_set_err("cannot write working tree file"); }
-    if out_st { g_lstat(abs, out_st); }
+    syscall(3, fd, 0, 0, 0, 0, 0);
+    if rc < 0 {
+        g_unlink(abs);
+        return g_set_err("cannot write working tree file");
+    }
     return 0;
 }
 
@@ -1135,6 +1180,28 @@ fn git_wt_checkout_tree(repo, target_tree_oid20, force) {
             g_raw_free(tmp, tn * 8);
         }
     }
+
+    // Batched promisor prefetch: fetch all missing blobs for this checkout in ONE round-trip!
+    if git_promisor_remote(repo) && tn > 0 {
+        let miss = g_vec_new(64);
+        let mi = 0;
+        while mi < tn {
+            let tf = g_vec_get(target_flat, mi);
+            if (load64(tf) & 61440) != 57344 {
+                let oid = load64(tf + 16);
+                if !git_odb_exists(repo, oid) { g_vec_push(miss, oid); }
+            }
+            mi = mi + 1;
+        }
+        if g_vec_len(miss) > 0 {
+            if git_promisor_fetch_oids(repo, miss) < 0 {
+                g_vec_free(miss); g_vec_free(old_entries); g_vec_free(target_flat); g_buf_free(ct_buf);
+                return -1;
+            }
+        }
+        g_vec_free(miss);
+    }
+
     let wt = git_repo_work_tree(repo);
 
     // Fast 12-thread parallel checkout path for fresh/empty worktree (e.g. git clone)!
@@ -1233,13 +1300,11 @@ fn git_wt_restore_file(repo, user_path, tree_oid20) {
     let rel = git_wt_rel_path(repo, user_path);
     if !rel || g_strlen(rel) == 0 { return g_set_err("invalid path"); }
     if tree_oid20 {
-        let flat = git_tree_flatten_sorted(repo, tree_oid20);
-        let tf = gw_find_flat(flat, rel);
-        if !tf { g_vec_free(flat); return g_set_err("path not found in tree"); }
+        let oid = g_alloc(24);
+        let m_p = g_alloc(8);
+        if git_tree_lookup_path(repo, tree_oid20, rel, oid, m_p) < 0 { return -1; }
         let st = g_alloc(144);
-        let rc = git_wt_materialize_entry(repo, rel, load64(tf), load64(tf + 16), st);
-        g_vec_free(flat);
-        return rc;
+        return git_wt_materialize_entry(repo, rel, load64(m_p), oid, st);
     }
     let entries = git_index_read(repo);
     if !entries { return -1; }
@@ -1252,6 +1317,107 @@ fn git_wt_restore_file(repo, user_path, tree_oid20) {
         git_idx_entry_set_stat(e, st);
         git_index_write(repo, entries);
     }
+    g_vec_free(entries);
+    return rc;
+}
+
+// Checkout one or more file/directory paths from tree_oid20 (or index if tree_oid20==0).
+// Batches all missing blobs into ONE promisor fetch on partial clones, then materializes & updates index!
+fn git_wt_checkout_paths(repo, tree_oid20, paths_vec) {
+    let entries = git_index_read(repo);
+    if !entries { return -1; }
+    let targets = g_vec_new(32); // each rec (24B): [0]=mode, [8]=rel, [16]=oid20
+
+    let i = 0;
+    while i < g_vec_len(paths_vec) {
+        let up = g_vec_get(paths_vec, i);
+        let rel = git_wt_rel_path(repo, up);
+        if !rel { g_vec_free(targets); g_vec_free(entries); return g_set_err("invalid path"); }
+        if tree_oid20 {
+            let oid = g_alloc(24);
+            let m_p = g_alloc(8);
+            if git_tree_lookup_path(repo, tree_oid20, rel, oid, m_p) < 0 {
+                g_vec_free(targets); g_vec_free(entries);
+                return -1;
+            }
+            let mode = load64(m_p);
+            if (mode & 61440) == 16384 {
+                if git_tree_flatten(repo, oid, rel, targets) < 0 {
+                    g_vec_free(targets); g_vec_free(entries);
+                    return -1;
+                }
+            } else {
+                let rec = g_alloc(24);
+                store64(rec, mode);
+                store64(rec + 8, rel);
+                store64(rec + 16, oid);
+                g_vec_push(targets, rec);
+            }
+        } else {
+            let rlen = g_strlen(rel);
+            let found = 0;
+            let k = 0;
+            while k < g_vec_len(entries) {
+                let e = g_vec_get(entries, k);
+                let ep = git_idx_entry_path(e);
+                if git_idx_entry_stage(e) == 0 && (rlen == 0 || g_streq(ep, rel)
+                    || (g_starts_with(ep, rel) && load8(ep + rlen) == 47)) {
+                    let rec = g_alloc(24);
+                    store64(rec, git_idx_entry_mode(e));
+                    store64(rec + 8, ep);
+                    store64(rec + 16, git_idx_entry_oid(e));
+                    g_vec_push(targets, rec);
+                    found = 1;
+                }
+                k = k + 1;
+            }
+            if !found {
+                g_vec_free(targets); g_vec_free(entries);
+                return g_set_err(g_strjoin2("pathspec did not match any files: ", up));
+            }
+        }
+        i = i + 1;
+    }
+
+    // Batched promisor fetch for all requested paths in ONE round-trip!
+    if git_promisor_remote(repo) && g_vec_len(targets) > 0 {
+        let miss = g_vec_new(32);
+        let k = 0;
+        while k < g_vec_len(targets) {
+            let t = g_vec_get(targets, k);
+            if (load64(t) & 61440) != 57344 {
+                let oid = load64(t + 16);
+                if !git_odb_exists(repo, oid) { g_vec_push(miss, oid); }
+            }
+            k = k + 1;
+        }
+        if g_vec_len(miss) > 0 {
+            if git_promisor_fetch_oids(repo, miss) < 0 {
+                g_vec_free(miss); g_vec_free(targets); g_vec_free(entries);
+                return -1;
+            }
+        }
+        g_vec_free(miss);
+    }
+
+    let st = g_alloc(144);
+    let k = 0;
+    while k < g_vec_len(targets) {
+        let t = g_vec_get(targets, k);
+        let mode = load64(t);
+        let rel = load64(t + 8);
+        let oid = load64(t + 16);
+        if git_wt_materialize_entry(repo, rel, mode, oid, st) < 0 {
+            g_vec_free(targets); g_vec_free(entries);
+            return -1;
+        }
+        let ne = git_idx_entry_new(rel, mode, oid, 0);
+        git_idx_entry_set_stat(ne, st);
+        git_index_upsert(entries, ne);
+        k = k + 1;
+    }
+    let rc = git_index_write(repo, entries);
+    g_vec_free(targets);
     g_vec_free(entries);
     return rc;
 }
@@ -1280,8 +1446,15 @@ fn git_wt_checkout(repo, target, create_branch, start_spec, force) {
     let branch_ref = g_strjoin2("refs/heads/", target);
     let target_oid = g_alloc(24);
     let is_branch = git_ref_resolve(repo, branch_ref, target_oid);
+    let dwim_track = 0;
     if !is_branch {
-        if git_rev_parse(repo, target, target_oid) < 0 { return -1; }
+        let rem_ref = g_strjoin2("refs/remotes/origin/", target);
+        if git_ref_resolve(repo, rem_ref, target_oid) {
+            is_branch = 1;
+            dwim_track = 1;
+        } else if git_rev_parse(repo, target, target_oid) < 0 {
+            return -1;
+        }
     }
     if git_peel_to_type(repo, target_oid, 1, target_oid) < 0 {
         return g_set_err("target is not a commit");
@@ -1290,6 +1463,9 @@ fn git_wt_checkout(repo, target, create_branch, start_spec, force) {
     if !cm { return g_set_err("cannot read target commit"); }
     if git_wt_checkout_tree(repo, load64(cm), force) < 0 { return -1; }
 
+    if dwim_track {
+        if git_ref_update(repo, branch_ref, target_oid, g_strjoin2("checkout: moving from HEAD to ", target)) < 0 { return -1; }
+    }
     if is_branch { return git_ref_update_sym(repo, "HEAD", branch_ref); }
     return git_ref_update(repo, "HEAD", target_oid, g_strjoin2("checkout: moving to ", target));
 }

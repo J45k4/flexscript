@@ -16,6 +16,7 @@ Tests libs/git and tools/flexgit.flex against real Git across:
 
 import base64
 import glob
+import hashlib
 import http.server
 import os
 import shutil
@@ -357,8 +358,30 @@ def start_git_http_server(project_root, required_auth=None):
                     return
 
             path_part, _, query = self.path.partition("?")
-            clen = int(self.headers.get("Content-Length", "0"))
-            req_body = self.rfile.read(clen) if clen > 0 else b""
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                chunks = []
+                while True:
+                    line = self.rfile.readline()
+                    if not line:
+                        break
+                    sz_str = line.split(b";", 1)[0].strip()
+                    if not sz_str:
+                        continue
+                    sz = int(sz_str, 16)
+                    if sz == 0:
+                        while True:
+                            tr = self.rfile.readline()
+                            if not tr or tr in (b"\r\n", b"\n"):
+                                break
+                        break
+                    chunks.append(self.rfile.read(sz))
+                    self.rfile.read(2)
+                req_body = b"".join(chunks)
+                clen = len(req_body)
+            else:
+                clen = int(self.headers.get("Content-Length", "0"))
+                req_body = self.rfile.read(clen) if clen > 0 else b""
 
             env = os.environ.copy()
             env["GIT_PROJECT_ROOT"] = project_root
@@ -370,6 +393,8 @@ def start_git_http_server(project_root, required_auth=None):
             env["REMOTE_ADDR"] = "127.0.0.1"
             if self.headers.get("Content-Type"):
                 env["CONTENT_TYPE"] = self.headers.get("Content-Type")
+            if self.headers.get("Git-Protocol"):
+                env["HTTP_GIT_PROTOCOL"] = self.headers.get("Git-Protocol")
             if clen > 0:
                 env["CONTENT_LENGTH"] = str(clen)
 
@@ -513,6 +538,167 @@ def test_6_smart_http_backend():
     print("[OK] Test 6: Smart HTTP (git http-backend): ls-remote, clone, push, force, delete, pull, Basic auth")
 
 
+def test_7_large_file_streaming():
+    with tempfile.TemporaryDirectory() as td:
+        repo = os.path.join(td, "large_repo")
+        fg(["init", "-b", "main", repo])
+
+        # 4 MiB incompressible binary + 4 MiB compressible structured text (both exceed 1 MiB streaming threshold)
+        bin_chunks = bytearray(b"\x00\x01\x02\x03\x7f\x80\xff\x00")
+        seed = b"flexgit-interop-large-seed"
+        while len(bin_chunks) < 4 * 1024 * 1024:
+            seed = hashlib.sha256(seed).digest()
+            bin_chunks.extend(seed * 128)
+        bin_data = bytes(bin_chunks[:4 * 1024 * 1024])
+        bin_sha256 = hashlib.sha256(bin_data).hexdigest()
+
+        txt_data = (b"Line 0123456789 flexgit streaming zlib test payload\n") * 82000
+        txt_sha256 = hashlib.sha256(txt_data).hexdigest()
+
+        bin_path = os.path.join(repo, "big.bin")
+        txt_path = os.path.join(repo, "big.txt")
+        with open(bin_path, "wb") as f:
+            f.write(bin_data)
+        with open(txt_path, "wb") as f:
+            f.write(txt_data)
+
+        # hash-object -w matches git hash-object byte-for-byte
+        fg_boid = fg(["-C", repo, "hash-object", "-w", bin_path]).stdout.decode().strip()
+        git_boid = git(["-C", repo, "hash-object", bin_path]).stdout.decode().strip()
+        assert fg_boid == git_boid
+        assert fg(["-C", repo, "cat-file", "-t", fg_boid]).stdout.decode().strip() == "blob"
+        assert fg(["-C", repo, "cat-file", "-s", fg_boid]).stdout.decode().strip() == str(len(bin_data))
+        assert hashlib.sha256(fg(["-C", repo, "cat-file", "-p", fg_boid]).stdout).hexdigest() == bin_sha256
+
+        fg(["-C", repo, "add", "big.bin", "big.txt"])
+        fg(["-C", repo, "commit", "-m", "Add 4MiB binary and text files"])
+        git(["-C", repo, "fsck", "--full", "--strict"])
+
+        # Modify binary file -> streaming diff detects binary change without full-file Myers
+        with open(bin_path, "r+b") as f:
+            f.seek(2 * 1024 * 1024)
+            f.write(b"\xff\x00\xaa\x55")
+        diff_out = fg(["-C", repo, "diff"]).stdout.decode()
+        assert "Binary files" in diff_out and "big.bin" in diff_out
+        assert fg(["-C", repo, "diff", "--name-only"]).stdout.decode().strip() == "big.bin"
+
+        # Repack with real git gc -> verify streaming packed cat-file & checkout -f!
+        git(["-C", repo, "gc", "--quiet"])
+        fg(["-C", repo, "checkout", "-f", "main"])
+        assert hashlib.sha256(open(bin_path, "rb").read()).hexdigest() == bin_sha256
+        assert hashlib.sha256(open(txt_path, "rb").read()).hexdigest() == txt_sha256
+        assert hashlib.sha256(fg(["-C", repo, "cat-file", "-p", "HEAD:big.bin"]).stdout).hexdigest() == bin_sha256
+        assert hashlib.sha256(fg(["-C", repo, "cat-file", "-p", "HEAD:big.txt"]).stdout).hexdigest() == txt_sha256
+        git(["-C", repo, "fsck", "--full", "--strict"])
+    print("[OK] Test 7: Large-file streaming (hash-object, add, commit, diff, packed cat-file & checkout)")
+
+
+def test_8_shallow_partial_lazy_fetch():
+    with tempfile.TemporaryDirectory() as td:
+        bare = os.path.join(td, "origin.git")
+        seed = os.path.join(td, "seed")
+        git(["init", "-b", "main", seed])
+
+        # Build 8 commits on main + 2 MiB binary + feature branch
+        os.makedirs(os.path.join(seed, "src"), exist_ok=True)
+        os.makedirs(os.path.join(seed, "assets"), exist_ok=True)
+        big_data = hashlib.sha256(b"lazy-blob").digest() * (65536)  # 2 MiB
+        big_sha256 = hashlib.sha256(big_data).hexdigest()
+
+        for i in range(1, 9):
+            write_text(os.path.join(seed, "README.md"), f"Readme rev {i}\n")
+            write_text(os.path.join(seed, "src", "main.c"), f"int rev(void) {{ return {i}; }}\n")
+            if i == 1:
+                with open(os.path.join(seed, "assets", "big.bin"), "wb") as f:
+                    f.write(big_data)
+            git(["-C", seed, "add", "."])
+            git(["-C", seed, "commit", "-m", f"Commit {i}"])
+
+        git(["-C", seed, "checkout", "-b", "feature", "HEAD~3"])
+        write_text(os.path.join(seed, "feature.txt"), "lazy branch payload\n")
+        git(["-C", seed, "add", "feature.txt"])
+        git(["-C", seed, "commit", "-m", "Feature commit"])
+        git(["-C", seed, "checkout", "main"])
+
+        git(["clone", "--bare", seed, bare])
+        for k, v in [
+            ("uploadpack.allowFilter", "true"),
+            ("uploadpack.allowAnySHA1InWant", "true"),
+            ("uploadpack.allowReachableSHA1InWant", "true"),
+        ]:
+            git(["--git-dir", bare, "config", k, v])
+
+        srv, port = start_git_http_server(td)
+        try:
+            url = f"http://127.0.0.1:{port}/origin.git"
+
+            # 1. Shallow clone --depth 1 -> fetch --deepen 2 -> fetch --unshallow
+            sh = os.path.join(td, "shallow_http")
+            fg(["clone", "--depth", "1", url, sh])
+            assert len(fg(["-C", sh, "log", "--oneline"]).stdout.decode().splitlines()) == 1
+            assert os.path.isfile(os.path.join(sh, ".git", "shallow"))
+            git(["-C", sh, "fsck", "--full", "--strict"])
+
+            fg(["-C", sh, "fetch", "--deepen", "2"])
+            assert len(fg(["-C", sh, "log", "--oneline"]).stdout.decode().splitlines()) == 3
+            git(["-C", sh, "fsck", "--full", "--strict"])
+
+            fg(["-C", sh, "fetch", "--unshallow"])
+            assert len(fg(["-C", sh, "log", "--oneline"]).stdout.decode().splitlines()) == 8
+            assert not os.path.exists(os.path.join(sh, ".git", "shallow"))
+            git(["-C", sh, "fsck", "--full", "--strict"])
+
+            # 2. Lazy branch fetch + DWIM checkout on single-branch shallow clone
+            br = os.path.join(td, "branch_http")
+            fg(["clone", "--depth", "1", "--single-branch", url, br])
+            fg(["-C", br, "fetch", "origin", "feature"])
+            fg(["-C", br, "checkout", "feature"])
+            assert read_text(os.path.join(br, "feature.txt")) == "lazy branch payload\n"
+            git(["-C", br, "fsck", "--full", "--strict"])
+
+            # 3. Partial clone --filter=blob:none --no-checkout + automatic lazy promisor fetch
+            pc = os.path.join(td, "partial_http")
+            fg(["clone", "--depth", "1", "--filter=blob:none", "--no-checkout", url, pc])
+            pdir = os.path.join(pc, ".git", "objects", "pack")
+            pack_bytes = sum(os.path.getsize(os.path.join(pdir, f)) for f in os.listdir(pdir) if f.endswith(".pack"))
+            assert pack_bytes < 50_000, f"blob:none pack too large: {pack_bytes}"
+            assert any(f.endswith(".promisor") for f in os.listdir(pdir))
+            git(["-C", pc, "fsck", "--full", "--strict"])
+
+            # Transparent single-blob lazy fetch
+            assert fg(["-C", pc, "cat-file", "-p", "HEAD:README.md"]).stdout.decode() == "Readme rev 8\n"
+            # Transparent batched subtree/file lazy checkout
+            fg(["-C", pc, "checkout", "HEAD", "--", "README.md", "src"])
+            assert read_text(os.path.join(pc, "src", "main.c")) == "int rev(void) { return 8; }\n"
+            assert not os.path.exists(os.path.join(pc, "assets", "big.bin"))
+            # Deepen inherits partialclonefilter=blob:none
+            fg(["-C", pc, "fetch", "--deepen", "2"])
+            assert len(fg(["-C", pc, "log", "--oneline"]).stdout.decode().splitlines()) == 3
+            git(["-C", pc, "fsck", "--full", "--strict"])
+
+            # 4. Partial clone --filter=blob:limit=1m + lazy fetch of 2 MiB binary
+            lim = os.path.join(td, "limit_http")
+            fg(["clone", "--depth", "1", "--filter=blob:limit=1m", "--no-checkout", url, lim])
+            got_big = fg(["-C", lim, "cat-file", "-p", "HEAD:assets/big.bin"]).stdout
+            assert hashlib.sha256(got_big).hexdigest() == big_sha256
+            git(["-C", lim, "fsck", "--full", "--strict"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 5. Local file:// shallow + partial clone + lazy fetch
+        furl = "file://" + bare
+        fl = os.path.join(td, "partial_file")
+        fg(["clone", "--depth", "1", "--filter=blob:none", "--no-checkout", furl, fl])
+        assert fg(["-C", fl, "cat-file", "-p", "HEAD:README.md"]).stdout.decode() == "Readme rev 8\n"
+        fg(["-C", fl, "fetch", "--deepen", "2"])
+        assert len(fg(["-C", fl, "log", "--oneline"]).stdout.decode().splitlines()) == 3
+        fg(["-C", fl, "fetch", "--unshallow"])
+        assert len(fg(["-C", fl, "log", "--oneline"]).stdout.decode().splitlines()) == 8
+        git(["-C", fl, "fsck", "--full", "--strict"])
+    print("[OK] Test 8: Shallow clone (--depth/--deepen/--unshallow), Protocol v2, --filter & lazy promisor fetch")
+
+
 def main():
     compile_binaries()
     test_1_primitives()
@@ -521,6 +707,8 @@ def main():
     test_4_three_way_merge()
     test_5_local_remote_transport()
     test_6_smart_http_backend()
+    test_7_large_file_streaming()
+    test_8_shallow_partial_lazy_fetch()
     print("\nALL INTEROPERABILITY TESTS PASSED!")
 
 

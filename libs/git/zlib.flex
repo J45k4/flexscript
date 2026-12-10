@@ -768,3 +768,254 @@ fn g_zlib_deflate(src, src_len, out_buf) {
     g_buf_put_u32be(out_buf, g_adler32(src, src_len));
     return 0;
 }
+
+// ---- Streaming Constant-RAM RFC 1950/1951 Deflate (256 KiB chunks, auto stored-block fast path) ----
+// Struct zs (104 bytes):
+//  [0]=out_fd, [8]=out_sha_ctx, [16]=adler, [24]=bbuf, [32]=nbits
+//  [40]=in_buf(256KiB), [48]=in_used, [56]=out_buf(320KiB), [64]=htab(64KiB)
+//  [72]=desc(128B), [80]=failed, [88]=total_out, [96]=use_native
+
+fn gz_zs_emit(zs, ptr, len) {
+    if len <= 0 || load64(zs + 80) { return 0; }
+    let sctx = load64(zs + 8);
+    if sctx { g_sha1_update(sctx, ptr, len); }
+    let fd = load64(zs);
+    if fd >= 0 {
+        if g_write_all(fd, ptr, len) < 0 {
+            store64(zs + 80, 1);
+            return -1;
+        }
+    }
+    store64(zs + 88, load64(zs + 88) + len);
+    return 0;
+}
+
+fn gz_zs_emit_stored(zs, ptr, len, is_final) {
+    let obuf = load64(zs + 56);
+    let bbuf = load64(zs + 24);
+    let nbits = load64(zs + 32);
+    let opos = 0;
+    if len == 0 {
+        bbuf = bbuf | ((is_final & 1) << nbits);
+        nbits = nbits + 3;
+        store8(obuf + opos, bbuf & 255); opos = opos + 1;
+        if nbits > 8 { store8(obuf + opos, (bbuf >> 8) & 255); opos = opos + 1; }
+        store8(obuf + opos, 0); store8(obuf + opos + 1, 0);
+        store8(obuf + opos + 2, 255); store8(obuf + opos + 3, 255);
+        opos = opos + 4;
+        store64(zs + 24, 0);
+        store64(zs + 32, 0);
+        return gz_zs_emit(zs, obuf, opos);
+    }
+    let off = 0;
+    while off < len {
+        let chunk = len - off;
+        if chunk > 65535 { chunk = 65535; }
+        let bf = 0;
+        if is_final && (off + chunk == len) { bf = 1; }
+        bbuf = bbuf | (bf << nbits);
+        nbits = nbits + 3;
+        store8(obuf + opos, bbuf & 255); opos = opos + 1;
+        if nbits > 8 { store8(obuf + opos, (bbuf >> 8) & 255); opos = opos + 1; }
+        bbuf = 0;
+        nbits = 0;
+        store8(obuf + opos, chunk & 255);
+        store8(obuf + opos + 1, (chunk >> 8) & 255);
+        let nc = (~chunk) & 65535;
+        store8(obuf + opos + 2, nc & 255);
+        store8(obuf + opos + 3, (nc >> 8) & 255);
+        opos = opos + 4;
+        g_memcpy(obuf + opos, ptr + off, chunk);
+        opos = opos + chunk;
+        off = off + chunk;
+    }
+    store64(zs + 24, 0);
+    store64(zs + 32, 0);
+    return gz_zs_emit(zs, obuf, opos);
+}
+
+fn gz_zs_flush_chunk(zs, ptr, len, is_final) {
+    if load64(zs + 80) { return -1; }
+    if len > 0 {
+        store64(zs + 16, g_adler32_update(load64(zs + 16), ptr, len));
+    }
+    if len == 0 {
+        if !is_final { return 0; }
+        return gz_zs_emit_stored(zs, ptr, 0, 1);
+    }
+    if load64(zs + 96) {
+        let obuf = load64(zs + 56);
+        let d = load64(zs + 72);
+        let stored_lim = len + ((len / 65535) + 1) * 5;
+        store64(d + 0, ptr);
+        store64(d + 8, len);
+        store64(d + 16, obuf);
+        store64(d + 24, stored_lim);
+        store64(d + 32, load64(zs + 64));
+        store64(d + 40, gz_fixed_lit_enc);
+        store64(d + 48, gz_len_base);
+        store64(d + 56, gz_len_extra);
+        store64(d + 64, gz_dist_base);
+        store64(d + 72, gz_dist_extra);
+        store64(d + 80, gz_rev5);
+        store64(d + 88, is_final);
+        store64(d + 96, load64(zs + 24));
+        store64(d + 104, load64(zs + 32));
+        let clen = native_call1(gn_k_deflate_block, d);
+        if clen >= 0 && clen <= stored_lim {
+            store64(zs + 24, load64(d + 96));
+            store64(zs + 32, load64(d + 104));
+            return gz_zs_emit(zs, obuf, clen);
+        }
+    }
+    return gz_zs_emit_stored(zs, ptr, len, is_final);
+}
+
+fn g_zlib_deflate_stream_open(out_fd, out_sha_ctx) {
+    gz_init_tables();
+    let zs = g_alloc(104);
+    g_memset(zs, 0, 104);
+    let in_buf = g_raw_alloc(262144);
+    let out_buf = g_raw_alloc(327680);
+    let htab = g_raw_alloc(65536);
+    if !in_buf || !out_buf || !htab {
+        if in_buf { g_raw_free(in_buf, 262144); }
+        if out_buf { g_raw_free(out_buf, 327680); }
+        if htab { g_raw_free(htab, 65536); }
+        return 0;
+    }
+    store64(zs + 0, out_fd);
+    store64(zs + 8, out_sha_ctx);
+    store64(zs + 16, 1);
+    store64(zs + 40, in_buf);
+    store64(zs + 56, out_buf);
+    store64(zs + 64, htab);
+    store64(zs + 72, g_alloc(128));
+    store64(zs + 96, gn_init());
+
+    let hdr = g_alloc(8);
+    store8(hdr, 120);
+    store8(hdr + 1, 156);
+    if gz_zs_emit(zs, hdr, 2) < 0 {
+        g_raw_free(in_buf, 262144);
+        g_raw_free(out_buf, 327680);
+        g_raw_free(htab, 65536);
+        return 0;
+    }
+    return zs;
+}
+
+fn g_zlib_deflate_stream_write(zs, ptr, len) {
+    if !zs || load64(zs + 80) { return -1; }
+    let in_buf = load64(zs + 40);
+    let used = load64(zs + 48);
+    let off = 0;
+    while off < len {
+        let rem = len - off;
+        if used == 0 && rem >= 262144 {
+            if gz_zs_flush_chunk(zs, ptr + off, 262144, 0) < 0 { return -1; }
+            off = off + 262144;
+        } else {
+            let take = 262144 - used;
+            if take > rem { take = rem; }
+            g_memcpy(in_buf + used, ptr + off, take);
+            used = used + take;
+            off = off + take;
+            if used == 262144 {
+                if gz_zs_flush_chunk(zs, in_buf, 262144, 0) < 0 { return -1; }
+                used = 0;
+            }
+        }
+    }
+    store64(zs + 48, used);
+    return 0;
+}
+
+fn g_zlib_deflate_stream_abort(zs) {
+    if !zs { return 0; }
+    if load64(zs + 40) { g_raw_free(load64(zs + 40), 262144); store64(zs + 40, 0); }
+    if load64(zs + 56) { g_raw_free(load64(zs + 56), 327680); store64(zs + 56, 0); }
+    if load64(zs + 64) { g_raw_free(load64(zs + 64), 65536); store64(zs + 64, 0); }
+    return 0;
+}
+
+fn g_zlib_deflate_stream_close(zs) {
+    if !zs { return -1; }
+    let rc = 0;
+    if !load64(zs + 80) {
+        rc = gz_zs_flush_chunk(zs, load64(zs + 40), load64(zs + 48), 1);
+        if rc == 0 {
+            let tr = g_alloc(8);
+            g_put_be32(tr, load64(zs + 16));
+            rc = gz_zs_emit(zs, tr, 4);
+        }
+    } else {
+        rc = -1;
+    }
+    g_zlib_deflate_stream_abort(zs);
+    return rc;
+}
+
+// ---- Streaming Constant-RAM RFC 1950/1951 Inflate (64 KiB circular window, 128 KiB state) ----
+// Struct is (32 bytes): [0]=state(131072B), [8]=desc(128B), [16]=tabs(64B)
+
+fn g_zlib_inflate_stream_new(check_adler) {
+    gz_init_tables();
+    if !gn_init() { return 0; }
+    let state = g_raw_alloc(131072);
+    if !state { return 0; }
+    store64(state + 40, 1);           // st[5] = adler = 1
+    store64(state + 136, check_adler); // st[17] = check_adler
+
+    let tabs = g_alloc(64);
+    store64(tabs + 0, gz_len_base);
+    store64(tabs + 8, gz_len_extra);
+    store64(tabs + 16, gz_dist_base);
+    store64(tabs + 24, gz_dist_extra);
+    store64(tabs + 32, gz_clen_order);
+    store64(tabs + 40, gn_k_adler32);
+    store64(tabs + 48, check_adler);
+
+    let d = g_alloc(128);
+    store64(d + 0, state);
+    store64(d + 56, gz_fixed_lit + 2688);
+    store64(d + 64, gz_fixed_lit);
+    store64(d + 72, gz_fixed_lit + 128);
+    store64(d + 80, gz_fixed_dist + 2688);
+    store64(d + 88, gz_fixed_dist);
+    store64(d + 96, gz_fixed_dist + 128);
+    store64(d + 104, tabs);
+
+    let is = g_alloc(32);
+    store64(is + 0, state);
+    store64(is + 8, d);
+    store64(is + 16, tabs);
+    return is;
+}
+
+fn g_zlib_inflate_stream_step(is, in_ptr, in_len, out_ptr, out_cap, out_in_used_p, out_len_p) {
+    let d = load64(is + 8);
+    store64(d + 8, in_ptr);
+    store64(d + 16, in_len);
+    store64(d + 24, out_ptr);
+    store64(d + 32, out_cap);
+    store64(d + 40, 0);
+    store64(d + 48, 0);
+    let rc = native_call1(gn_k_inflate_stream, d);
+    if out_in_used_p { store64(out_in_used_p, load64(d + 40)); }
+    if out_len_p { store64(out_len_p, load64(d + 48)); }
+    return rc;
+}
+
+fn g_zlib_inflate_stream_total_in(is) { return load64(load64(is) + 72); }
+fn g_zlib_inflate_stream_total_out(is) { return load64(load64(is) + 64); }
+fn g_zlib_inflate_stream_adler(is) { return load64(load64(is) + 40) & 0xffffffff; }
+fn g_zlib_inflate_stream_expect_adler(is) { return load64(load64(is) + 128) & 0xffffffff; }
+fn g_zlib_inflate_stream_leftover_nbits(is) { return load64(load64(is) + 16); }
+fn g_zlib_inflate_stream_leftover_bbuf(is) { return load64(load64(is) + 8); }
+
+fn g_zlib_inflate_stream_free(is) {
+    if !is { return 0; }
+    if load64(is) { g_raw_free(load64(is), 131072); store64(is, 0); }
+    return 0;
+}

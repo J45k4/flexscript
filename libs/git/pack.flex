@@ -484,6 +484,367 @@ fn gp_write_entry_header(out_buf, otype, size) {
     return 0;
 }
 
+// ---- Constant-RAM Streaming Object Extractors (loose & packed, multi-GiB safe) ----
+
+fn gp_stream_emit(out_fd, out_buf_opt, out_zs_opt, ptr, len) {
+    if len <= 0 { return 0; }
+    if out_fd >= 0 {
+        if g_write_all(out_fd, ptr, len) < 0 { return -1; }
+    }
+    if out_buf_opt {
+        if !g_buf_append(out_buf_opt, ptr, len) { return -1; }
+    }
+    if out_zs_opt {
+        if g_zlib_deflate_stream_write(out_zs_opt, ptr, len) < 0 { return -1; }
+    }
+    return 0;
+}
+
+// Stream loose object payload to out_fd / out_buf_opt / out_zs_opt.
+// If out_fd < 0 && !out_buf_opt && !out_zs_opt: parses header ONLY (instant O(1) for -t/-s!).
+// If max_bytes_opt > 0: stops after emitting at most max_bytes_opt payload bytes (fast 8KiB binary sniff!).
+fn gp_stream_loose_ex(odb_dir, oid20, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt, out_zs_opt) {
+    let path = gp_loose_path(odb_dir, oid20);
+    let fd = syscall(2, path, 0, 0, 0, 0, 0);
+    if fd < 0 { return -1; }
+
+    let header_only = (out_fd < 0 && !out_buf_opt && !out_zs_opt);
+    let need_verify = (!header_only && max_bytes_opt == 0);
+    let is = g_zlib_inflate_stream_new(need_verify);
+    if !is {
+        syscall(3, fd, 0, 0, 0, 0, 0);
+        // Portable fallback without native inflate_stream
+        let tmp = g_buf_new(4096);
+        let t_p = g_alloc(8);
+        let rc = gp_read_loose_raw(odb_dir, oid20, t_p, tmp);
+        if rc == 0 {
+            if out_type_p { store64(out_type_p, load64(t_p)); }
+            if out_size_p { store64(out_size_p, g_buf_len(tmp)); }
+            let take = g_buf_len(tmp);
+            if max_bytes_opt > 0 && take > max_bytes_opt { take = max_bytes_opt; }
+            rc = gp_stream_emit(out_fd, out_buf_opt, out_zs_opt, g_buf_data(tmp), take);
+        }
+        g_buf_free(tmp);
+        return rc;
+    }
+
+    let in_cap = 262144;
+    let out_cap = 524288;
+    if header_only { in_cap = 4096; out_cap = 4096; }
+    else if max_bytes_opt > 0 && max_bytes_opt < 65536 { in_cap = 16384; out_cap = 16384; }
+
+    let ibuf = g_raw_alloc(in_cap);
+    let obuf = g_raw_alloc(out_cap);
+    let hdr_buf = g_alloc(64);
+    let hdr_len = 0;
+    let hdr_done = 0;
+    let emitted = 0;
+    let in_used_p = g_alloc(8);
+    let out_len_p = g_alloc(8);
+    let ok = 1;
+    let done = 0;
+
+    while !done && ok {
+        let nr = syscall(0, fd, ibuf, in_cap, 0, 0, 0);
+        if nr == -4 { nr = 0; }
+        else if nr < 0 { ok = 0; }
+        else if nr == 0 {
+            // EOF before stream finished
+            ok = 0;
+        } else {
+            let ipos = 0;
+            let feed_done = 0;
+            while !feed_done && !done && ok {
+                let st = g_zlib_inflate_stream_step(is, ibuf + ipos, nr - ipos, obuf, out_cap, in_used_p, out_len_p);
+                let used = load64(in_used_p);
+                let olen = load64(out_len_p);
+                ipos = ipos + used;
+                if st < 0 {
+                    ok = 0;
+                } else {
+                    if olen > 0 {
+                        let p_off = 0;
+                        if !hdr_done {
+                            while p_off < olen && !hdr_done {
+                                let ch = load8(obuf + p_off);
+                                p_off = p_off + 1;
+                                if ch == 0 {
+                                    store8(hdr_buf + hdr_len, 0);
+                                    let sp = 0;
+                                    while sp < hdr_len && load8(hdr_buf + sp) != 32 { sp = sp + 1; }
+                                    if sp >= hdr_len { ok = 0; }
+                                    else {
+                                        let otype = 0;
+                                        let c0 = load8(hdr_buf);
+                                        if sp == 4 && c0 == 98 { otype = 3; }
+                                        else if sp == 4 && c0 == 116 { otype = 2; }
+                                        else if sp == 6 && c0 == 99 { otype = 1; }
+                                        else if sp == 3 && c0 == 116 { otype = 4; }
+                                        else { otype = git_type_from_name(g_strndup(hdr_buf, sp)); }
+                                        if otype <= 0 { ok = 0; }
+                                        else {
+                                            let osz = g_str_to_i64(hdr_buf + sp + 1);
+                                            if out_type_p { store64(out_type_p, otype); }
+                                            if out_size_p { store64(out_size_p, osz); }
+                                            hdr_done = 1;
+                                            if header_only { done = 1; }
+                                        }
+                                    }
+                                } else if hdr_len < 62 {
+                                    store8(hdr_buf + hdr_len, ch);
+                                    hdr_len = hdr_len + 1;
+                                } else {
+                                    ok = 0;
+                                }
+                            }
+                        }
+                        if ok && !done && hdr_done && p_off < olen {
+                            let take = olen - p_off;
+                            if max_bytes_opt > 0 && emitted + take > max_bytes_opt {
+                                take = max_bytes_opt - emitted;
+                            }
+                            if take > 0 {
+                                if gp_stream_emit(out_fd, out_buf_opt, out_zs_opt, obuf + p_off, take) < 0 { ok = 0; }
+                                emitted = emitted + take;
+                            }
+                            if max_bytes_opt > 0 && emitted >= max_bytes_opt { done = 1; }
+                        }
+                    }
+                    if st == 0 { done = 1; }
+                    else if st == 1 { feed_done = 1; }
+                }
+            }
+        }
+    }
+
+    syscall(3, fd, 0, 0, 0, 0, 0);
+    g_raw_free(ibuf, in_cap);
+    g_raw_free(obuf, out_cap);
+    g_zlib_inflate_stream_free(is);
+    if !ok || !hdr_done { return -1; }
+    return 0;
+}
+
+fn gp_writev_all(fd, iov, niov) {
+    let idx = 0;
+    while idx < niov {
+        let n = syscall(20, fd, iov + idx * 16, niov - idx, 0, 0, 0);
+        if n == -4 { n = 0; }
+        else if n <= 0 { return -1; }
+        else {
+            let rem = n;
+            while idx < niov && rem > 0 {
+                let ilen = load64(iov + idx * 16 + 8);
+                if rem >= ilen {
+                    rem = rem - ilen;
+                    idx = idx + 1;
+                } else {
+                    store64(iov + idx * 16, load64(iov + idx * 16) + rem);
+                    store64(iov + idx * 16 + 8, ilen - rem);
+                    rem = 0;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// Zero-copy writev() fast path for stored-block packed objects (BTYPE=00):
+// writes straight from mmap'd packfile -> out_fd without any user-space memcpy!
+// Returns: 0=OK, 1=not pure stored stream (caller falls back to inflate_stream), -1=corrupt/IO error.
+fn gp_stream_pack_stored_writev(pack, pos, body_end, expect_size, out_fd) {
+    if pos + 7 > body_end { return 1; }
+    let cmf = load8(pack + pos);
+    let flg = load8(pack + pos + 1);
+    if (cmf & 15) != 8 || (((cmf << 8) | flg) % 31) != 0 || (flg & 32) != 0 { return -1; }
+    if ((load8(pack + pos + 2) >> 1) & 3) != 0 { return 1; }
+    // Require seekable fd at offset 0 so mixed-block fallback can cleanly rewind
+    if syscall(8, out_fd, 0, 1, 0, 0, 0) != 0 { return 1; }
+
+    // For regular files (btrfs/ext4), let native SSE2 inflate_stream coalesce exact 1 MiB
+    // page-aligned writes (avoids unaligned 65535-byte btrfs RMW!), while keeping zero-copy
+    // writev() for pipes/stdout/devnull!
+    let st_out = g_alloc(144);
+    if syscall(5, out_fd, st_out, 0, 0, 0, 0) == 0 && (g_stat_mode(st_out) & 61440) == 32768 {
+        return 1;
+    }
+
+    let iov = g_alloc(128 * 16);
+    let cur = pos + 2;
+    let adv_start = ((pos + 4095) / 4096) * 4096;
+    let adler = 1;
+    let total = 0;
+    let bfinal = 0;
+    while !bfinal {
+        let niov = 0;
+        while !bfinal && niov < 128 {
+            if cur + 5 > body_end { return -1; }
+            let bh = load8(pack + cur);
+            let btype = (bh >> 1) & 3;
+            if btype != 0 {
+                // Rare mixed stream: rewind & truncate fd, let general inflate_stream decode it!
+                syscall(8, out_fd, 0, 0, 0, 0, 0);
+                syscall(77, out_fd, 0, 0, 0, 0, 0);
+                return 1;
+            }
+            bfinal = bh & 1;
+            let blen = g_le16(pack + cur + 1);
+            let bnlen = g_le16(pack + cur + 3);
+            if ((blen ^ bnlen) & 65535) != 65535 { return -1; }
+            cur = cur + 5;
+            if cur + blen > body_end { return -1; }
+            if blen > 0 {
+                adler = g_adler32_update(adler, pack + cur, blen);
+                store64(iov + niov * 16, pack + cur);
+                store64(iov + niov * 16 + 8, blen);
+                niov = niov + 1;
+                total = total + blen;
+                cur = cur + blen;
+            }
+        }
+        if niov > 0 {
+            if gp_writev_all(out_fd, iov, niov) < 0 { return -1; }
+        }
+        let cur_pg = (cur / 4096) * 4096;
+        if cur_pg - adv_start >= 16777216 {
+            syscall(28, pack + adv_start, cur_pg - adv_start, 4, 0, 0, 0);
+            adv_start = cur_pg;
+        }
+    }
+    if cur + 4 > body_end { return -1; }
+    let expect_adler = g_be32(pack + cur) & 0xffffffff;
+    let end_pg = ((cur + 4) / 4096) * 4096;
+    if end_pg > adv_start && (cur - pos) >= 4194304 {
+        syscall(28, pack + adv_start, end_pg - adv_start, 4, 0, 0, 0);
+    }
+    if (adler & 0xffffffff) != expect_adler || total != expect_size { return -1; }
+    return 0;
+}
+
+// Stream packed object payload to out_fd / out_buf_opt / out_zs_opt with MADV_DONTNEED sliding window.
+fn gp_stream_pack_at_ex(repo, pd, off, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt, out_zs_opt) {
+    let pack = load64(pd + 16);
+    let psz = load64(pd + 24);
+    if off < 12 || off >= psz - 20 { return g_set_err("pack offset out of bounds"); }
+
+    let pos = off;
+    let c = load8(pack + pos);
+    pos = pos + 1;
+    let otype = (c >> 4) & 7;
+    let size = c & 15;
+    let shift = 4;
+    while (c & 128) != 0 {
+        if pos >= psz - 20 { return -1; }
+        c = load8(pack + pos);
+        pos = pos + 1;
+        size = size | ((c & 127) << shift);
+        shift = shift + 7;
+    }
+
+    let header_only = (out_fd < 0 && !out_buf_opt && !out_zs_opt);
+    if otype >= 1 && otype <= 4 {
+        if out_type_p { store64(out_type_p, otype); }
+        if out_size_p { store64(out_size_p, size); }
+        if header_only { return 0; }
+
+        // Zero-copy writev() fast path for large stored-block packed objects!
+        if out_fd >= 0 && !out_buf_opt && !out_zs_opt && max_bytes_opt == 0 && size >= 65536 {
+            let zrc = gp_stream_pack_stored_writev(pack, pos, psz - 20, size, out_fd);
+            if zrc == 0 { return 0; }
+            if zrc < 0 { return -1; }
+        }
+
+        let need_verify = (max_bytes_opt == 0);
+        let is = g_zlib_inflate_stream_new(need_verify);
+        if is {
+            let out_cap = 524288;
+            if max_bytes_opt > 0 && max_bytes_opt < 65536 { out_cap = 16384; }
+            else if size >= 1048576 && max_bytes_opt == 0 { out_cap = 1048576; }
+            else if size > 0 && size < 65536 { out_cap = 65536; }
+            let obuf = g_raw_alloc(out_cap);
+            let in_used_p = g_alloc(8);
+            let out_len_p = g_alloc(8);
+            let body_end = psz - 20;
+            let cur = pos;
+            let adv_start = ((pos + 4095) / 4096) * 4096;
+            let emitted = 0;
+            let ok = 1;
+            let done = 0;
+            let in_step = out_cap + 65536;
+            while !done && ok {
+                let chunk_in = body_end - cur;
+                if chunk_in > in_step { chunk_in = in_step; }
+                let st = g_zlib_inflate_stream_step(is, pack + cur, chunk_in, obuf, out_cap, in_used_p, out_len_p);
+                let used = load64(in_used_p);
+                let olen = load64(out_len_p);
+                cur = cur + used;
+                if st < 0 {
+                    ok = 0;
+                } else {
+                    if olen > 0 {
+                        let take = olen;
+                        if max_bytes_opt > 0 && emitted + take > max_bytes_opt {
+                            take = max_bytes_opt - emitted;
+                        }
+                        if take > 0 {
+                            if gp_stream_emit(out_fd, out_buf_opt, out_zs_opt, obuf, take) < 0 { ok = 0; }
+                            emitted = emitted + take;
+                        }
+                        if max_bytes_opt > 0 && emitted >= max_bytes_opt { done = 1; }
+                    }
+                    if st == 0 { done = 1; }
+                    else if st == 1 && cur >= body_end { ok = 0; }
+                }
+                // Sliding MADV_DONTNEED every 8 MiB keeps VmRSS ~14 MiB with minimal TLB shootdowns!
+                let cur_pg = (cur / 4096) * 4096;
+                if cur_pg - adv_start >= 8388608 {
+                    syscall(28, pack + adv_start, cur_pg - adv_start, 4, 0, 0, 0);
+                    adv_start = cur_pg;
+                }
+            }
+            let end_pg = (cur / 4096) * 4096;
+            if end_pg > adv_start && (cur - pos) >= 4194304 {
+                syscall(28, pack + adv_start, end_pg - adv_start, 4, 0, 0, 0);
+            }
+            g_raw_free(obuf, out_cap);
+            g_zlib_inflate_stream_free(is);
+            if !ok { return -1; }
+            return 0;
+        }
+    }
+
+    // Delta object (types 6/7) or portable fallback: resolve in memory then emit
+    let tmp = g_buf_new(4096);
+    let t_p = g_alloc(8);
+    let rc = gp_read_at(repo, pd, off, t_p, tmp, 0);
+    if rc == 0 {
+        if out_type_p { store64(out_type_p, load64(t_p)); }
+        if out_size_p { store64(out_size_p, g_buf_len(tmp)); }
+        if !header_only {
+            let take = g_buf_len(tmp);
+            if max_bytes_opt > 0 && take > max_bytes_opt { take = max_bytes_opt; }
+            rc = gp_stream_emit(out_fd, out_buf_opt, out_zs_opt, g_buf_data(tmp), take);
+        }
+    }
+    g_buf_free(tmp);
+    return rc;
+}
+
+fn gp_stream_object_ex(repo, oid20, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt, out_zs_opt) {
+    let packs = git_repo_load_packs(repo);
+    let i = 0;
+    let n = g_vec_len(packs);
+    while i < n {
+        let pd = g_vec_get(packs, i);
+        let off = gp_idx_find(pd, oid20);
+        if off >= 12 {
+            return gp_stream_pack_at_ex(repo, pd, off, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt, out_zs_opt);
+        }
+        i = i + 1;
+    }
+    return gp_stream_loose_ex(git_repo_odb_dir(repo), oid20, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt, out_zs_opt);
+}
+
 // ---- Multi-Threaded Bounded-RAM Packfile Indexer (index-pack) ----
 
 // Bounded 128 MiB base-object cache for delta resolution (prevents OOM on multi-GiB packs).
@@ -776,6 +1137,46 @@ fn gp_flush_batch(raw_pack, entries, b_lo, b_hi, use_native, ht, mask, cs, exp_a
     return 0;
 }
 
+// Zero-userspace-copy atomic file copier using Linux copy_file_range (reflink on btrfs/xfs!)
+// Falls back to constant 512 KiB read/write loop on filesystems without copy_file_range.
+fn gp_copy_file_atomic(src_path, dst_path, mode) {
+    let sfd = syscall(2, src_path, 0, 0, 0, 0, 0);
+    if sfd < 0 { return -1; }
+    let pid = syscall(39, 0, 0, 0, 0, 0, 0);
+    let tmp = g_strjoin3(dst_path, ".tmp.", g_i64_to_str(pid));
+    let dfd = syscall(2, tmp, 577, mode, 0, 0, 0);
+    if dfd < 0 { syscall(3, sfd, 0, 0, 0, 0, 0); return -1; }
+
+    let ok = 1;
+    let use_rw = 0;
+    let done = 0;
+    while !done && !use_rw && ok {
+        let n = syscall(326, sfd, 0, dfd, 0, 1073741824, 0); // copy_file_range (up to 1 GiB/call)
+        if n == -4 { n = 0; }
+        else if n == 0 { done = 1; }
+        else if n < 0 { use_rw = 1; }
+    }
+    if use_rw && ok {
+        let cbuf = g_raw_alloc(524288);
+        if !cbuf { ok = 0; }
+        else {
+            while !done && ok {
+                let nr = syscall(0, sfd, cbuf, 524288, 0, 0, 0);
+                if nr == -4 { nr = 0; }
+                else if nr < 0 { ok = 0; }
+                else if nr == 0 { done = 1; }
+                else if g_write_all(dfd, cbuf, nr) < 0 { ok = 0; }
+            }
+            g_raw_free(cbuf, 524288);
+        }
+    }
+    syscall(3, sfd, 0, 0, 0, 0, 0);
+    syscall(3, dfd, 0, 0, 0, 0, 0);
+    if !ok { g_unlink(tmp); return -1; }
+    if g_rename(tmp, dst_path) < 0 { g_unlink(tmp); return -1; }
+    return 0;
+}
+
 // Chunked low-RSS file writer (avoids re-faulting 288 MiB mmap into VmRSS during pack copy!)
 fn gp_write_file_chunked_atomic(path, ptr, len, is_mmap, mode) {
     let pid = syscall(39, 0, 0, 0, 0, 0, 0);
@@ -786,7 +1187,7 @@ fn gp_write_file_chunked_atomic(path, ptr, len, is_mmap, mode) {
     let ok = 1;
     while off < len && ok {
         let take = len - off;
-        if take > 4194304 { take = 4194304; }
+        if take > 1048576 { take = 1048576; }
         if g_write_all(fd, ptr + off, take) < 0 { ok = 0; }
         if is_mmap && take >= 4096 {
             let p0 = ((off + 4095) / 4096) * 4096;
@@ -1045,6 +1446,9 @@ fn gp_finalize_pack_and_idx(repo, raw_pack, raw_len, is_mmap, src_file_path, ren
             }
             if rc == 0 { g_unlink(src_file_path); }
         }
+    } else if src_file_path && !pack_buf {
+        rc = gp_copy_file_atomic(src_file_path, pack_path, 420);
+        if rc == 0 && rename_in_place { g_unlink(src_file_path); }
     } else {
         rc = gp_write_file_chunked_atomic(pack_path, final_pack_ptr, final_pack_len, final_is_mmap, 420);
         if rc == 0 && rename_in_place && src_file_path { g_unlink(src_file_path); }
@@ -1087,8 +1491,7 @@ fn gp_index_pack_core(repo, raw_pack, raw_len, is_mmap, src_file_path, rename_in
     }
 
     let use_native = gn_init();
-    let max_n = n_orig + n_orig / 8 + 256;
-    if n_orig < 256 { max_n = n_orig * 2 + 64; }
+    let max_n = n_orig * 2 + 64;
     let entries = g_raw_alloc(max_n * 64);
     let oids_arr = g_raw_alloc(max_n * 24);
     let inf_ptrs = g_raw_alloc(max_n * 8);
@@ -1114,7 +1517,7 @@ fn gp_index_pack_core(repo, raw_pack, raw_len, is_mmap, src_file_path, rename_in
     let mask = ht_cap - 1;
 
     // Pass 1: Bounded-RAM batched scan + incremental SHA-1 + MADV_DONTNEED sliding window (<90 MiB RSS!)
-    let scratch = g_buf_new(262144);
+    let scratch = g_buf_new(16384);
     let ov_ptrs = g_vec_new(16);
     let ov_lens = g_vec_new(16);
     let consumed_p = g_alloc(8);
@@ -1164,8 +1567,9 @@ fn gp_index_pack_core(repo, raw_pack, raw_len, is_mmap, src_file_path, rename_in
             }
             let data_off = pos;
 
-            // Flush current batch before overflowing 16 MiB or 2048 objects!
-            if batch_count > 0 && (batch_used + sz + 512 > batch_cap || batch_count >= 2048) {
+            // Flush current batch before overflowing 16 MiB or 2048 objects (or before a >16 MiB huge object)!
+            let is_huge_base = (use_native && otype >= 1 && otype <= 4 && sz > 16777216);
+            if batch_count > 0 && (is_huge_base || batch_used + sz + 512 > batch_cap || batch_count >= 2048) {
                 if gp_flush_batch(raw_pack, entries, batch_start, i, use_native, ht, mask, cs, exp_adls, scratch, ov_ptrs, ov_lens) < 0 {
                     ok = 0;
                 } else {
@@ -1187,7 +1591,85 @@ fn gp_index_pack_core(repo, raw_pack, raw_len, is_mmap, src_file_path, rename_in
                 batch_count = 0;
             }
 
-            if ok {
+            if ok && is_huge_base {
+                // Constant-RAM streaming inflate + SHA-1 + CRC32 + MADV_DONTNEED for >16 MiB base objects!
+                let is = g_zlib_inflate_stream_new(1);
+                if !is {
+                    ok = 0;
+                } else {
+                    if data_off > sha_done {
+                        g_sha1_update(pack_sha_ctx, raw_pack + sha_done, data_off - sha_done);
+                        sha_done = data_off;
+                    }
+                    let obj_sha = g_alloc(128);
+                    g_sha1_init(obj_sha);
+                    let ohdr = g_strjoin3(git_type_name(otype), " ", g_i64_to_str(sz));
+                    g_sha1_update(obj_sha, ohdr, g_strlen(ohdr) + 1);
+                    let hcrc = g_crc32(raw_pack + entry_off, data_off - entry_off);
+                    let obuf = g_raw_alloc(262144);
+                    let cur = data_off;
+                    let hdone = 0;
+                    while !hdone && ok {
+                        let cin = body_end - cur;
+                        if cin > 262144 { cin = 262144; }
+                        let st = g_zlib_inflate_stream_step(is, raw_pack + cur, cin, obuf, 262144, consumed_p, olen_p);
+                        let used = load64(consumed_p);
+                        let olen = load64(olen_p);
+                        if used > 0 {
+                            hcrc = g_crc32_update(hcrc, raw_pack + cur, used);
+                            g_sha1_update(pack_sha_ctx, raw_pack + cur, used);
+                            cur = cur + used;
+                            sha_done = cur;
+                        }
+                        if olen > 0 {
+                            g_sha1_update(obj_sha, obuf, olen);
+                        }
+                        if st < 0 { ok = 0; }
+                        else if st == 0 { hdone = 1; }
+                        else if st == 1 && cur >= body_end { ok = 0; }
+
+                        if is_mmap {
+                            let pend = (sha_done / 4096) * 4096;
+                            if pend - advise_done >= 524288 {
+                                syscall(28, raw_pack + advise_done, pend - advise_done, 4, 0, 0, 0);
+                                advise_done = pend;
+                            }
+                        }
+                    }
+                    let h_ilen = g_zlib_inflate_stream_total_out(is);
+                    g_raw_free(obuf, 262144);
+                    g_zlib_inflate_stream_free(is);
+                    if ok && h_ilen != sz { ok = 0; }
+                    if ok {
+                        pos = cur;
+                        let oid_dst = oids_arr + i * 24;
+                        g_sha1_final(obj_sha, oid_dst);
+                        store64(inf_ptrs + i * 8, 0);
+                        store64(inf_lens + i * 8, h_ilen);
+                        store64(exp_adls + i * 8, 0);
+                        let rec = entries + i * 64;
+                        store64(rec, entry_off);
+                        store64(rec + 8, otype);
+                        store64(rec + 16, otype);
+                        store64(rec + 24, hcrc);
+                        store64(rec + 32, oid_dst);
+                        store64(rec + 40, 0);
+                        store64(rec + 48, data_off);
+                        store64(rec + 56, pos);
+                        gp_ht_insert(ht, mask, entries, i);
+                        batch_start = i + 1;
+                        batch_used = 0;
+                        batch_count = 0;
+                        if is_mmap {
+                            let pend = (sha_done / 4096) * 4096;
+                            if pend > advise_done {
+                                syscall(28, raw_pack + advise_done, pend - advise_done, 4, 0, 0, 0);
+                                advise_done = pend;
+                            }
+                        }
+                    }
+                }
+            } else if ok {
                 let dst_mem = 0;
                 let ilen = 0;
                 let direct_done = 0;
@@ -1545,8 +2027,7 @@ fn gp_stream_launch_bg(ps) {
 }
 
 fn gp_stream_init_tables(ps, n_orig) {
-    let max_n = n_orig + n_orig / 8 + 256;
-    if n_orig < 256 { max_n = n_orig * 2 + 64; }
+    let max_n = n_orig * 2 + 64;
     let entries = g_raw_alloc(max_n * 64);
     let oids_arr = g_raw_alloc(max_n * 24);
     let inf_ptrs = g_raw_alloc(max_n * 8);
@@ -1558,7 +2039,7 @@ fn gp_stream_init_tables(ps, n_orig) {
     let ht = g_raw_alloc(ht_cap * 8);
     let mask = ht_cap - 1;
 
-    let cache_cap = 33554432; // 32 MiB bounded base cache
+    let cache_cap = 33554432; // 32 MiB bounded base cache (demand-paged!)
     let cache_mem = g_raw_alloc(cache_cap);
     let cs = g_alloc(48);
     store64(cs + 0, cache_mem);
@@ -1567,6 +2048,10 @@ fn gp_stream_init_tables(ps, n_orig) {
     store64(cs + 24, g_vec_new(1024));
     store64(cs + 32, inf_ptrs);
     store64(cs + 40, inf_lens);
+
+    let batch_cap = 8388608;
+    if n_orig < 20000 { batch_cap = 1048576; }
+    store64(ps + 448, batch_cap);
 
     store64(ps + 128, n_orig);
     store64(ps + 136, max_n);
@@ -1580,9 +2065,9 @@ fn gp_stream_init_tables(ps, n_orig) {
     store64(ps + 200, ht);
     store64(ps + 208, mask);
     store64(ps + 216, cs);
-    store64(ps + 224, g_buf_new(262144));
-    store64(ps + 232, g_raw_alloc(8388608)); // 8 MiB double-buffer A
-    store64(ps + 240, g_raw_alloc(8388608)); // 8 MiB double-buffer B
+    store64(ps + 224, g_buf_new(65536));
+    store64(ps + 232, g_raw_alloc(batch_cap)); // double-buffer A
+    store64(ps + 240, g_raw_alloc(batch_cap)); // double-buffer B
     store64(ps + 248, 0);
     store64(ps + 256, 0);
     store64(ps + 264, 0);
@@ -1613,10 +2098,76 @@ fn gp_stream_parse_avail(ps, is_eof) {
     let olen_p = tmp3;
     let cons_p = tmp3 + 8;
     let adl_p = tmp3 + 16;
-    let batch_cap = 8388608; // 8 MiB per double-buffer
+    let batch_cap = load64(ps + 448);
 
     let stop = 0;
     while load64(ps + 144) < n_orig && !load64(ps + 360) && !stop {
+        // Continue streaming an active >8 MiB base object immediately (keeps in_buf <= 4 MiB!)
+        if load64(ps + 376) {
+            let his = load64(ps + 384);
+            let hsha = load64(ps + 392);
+            let hcrc = load64(ps + 400);
+            let hobuf = load64(ps + 408);
+            let hloop = 1;
+            while hloop && !load64(ps + 360) {
+                let st = g_zlib_inflate_stream_step(his, in_buf + in_pos, in_len - in_pos, hobuf, 262144, cons_p, olen_p);
+                let used = load64(cons_p);
+                let olen = load64(olen_p);
+                if used > 0 {
+                    hcrc = g_crc32_update(hcrc, in_buf + in_pos, used);
+                    in_pos = in_pos + used;
+                }
+                if olen > 0 { g_sha1_update(hsha, hobuf, olen); }
+                if st < 0 {
+                    store64(ps + 360, 1);
+                    g_set_err("corrupt huge packfile object stream");
+                    hloop = 0;
+                } else if st == 0 {
+                    let h_ilen = g_zlib_inflate_stream_total_out(his);
+                    let exp_sz = load64(ps + 440);
+                    g_zlib_inflate_stream_free(his);
+                    store64(ps + 384, 0);
+                    store64(ps + 376, 0);
+                    if h_ilen != exp_sz {
+                        store64(ps + 360, 1);
+                        g_set_err("huge packfile object size mismatch");
+                    } else {
+                        let idx = load64(ps + 144);
+                        let oid_dst = oids_arr + idx * 24;
+                        let htype = load64(ps + 432);
+                        g_sha1_final(hsha, oid_dst);
+                        store64(inf_ptrs + idx * 8, 0);
+                        store64(inf_lens + idx * 8, h_ilen);
+                        store64(exp_adls + idx * 8, 0);
+                        let rec = entries + idx * 64;
+                        store64(rec, load64(ps + 416));
+                        store64(rec + 8, htype);
+                        store64(rec + 16, htype);
+                        store64(rec + 24, hcrc);
+                        store64(rec + 32, oid_dst);
+                        store64(rec + 40, 0);
+                        store64(rec + 48, load64(ps + 424));
+                        store64(rec + 56, in_file_off + in_pos);
+                        gp_ht_insert(load64(ps + 200), load64(ps + 208), entries, idx);
+                        store64(ps + 144, idx + 1);
+                        store64(ps + 256, idx + 1);
+                        store64(ps + 264, 0);
+                        store64(ps + 272, 0);
+                        store64(ps + 112, 262144);
+                    }
+                    hloop = 0;
+                } else if st == 1 {
+                    if is_eof && in_pos >= in_len {
+                        store64(ps + 360, 1);
+                        g_set_err("truncated huge packfile object stream");
+                    }
+                    store64(ps + 400, hcrc);
+                    hloop = 0;
+                    stop = 1;
+                }
+            }
+            if load64(ps + 376) { store64(ps + 400, hcrc); }
+        } else {
         let avail = in_len - in_pos;
         if !is_eof && avail < min_need {
             stop = 1;
@@ -1669,6 +2220,37 @@ fn gp_stream_parse_avail(ps, is_eof) {
                 if is_eof { store64(ps + 360, 1); g_set_err("truncated packfile entry header"); }
                 else { store64(ps + 112, avail + 65536); }
                 stop = 1;
+            } else if use_native && otype >= 1 && otype <= 4 && sz > 2097152 {
+                // Begin constant-RAM incremental streaming for >2 MiB base object!
+                let data_p = p;
+                if load64(ps + 272) > 0 {
+                    if gp_stream_launch_bg(ps) < 0 { stop = 1; }
+                }
+                if !stop && gp_stream_join_bg(ps) < 0 { stop = 1; }
+                if !stop {
+                    let his = g_zlib_inflate_stream_new(1);
+                    if !his {
+                        store64(ps + 360, 1);
+                        g_set_err("cannot init huge inflate stream");
+                        stop = 1;
+                    } else {
+                        let hsha = load64(ps + 392);
+                        if !hsha { hsha = g_alloc(128); store64(ps + 392, hsha); }
+                        g_sha1_init(hsha);
+                        let ohdr = g_strjoin3(git_type_name(otype), " ", g_i64_to_str(sz));
+                        g_sha1_update(hsha, ohdr, g_strlen(ohdr) + 1);
+                        let hobuf = load64(ps + 408);
+                        if !hobuf { hobuf = g_raw_alloc(262144); store64(ps + 408, hobuf); }
+                        store64(ps + 376, 1);
+                        store64(ps + 384, his);
+                        store64(ps + 400, g_crc32(in_buf + entry_start, data_p - entry_start));
+                        store64(ps + 416, in_file_off + entry_start);
+                        store64(ps + 424, in_file_off + data_p);
+                        store64(ps + 432, otype);
+                        store64(ps + 440, sz);
+                        in_pos = data_p;
+                    }
+                }
             } else {
                 let data_p = p;
                 let b_used = load64(ps + 264);
@@ -1764,10 +2346,11 @@ fn gp_stream_parse_avail(ps, is_eof) {
                         store64(ps + 144, idx + 1);
                         store64(ps + 272, b_cnt + 1);
                         in_pos = end_p;
-                        store64(ps + 112, 524288);
+                        store64(ps + 112, 262144);
                     }
                 }
             }
+        }
         }
     }
 
@@ -1831,8 +2414,8 @@ fn gp_stream_feed_body(ps, ptr, len) {
 fn git_pack_stream_begin(repo, tmp_pack_path) {
     let fd = syscall(2, tmp_pack_path, 577, 420, 0, 0, 0);
     if fd < 0 { g_set_err("cannot create temporary packfile"); return 0; }
-    let ps = g_alloc(384);
-    g_memset(ps, 0, 384);
+    let ps = g_alloc(464);
+    g_memset(ps, 0, 464);
     store64(ps + 0, repo);
     store64(ps + 8, tmp_pack_path);
     store64(ps + 16, fd);
@@ -1841,9 +2424,9 @@ fn git_pack_stream_begin(repo, tmp_pack_path) {
     g_sha1_init(sctx);
     store64(ps + 48, sctx);
     store64(ps + 56, g_alloc(24));
-    store64(ps + 72, g_raw_alloc(4194304)); // 4 MiB sliding input window
-    store64(ps + 80, 4194304);
-    store64(ps + 112, 524288);
+    store64(ps + 72, g_raw_alloc(524288)); // 512 KiB initial sliding window (grows on demand)
+    store64(ps + 80, 524288);
+    store64(ps + 112, 262144);
     store64(ps + 336, g_alloc(64));
     store64(ps + 344, g_alloc(1024));
     store64(ps + 352, g_alloc(8));
@@ -1899,8 +2482,10 @@ fn gp_stream_cleanup_partial(ps) {
     if load64(ps + 16) >= 0 { syscall(3, load64(ps + 16), 0, 0, 0, 0, 0); store64(ps + 16, -1); }
     if load64(ps + 24) { g_raw_free(load64(ps + 24), 262144); store64(ps + 24, 0); }
     if load64(ps + 72) { g_raw_free(load64(ps + 72), load64(ps + 80)); store64(ps + 72, 0); }
-    if load64(ps + 232) { g_raw_free(load64(ps + 232), 8388608); store64(ps + 232, 0); }
-    if load64(ps + 240) { g_raw_free(load64(ps + 240), 8388608); store64(ps + 240, 0); }
+    let bcap = load64(ps + 448);
+    if bcap <= 0 { bcap = 8388608; }
+    if load64(ps + 232) { g_raw_free(load64(ps + 232), bcap); store64(ps + 232, 0); }
+    if load64(ps + 240) { g_raw_free(load64(ps + 240), bcap); store64(ps + 240, 0); }
     if load64(ps + 192) { g_raw_free(load64(ps + 192), load64(ps + 136) * 8); store64(ps + 192, 0); }
     if load64(ps + 280) {
         let v = load64(ps + 280); let vl = load64(ps + 288); let i = 0;
@@ -1912,6 +2497,8 @@ fn gp_stream_cleanup_partial(ps) {
         while i < g_vec_len(v) { g_raw_free(g_vec_get(v, i), g_vec_get(vl, i)); i = i + 1; }
         g_vec_free(v); g_vec_free(vl); store64(ps + 296, 0);
     }
+    if load64(ps + 384) { g_zlib_inflate_stream_free(load64(ps + 384)); store64(ps + 384, 0); store64(ps + 376, 0); }
+    if load64(ps + 408) { g_raw_free(load64(ps + 408), 262144); store64(ps + 408, 0); }
     return 0;
 }
 
@@ -2031,5 +2618,168 @@ fn git_pack_build(repo, oid_vec, out_buf) {
     let sha = g_alloc(24);
     g_sha1(g_buf_data(out_buf), g_buf_len(out_buf), sha);
     g_buf_append(out_buf, sha, 20);
+    return 0;
+}
+
+// Find a non-delta packed entry's raw [off .. next_off) byte range for zero-recompress pack reuse!
+// Writes out3: [0]=pd, [8]=off, [16]=raw_len. Returns 1 if reusable raw entry found, 0 otherwise.
+fn gp_find_raw_pack_entry(repo, oid20, out3) {
+    let packs = git_repo_load_packs(repo);
+    let pi = 0;
+    let np = g_vec_len(packs);
+    while pi < np {
+        let pd = g_vec_get(packs, pi);
+        let off = gp_idx_find(pd, oid20);
+        if off >= 12 && load64(pd + 32) == 2 {
+            let pack = load64(pd + 16);
+            let psz = load64(pd + 24);
+            let otype = (load8(pack + off) >> 4) & 7;
+            if otype >= 1 && otype <= 4 {
+                let idx = load64(pd);
+                let n = load64(pd + 40);
+                let off_base = idx + 1032 + n * 24;
+                let off64_base = idx + 1032 + n * 28;
+                let next_off = psz - 20;
+                let j = 0;
+                while j < n {
+                    let o32 = g_be32(off_base + j * 4) & 0xffffffff;
+                    let eo = o32;
+                    if (o32 & 0x80000000) != 0 {
+                        eo = g_be64(off64_base + (o32 & 0x7fffffff) * 8);
+                    }
+                    if eo > off && eo < next_off { next_off = eo; }
+                    j = j + 1;
+                }
+                if next_off > off {
+                    store64(out3 + 0, pd);
+                    store64(out3 + 8, off);
+                    store64(out3 + 16, next_off - off);
+                    return 1;
+                }
+            }
+        }
+        pi = pi + 1;
+    }
+    return 0;
+}
+
+fn gp_stream_pack_raw_copy(pd, off, raw_len, out_fd, sha_ctx) {
+    let pack = load64(pd + 16);
+    let cur = off;
+    let end = off + raw_len;
+    let adv_start = ((off + 4095) / 4096) * 4096;
+    while cur < end {
+        let take = end - cur;
+        if take > 262144 { take = 262144; }
+        g_sha1_update(sha_ctx, pack + cur, take);
+        if g_write_all(out_fd, pack + cur, take) < 0 { return -1; }
+        cur = cur + take;
+        let cur_pg = (cur / 4096) * 4096;
+        if cur_pg - adv_start >= 4194304 {
+            syscall(28, pack + adv_start, cur_pg - adv_start, 4, 0, 0, 0);
+            adv_start = cur_pg;
+        }
+    }
+    let end_pg = (cur / 4096) * 4096;
+    if end_pg > adv_start && raw_len >= 4194304 {
+        syscall(28, pack + adv_start, end_pg - adv_start, 4, 0, 0, 0);
+    }
+    return 0;
+}
+
+// Constant-RAM streaming packfile builder directly to an open file descriptor (supports multi-GiB blobs!)
+// Uses zero-recompress raw pack copy for non-delta packed objects (>= 64 KiB or small packs)!
+fn git_pack_build_to_fd(repo, oid_vec, out_fd, out_sha20) {
+    let n = g_vec_len(oid_vec);
+    let sha_ctx = g_alloc(128);
+    g_sha1_init(sha_ctx);
+
+    let hdr = g_buf_new(64);
+    g_buf_puts(hdr, "PACK");
+    g_buf_put_u32be(hdr, 2);
+    g_buf_put_u32be(hdr, n);
+    g_sha1_update(sha_ctx, g_buf_data(hdr), 12);
+    if g_write_all(out_fd, g_buf_data(hdr), 12) < 0 {
+        g_buf_free(hdr);
+        return g_set_err("pack build: header write failed");
+    }
+
+    let small_obj = g_buf_new(16384);
+    let small_out = g_buf_new(16384);
+    let t_p = g_alloc(8);
+    let sz_p = g_alloc(8);
+    let raw3 = g_alloc(24);
+    let i = 0;
+    let ok = 1;
+    while i < n && ok {
+        let oid = g_vec_get(oid_vec, i);
+        if gp_stream_object_ex(repo, oid, -1, 0, t_p, sz_p, 0, 0) < 0 {
+            g_set_err("pack build: missing object");
+            ok = 0;
+        } else {
+            let ot = load64(t_p);
+            let osz = load64(sz_p);
+            if osz >= 65536 && gp_find_raw_pack_entry(repo, oid, raw3) {
+                // Zero-recompress raw pack reuse (copies already-compressed entry straight from pack!)
+                if gp_stream_pack_raw_copy(load64(raw3), load64(raw3 + 8), load64(raw3 + 16), out_fd, sha_ctx) < 0 {
+                    g_set_err("pack build: raw copy failed");
+                    ok = 0;
+                }
+            } else if osz < 1048576 {
+                if gp_read_any_pack_or_loose(repo, oid, t_p, small_obj, 0) < 0 {
+                    g_set_err("pack build: missing object");
+                    ok = 0;
+                } else {
+                    g_buf_clear(small_out);
+                    gp_write_entry_header(small_out, ot, g_buf_len(small_obj));
+                    if g_zlib_deflate(g_buf_data(small_obj), g_buf_len(small_obj), small_out) < 0 {
+                        g_set_err("pack build: deflate failed");
+                        ok = 0;
+                    } else {
+                        g_sha1_update(sha_ctx, g_buf_data(small_out), g_buf_len(small_out));
+                        if g_write_all(out_fd, g_buf_data(small_out), g_buf_len(small_out)) < 0 {
+                            g_set_err("pack build: write failed");
+                            ok = 0;
+                        }
+                    }
+                }
+            } else {
+                // Streaming constant-RAM path for large loose/delta objects >= 1 MiB!
+                g_buf_clear(hdr);
+                gp_write_entry_header(hdr, ot, osz);
+                g_sha1_update(sha_ctx, g_buf_data(hdr), g_buf_len(hdr));
+                if g_write_all(out_fd, g_buf_data(hdr), g_buf_len(hdr)) < 0 {
+                    g_set_err("pack build: entry header write failed");
+                    ok = 0;
+                } else {
+                    let zs = g_zlib_deflate_stream_open(out_fd, sha_ctx);
+                    if !zs {
+                        g_set_err("pack build: stream deflate open failed");
+                        ok = 0;
+                    } else {
+                        let rc = gp_stream_object_ex(repo, oid, -1, 0, 0, 0, 0, zs);
+                        let crc = g_zlib_deflate_stream_close(zs);
+                        if rc < 0 || crc < 0 {
+                            g_set_err("pack build: stream deflate failed");
+                            ok = 0;
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+
+    g_buf_free(hdr);
+    g_buf_free(small_obj);
+    g_buf_free(small_out);
+    if !ok { return -1; }
+
+    let sha = g_alloc(24);
+    g_sha1_final(sha_ctx, sha);
+    if g_write_all(out_fd, sha, 20) < 0 {
+        return g_set_err("pack build: trailer write failed");
+    }
+    if out_sha20 { g_oid_copy(out_sha20, sha); }
     return 0;
 }

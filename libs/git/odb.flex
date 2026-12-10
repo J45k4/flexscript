@@ -1,7 +1,7 @@
-// Unified Git Object Database (pack-first + loose), Tree/Commit/Tag codecs,
-// streaming ls-tree, short-SHA prefix expansion, and rev-parse.
+// Unified Git Object Database (pack-first + loose + automatic lazy promisor fetch),
+// Tree/Commit/Tag codecs, streaming ls-tree, short-SHA prefix expansion, and rev-parse.
 
-import "pack.flex";
+import "promisor.flex";
 
 global go_read_buf = 0;
 global go_tree_bufs = 0;
@@ -14,13 +14,37 @@ fn git_odb_exists(repo, oid20) {
     return g_exists(p);
 }
 
-fn git_odb_read(repo, oid20, out_type_ptr, out_buf) {
+fn go_read_local(repo, oid20, out_type_ptr, out_buf) {
     let packs = git_repo_load_packs(repo);
     if g_vec_len(packs) > 0 {
         if git_pack_read_object(repo, oid20, out_type_ptr, out_buf) == 0 { return 0; }
         return gp_read_loose_raw(git_repo_odb_dir(repo), oid20, out_type_ptr, out_buf);
     }
     return gp_read_loose_raw(git_repo_odb_dir(repo), oid20, out_type_ptr, out_buf);
+}
+
+fn git_odb_read(repo, oid20, out_type_ptr, out_buf) {
+    if go_read_local(repo, oid20, out_type_ptr, out_buf) == 0 { return 0; }
+    if git_promisor_remote(repo) && git_promisor_fetch_one(repo, oid20) == 0 {
+        return go_read_local(repo, oid20, out_type_ptr, out_buf);
+    }
+    return -1;
+}
+
+fn git_odb_object_info(repo, oid20, out_type_p, out_size_p) {
+    if gp_stream_object_ex(repo, oid20, -1, 0, out_type_p, out_size_p, 0, 0) == 0 { return 0; }
+    if git_promisor_remote(repo) && git_promisor_fetch_one(repo, oid20) == 0 {
+        return gp_stream_object_ex(repo, oid20, -1, 0, out_type_p, out_size_p, 0, 0);
+    }
+    return -1;
+}
+
+fn git_odb_stream_to_fd(repo, oid20, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt) {
+    if gp_stream_object_ex(repo, oid20, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt, 0) == 0 { return 0; }
+    if git_promisor_remote(repo) && git_promisor_fetch_one(repo, oid20) == 0 {
+        return gp_stream_object_ex(repo, oid20, out_fd, max_bytes_opt, out_type_p, out_size_p, out_buf_opt, 0);
+    }
+    return -1;
 }
 
 fn git_odb_write(repo, otype, data, len, out_oid20) {
@@ -52,6 +76,100 @@ fn git_odb_write(repo, otype, data, len, out_oid20) {
     return 0;
 }
 
+// Single-pass constant-RAM (~2 MiB) streaming loose-object writer for large files (1 MiB .. multi-GiB!)
+fn git_odb_write_file(repo, otype, abs_path, out_oid20, out_st) {
+    let fd = syscall(2, abs_path, 0, 0, 0, 0, 0);
+    if fd < 0 { return g_set_err("cannot open file for odb write"); }
+    let st = out_st;
+    if !st { st = g_alloc(144); }
+    if syscall(5, fd, st, 0, 0, 0, 0) < 0 {
+        syscall(3, fd, 0, 0, 0, 0, 0);
+        return g_set_err("cannot stat file for odb write");
+    }
+    let fsz = g_stat_size(st);
+    if fsz < 1048576 {
+        let buf = g_buf_new(fsz + 64);
+        let ok = (g_read_fd_all(fd, buf) == 0);
+        syscall(3, fd, 0, 0, 0, 0, 0);
+        if !ok { g_buf_free(buf); return g_set_err("cannot read file for odb write"); }
+        let rc = git_odb_write(repo, otype, g_buf_data(buf), g_buf_len(buf), out_oid20);
+        g_buf_free(buf);
+        return rc;
+    }
+
+    let odb = git_repo_odb_dir(repo);
+    let pid = syscall(39, 0, 0, 0, 0, 0, 0);
+    let tmp_path = g_path_join(odb, g_strjoin2("tmp_obj_", g_i64_to_str(pid)));
+    let wfd = syscall(2, tmp_path, 577, 292, 0, 0, 0);
+    if wfd < 0 {
+        syscall(3, fd, 0, 0, 0, 0, 0);
+        return g_set_err("cannot create temp loose object");
+    }
+
+    let zs = g_zlib_deflate_stream_open(wfd, 0);
+    if !zs {
+        syscall(3, wfd, 0, 0, 0, 0, 0);
+        syscall(3, fd, 0, 0, 0, 0, 0);
+        g_unlink(tmp_path);
+        return g_set_err("cannot open streaming deflate");
+    }
+
+    let tname = git_type_name(otype);
+    let hdr = g_strjoin3(tname, " ", g_i64_to_str(fsz));
+    let hlen = g_strlen(hdr) + 1;
+    let sctx = g_alloc(128);
+    g_sha1_init(sctx);
+    g_sha1_update(sctx, hdr, hlen);
+
+    let ok = (g_zlib_deflate_stream_write(zs, hdr, hlen) == 0);
+    let cbuf = g_raw_alloc(262144);
+    if !cbuf { ok = 0; }
+    let rem = fsz;
+    let done = 0;
+    while !done && ok {
+        let nr = syscall(0, fd, cbuf, 262144, 0, 0, 0);
+        if nr == -4 { nr = 0; }
+        else if nr < 0 { ok = 0; }
+        else if nr == 0 { done = 1; }
+        else {
+            g_sha1_update(sctx, cbuf, nr);
+            if g_zlib_deflate_stream_write(zs, cbuf, nr) < 0 { ok = 0; }
+            rem = rem - nr;
+        }
+    }
+    if cbuf { g_raw_free(cbuf, 262144); }
+    syscall(3, fd, 0, 0, 0, 0, 0);
+
+    let close_rc = 0;
+    if ok { close_rc = g_zlib_deflate_stream_close(zs); }
+    else { g_zlib_deflate_stream_abort(zs); close_rc = -1; }
+    if ok && close_rc == 0 { syscall(91, wfd, 292, 0, 0, 0, 0); } // fchmod 0444
+    syscall(3, wfd, 0, 0, 0, 0, 0);
+
+    if !ok || close_rc < 0 || rem != 0 {
+        g_unlink(tmp_path);
+        return g_set_err("streaming loose object write failed");
+    }
+
+    let oid = g_alloc(24);
+    g_sha1_final(sctx, oid);
+    if out_oid20 { g_oid_copy(out_oid20, oid); }
+
+    if git_odb_exists(repo, oid) {
+        g_unlink(tmp_path);
+        return 0;
+    }
+
+    let dst = gp_loose_path(odb, oid);
+    g_mkdir_p(g_path_dirname(dst), 493);
+    if g_rename(tmp_path, dst) < 0 {
+        g_unlink(tmp_path);
+        if git_odb_exists(repo, oid) { return 0; }
+        return g_set_err("cannot install loose object");
+    }
+    return 0;
+}
+
 fn git_odb_resolve_prefix(repo, hex_prefix, out20) {
     let plen = g_strlen(hex_prefix);
     if plen < 4 || plen > 40 { return 0; }
@@ -64,7 +182,7 @@ fn git_odb_resolve_prefix(repo, hex_prefix, out20) {
     if plen == 40 {
         let tmp = g_alloc(24);
         if !g_hex_to_oid(low, tmp) { return 0; }
-        if git_odb_exists(repo, tmp) {
+        if git_odb_exists(repo, tmp) || git_promisor_remote(repo) {
             g_oid_copy(out20, tmp);
             return 1;
         }
@@ -521,8 +639,91 @@ fn go_resolve_base_rev(repo, name, out20) {
     return -1;
 }
 
+// Walk a relative path ("dir/sub/file") inside a tree OID, outputting target OID (and optional mode).
+fn git_tree_lookup_path(repo, tree_oid20, rel_path, out_oid20, out_mode_p) {
+    let cur = g_alloc(24);
+    g_oid_copy(cur, tree_oid20);
+    let p = rel_path;
+    while load8(p) == 47 { p = p + 1; }
+    if load8(p) == 0 {
+        g_oid_copy(out_oid20, cur);
+        if out_mode_p { store64(out_mode_p, 16384); }
+        return 0;
+    }
+    let buf = g_buf_new(8192);
+    let t_p = g_alloc(8);
+    while load8(p) != 0 {
+        let slash = g_strchr(p, 47);
+        let seg_len = g_strlen(p);
+        let next_p = p + seg_len;
+        if slash {
+            seg_len = slash - p;
+            next_p = slash + 1;
+            while load8(next_p) == 47 { next_p = next_p + 1; }
+        }
+        if git_odb_read(repo, cur, t_p, buf) < 0 || load64(t_p) != 2 {
+            g_buf_free(buf);
+            return g_set_err("not a tree while resolving path");
+        }
+        let data = g_buf_data(buf);
+        let len = g_buf_len(buf);
+        let pos = 0;
+        let found = 0;
+        let fmode = 0;
+        while pos < len && !found {
+            let m0 = pos;
+            while pos < len && load8(data + pos) != 32 { pos = pos + 1; }
+            if pos >= len { pos = len; }
+            else {
+                let mode = g_oct_to_i64(data + m0, pos - m0);
+                pos = pos + 1;
+                let n0 = pos;
+                while pos < len && load8(data + pos) != 0 { pos = pos + 1; }
+                let nlen = pos - n0;
+                if pos + 21 > len { pos = len; }
+                else {
+                    if nlen == seg_len && g_memcmp(data + n0, p, seg_len) == 0 {
+                        g_oid_copy(cur, data + pos + 1);
+                        fmode = mode;
+                        found = 1;
+                    }
+                    pos = pos + 21;
+                }
+            }
+        }
+        if !found {
+            g_buf_free(buf);
+            return g_set_err("path not found in tree");
+        }
+        if load8(next_p) == 0 {
+            g_oid_copy(out_oid20, cur);
+            if out_mode_p { store64(out_mode_p, fmode); }
+            g_buf_free(buf);
+            return 0;
+        }
+        if (fmode & 61440) != 16384 {
+            g_buf_free(buf);
+            return g_set_err("path component is not a tree");
+        }
+        p = next_p;
+    }
+    g_buf_free(buf);
+    return g_set_err("path not found in tree");
+}
+
 fn git_rev_parse(repo, spec, out20) {
     if !spec || g_strlen(spec) == 0 { return g_set_err("empty revision spec"); }
+    // Handle <rev>:<path> syntax (e.g. HEAD:README, main:src/app.c)
+    let colon = g_strchr(spec, 58);
+    if colon && colon > spec {
+        let rev_part = g_strndup(spec, colon - spec);
+        let path_part = colon + 1;
+        let base_oid = g_alloc(24);
+        if git_rev_parse(repo, rev_part, base_oid) < 0 { return -1; }
+        let tree_oid = g_alloc(24);
+        if git_peel_to_type(repo, base_oid, 2, tree_oid) < 0 { return g_set_err("not a tree-ish"); }
+        return git_tree_lookup_path(repo, tree_oid, path_part, out20, 0);
+    }
     let slen = g_strlen(spec);
     let cut = 0;
     while cut < slen && load8(spec + cut) != 126 && load8(spec + cut) != 94 { cut = cut + 1; }

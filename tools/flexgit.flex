@@ -601,14 +601,9 @@ fn cmd_checkout(argc, argv, i) {
                 g_vec_free(paths); return cli_die(g_get_err());
             }
         }
-        let k = 0;
-        while k < g_vec_len(paths) {
-            if git_wt_restore_file(repo, g_vec_get(paths, k), tree_oid) < 0 {
-                g_vec_free(paths); return cli_die(g_get_err());
-            }
-            k = k + 1;
-        }
+        let rc = git_wt_checkout_paths(repo, tree_oid, paths);
         g_vec_free(paths);
+        if rc < 0 { return cli_die(g_get_err()); }
         return 0;
     }
     g_vec_free(paths);
@@ -922,17 +917,24 @@ fn cmd_clone(argc, argv, i) {
     let depth = 0;
     let single_branch = 0;
     let no_single_branch = 0;
+    let filter_spec = 0;
+    let no_checkout = 0;
     let url = 0;
     let dir = 0;
     while i < argc {
         let a = load64(argv + i * 8);
         if g_streq(a, "--bare") { bare = 1; }
+        else if g_streq(a, "-n") || g_streq(a, "--no-checkout") { no_checkout = 1; }
         else if g_streq(a, "--single-branch") { single_branch = 1; no_single_branch = 0; }
         else if g_streq(a, "--no-single-branch") { no_single_branch = 1; single_branch = 0; }
         else if g_streq(a, "--depth") && i + 1 < argc {
             i = i + 1; depth = g_str_to_i64(load64(argv + i * 8));
         } else if g_starts_with(a, "--depth=") {
             depth = g_str_to_i64(a + 8);
+        } else if g_streq(a, "--filter") && i + 1 < argc {
+            i = i + 1; filter_spec = load64(argv + i * 8);
+        } else if g_starts_with(a, "--filter=") {
+            filter_spec = a + 9;
         } else if (g_streq(a, "-b") || g_streq(a, "--branch")) && i + 1 < argc {
             i = i + 1; branch = load64(argv + i * 8);
         } else if g_starts_with(a, "--branch=") {
@@ -944,7 +946,7 @@ fn cmd_clone(argc, argv, i) {
     }
     if !url { return cli_die("clone requires a repository URL"); }
     if depth > 0 && !no_single_branch { single_branch = 1; }
-    let repo = git_clone_ex(url, dir, bare, branch, depth, single_branch);
+    let repo = git_clone_opts(url, dir, bare, branch, depth, single_branch, filter_spec, no_checkout);
     if !repo { return cli_die(g_get_err()); }
     return 0;
 }
@@ -952,20 +954,46 @@ fn cmd_clone(argc, argv, i) {
 fn cmd_fetch(argc, argv, i) {
     let repo = cli_open_repo();
     if !repo { return 128; }
-    let rem = "origin";
+    let rem = 0;
     let depth = 0;
+    let deepen = 0;
+    let unshallow = 0;
+    let filter_spec = 0;
+    let refspecs = g_vec_new(8);
     while i < argc {
         let a = load64(argv + i * 8);
         if g_streq(a, "--depth") && i + 1 < argc {
             i = i + 1; depth = g_str_to_i64(load64(argv + i * 8));
         } else if g_starts_with(a, "--depth=") {
             depth = g_str_to_i64(a + 8);
+        } else if g_streq(a, "--deepen") && i + 1 < argc {
+            i = i + 1; deepen = g_str_to_i64(load64(argv + i * 8));
+        } else if g_starts_with(a, "--deepen=") {
+            deepen = g_str_to_i64(a + 9);
+        } else if g_streq(a, "--unshallow") {
+            unshallow = 1;
+        } else if g_streq(a, "--filter") && i + 1 < argc {
+            i = i + 1; filter_spec = load64(argv + i * 8);
+        } else if g_starts_with(a, "--filter=") {
+            filter_spec = a + 9;
         } else if load8(a) != 45 {
-            rem = a;
+            if !rem { rem = a; } else { g_vec_push(refspecs, a); }
         }
         i = i + 1;
     }
-    if git_fetch_ex(repo, rem, depth, depth > 0, 0, 0, 0) < 0 { return cli_die(g_get_err()); }
+    if !rem { rem = "origin"; }
+
+    let fopts = g_alloc(64);
+    g_memset(fopts, 0, 64);
+    store64(fopts + 0, depth);
+    store64(fopts + 8, deepen);
+    store64(fopts + 16, unshallow);
+    if depth > 0 || deepen > 0 || unshallow { store64(fopts + 24, 1); }
+    store64(fopts + 40, filter_spec);
+    if g_vec_len(refspecs) > 0 { store64(fopts + 48, refspecs); }
+    let rc = git_fetch_opts(repo, rem, fopts, 0, 0);
+    g_vec_free(refspecs);
+    if rc < 0 { return cli_die(g_get_err()); }
     return 0;
 }
 
@@ -1021,6 +1049,16 @@ fn cmd_hash_object(argc, argv, i) {
     if otype <= 0 { return cli_die("invalid object type"); }
 
     let oid = g_alloc(24);
+    if !use_stdin && fpath && write_obj {
+        let st = g_alloc(144);
+        if g_lstat(fpath, st) == 0 && (g_stat_mode(st) & 61440) == 32768 && g_stat_size(st) >= 1048576 {
+            let repo = cli_open_repo();
+            if !repo { return 128; }
+            if git_odb_write_file(repo, otype, fpath, oid, 0) < 0 { return cli_die(g_get_err()); }
+            g_println(g_oid_hex_alloc(oid));
+            return 0;
+        }
+    }
     if !use_stdin && fpath && !write_obj {
         // Streaming bounded-RAM hash-object for files of ANY size (<3 MiB RSS even on multi-GiB files!)
         let fd = syscall(2, fpath, 0, 0, 0, 0, 0);
@@ -1113,16 +1151,25 @@ fn cmd_cat_file(argc, argv, i) {
         if git_odb_exists(repo, oid) { return 0; }
         return 1;
     }
-    let buf = g_buf_new(4096);
     let t_p = g_alloc(8);
-    if git_odb_read(repo, oid, t_p, buf) < 0 { g_buf_free(buf); return cli_die(g_get_err()); }
+    let sz_p = g_alloc(8);
+    if git_odb_object_info(repo, oid, t_p, sz_p) < 0 {
+        return cli_die(g_get_err());
+    }
     let ot = load64(t_p);
+    let osz = load64(sz_p);
     if g_streq(mode, "-t") {
         g_println(git_type_name(ot));
-    } else if g_streq(mode, "-s") {
-        g_println(g_i64_to_str(g_buf_len(buf)));
-    } else if g_streq(mode, "-p") {
+        return 0;
+    }
+    if g_streq(mode, "-s") {
+        g_println(g_i64_to_str(osz));
+        return 0;
+    }
+    if g_streq(mode, "-p") {
         if ot == 2 {
+            let buf = g_buf_new(4096);
+            if git_odb_read(repo, oid, t_p, buf) < 0 { g_buf_free(buf); return cli_die(g_get_err()); }
             let ents = git_tree_parse(g_buf_data(buf), g_buf_len(buf));
             let k = 0;
             while k < g_vec_len(ents) {
@@ -1138,17 +1185,17 @@ fn cmd_cat_file(argc, argv, i) {
                 k = k + 1;
             }
             g_vec_free(ents);
-        } else {
-            g_write_all(1, g_buf_data(buf), g_buf_len(buf));
-        }
-    } else {
-        if !g_streq(mode, git_type_name(ot)) {
             g_buf_free(buf);
-            return cli_die("object type mismatch");
+            return 0;
         }
-        g_write_all(1, g_buf_data(buf), g_buf_len(buf));
+        // Stream blob/commit/tag directly to stdout (constant ~2 MiB RAM for multi-GiB blobs!)
+        if git_odb_stream_to_fd(repo, oid, 1, 0, t_p, 0, 0) < 0 { return cli_die(g_get_err()); }
+        return 0;
     }
-    g_buf_free(buf);
+    if !g_streq(mode, git_type_name(ot)) {
+        return cli_die("object type mismatch");
+    }
+    if git_odb_stream_to_fd(repo, oid, 1, 0, t_p, 0, 0) < 0 { return cli_die(g_get_err()); }
     return 0;
 }
 
