@@ -106,8 +106,9 @@ fn tu_suite(compiler,secure) {
         tu_route(routes,h_cat3("/depth/f",h_int(i),".flex"),body);
         i=i+1;
     }
+    let file_limit=512; // Includes the local entry file.
     i=0;
-    while i<256 {
+    while i<file_limit {
         tu_route(routes,h_cat3("/count/f",h_int(i),".flex"),"");
         i=i+1;
     }
@@ -154,12 +155,13 @@ fn tu_suite(compiler,secure) {
     tu_reject(tu_import(h_cat(url,"/depth/f1.flex"),"fn main(){return deepest;}"),"import nesting exceeds 64");
     let many=h_buffer();
     i=0;
-    while i<255 {
+    while i<file_limit-1 {
         h_text(many,tu_import(h_cat3(url,"/count/f",h_cat(h_int(i),".flex")),""));
         i=i+1;
     }
     t_native(h_cat(h_data(many),"fn main(){}"),0,"");
-    tu_reject(h_cat(h_data(many),tu_import(h_cat(url,"/count/f255.flex"),"fn main(){}")),"too many imported files");
+    let extra=h_cat3(url,"/count/f",h_cat(h_int(file_limit-1),".flex"));
+    tu_reject(h_cat(h_data(many),tu_import(extra,"fn main(){}")),"too many imported files");
 
     tu_reject(tu_import(h_cat(url,"/cycle/a.flex"),"fn main(){}"),"circular import");
     tu_reject(tu_import(h_cat(url,"/cycle/redirect.flex"),"fn main(){}"),"circular import");

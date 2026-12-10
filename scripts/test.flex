@@ -74,7 +74,7 @@ fn suite(compiler) {
     h_add(limits,h_data(b));
     h_add(messages,"too many locals");
     b=h_buffer();
-    let function_limit=4096;if legacy_seed {function_limit=2048;}
+    let function_limit=8192;if legacy_seed {function_limit=2048;}
     h_text(b,h_cat3("fn main(){return f",h_int(function_limit-2),"();}"));
     i=0;
     while i<function_limit-1 {

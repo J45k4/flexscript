@@ -153,17 +153,20 @@ fn suite(compiler) {
     ti_reject(dir,"import nesting exceeds 64","main.flex","program");
     dir=ti_case("file-count");
     let imports=h_buffer();
+    let file_limit=512; // Includes main.flex.
     i=0;
-    while i<256 {
-        ti_file(dir,h_cat3("f",h_int(i),".flex"),"");
-        if i<255 {
-            h_text(imports,h_cat3("import \"f",h_int(i),".flex\";"));
+    while i<file_limit {
+        let name=h_cat3("f",h_int(i),".flex");
+        ti_file(dir,name,"");
+        if i<file_limit-1 {
+            h_text(imports,h_cat3("import \"",name,"\";"));
         }
         i=i+1;
     }
     ti_file(dir,"main.flex",h_cat(h_data(imports),"fn main(){}"));
     ti_accept(dir,0,"","main.flex");
-    ti_file(dir,"main.flex",h_cat(h_data(imports),"import \"f255.flex\"; fn main(){}"));
+    h_text(imports,h_cat3("import \"f",h_int(file_limit-1),".flex\";"));
+    ti_file(dir,"main.flex",h_cat(h_data(imports),"fn main(){}"));
     ti_reject(dir,"too many imported files","main.flex","program");
     dir=ti_case("source-limit");
     ti_file(dir,"main.flex","import \"large.flex\"; fn main(){}");
