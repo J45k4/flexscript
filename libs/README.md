@@ -33,6 +33,8 @@ low-level adapters in `lib/` remain available and can be imported directly.
   depth passes, textures and shared SetaScript water/atmosphere shaders.
 - [`monolith`](monolith/README.md): native web apps with keyed HTML/SSE updates,
   bundled browser assets, and optional SQLite persistence and schema tooling.
+- [`test`](test/README.md): self-hosted unit/integration testing assertions,
+  subprocess/filesystem helpers, and the `flextest` test runner.
 
 Named imports such as `import "monolith";` resolve through the compiler's source
 library installation or `FLEXSCRIPT_LIB`. See [installation and named imports](../docs/monolith.md#install-source-libraries).
