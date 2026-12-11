@@ -138,5 +138,9 @@ fn main() {
     let report=cad_project_line_sketch(driven,k);
     m_assert(j_integer(report,"degrees_of_freedom")==8,"Eight remaining freedoms include the independent slot");
     m_assert(cad_project_add_extrusion(driven,k,1,10000000,"newBody"),cg_error);
+    let nested_tree=j_parse("[{\"id\":\"folder-0\",\"kind\":\"folder\",\"items\":[{\"id\":\"part-0\",\"kind\":\"part\"}]},{\"id\":\"folder-1\",\"kind\":\"folder\",\"items\":[{\"id\":\"part-1\",\"kind\":\"part\"}]}]");
+    let nested_path0=pc_item_path_json(nested_tree,"part-0");
+    let nested_path1=pc_item_path_json(nested_tree,"part-1");
+    m_assert(m_eq(j_encode(nested_path0),"[0,0]") && m_eq(j_encode(nested_path1),"[1,0]"),"Zero-indexed nested folder item paths");
     return 0;
 }

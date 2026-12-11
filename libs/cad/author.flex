@@ -393,9 +393,9 @@ fn cad_project_world_sketch_paths(project,ids) {
 fn pc_item_path_collect(items,target_id,path) {
     let row=pc_first(items);let i=0;
     while row {
-        if m_eq(j_string(row,"id"),target_id) {cg_push(path,i);return 1;}
+        if m_eq(j_string(row,"id"),target_id) {cg_push(path,i+1);return 1;}
         if m_eq(j_string(row,"kind"),"folder") {
-            let mark=cg_count(path);cg_push(path,i);
+            let mark=cg_count(path);cg_push(path,i+1);
             if pc_item_path_collect(j_get(row,"items"),target_id,path) {return 1;}
             store64(path,mark);
         }
@@ -407,7 +407,7 @@ fn pc_item_path_json(items,target_id) {
     let path=cg_array();
     if !pc_item_path_collect(items,target_id,path) {return 0;}
     let out=j_array();let i=0;
-    while i<cg_count(path) {j_add(out,0,j_number(cg_at(path,i)));i=i+1;}
+    while i<cg_count(path) {j_add(out,0,j_number(cg_at(path,i)-1));i=i+1;}
     return out;
 }
 fn cad_project_add_folder(project,parent_id) {
