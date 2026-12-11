@@ -89,8 +89,8 @@ fn pc_chamfer_source_supported(nodes,sources,extrusion) {
 fn pc_chamfer_line_point(row) {
     let point=pc_uv(row);
     let scale=1000000;
-    let x=pc_serial_number(j_get(row,"x"),12,1000000000000,500);
-    let y=pc_serial_number(j_get(row,"y"),12,1000000000000,500);
+    let x=pc_serial_number(j_get(row,"x"),12,1000000000000,5000);
+    let y=pc_serial_number(j_get(row,"y"),12,1000000000000,5000);
     // TypeScript rounds its endpoint keys toward positive infinity at a
     // half-nanometre tie. Leave ambiguous grid boundaries unnumbered.
     if cg_error || cg_abs(x-load64(point)*scale)>=499999 || cg_abs(y-load64(point+8)*scale)>=499999 {return 0;}

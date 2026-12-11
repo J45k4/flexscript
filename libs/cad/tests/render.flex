@@ -60,7 +60,7 @@ fn check_render_errors() {
     check_bad_mesh("{\"vertices\":[[],[1,0,0],[0,1,0]],\"parts\":[]}","Render vertex requires three coordinates");
     check_bad_mesh("{\"vertices\":[[0],[1,0,0],[0,1,0]],\"parts\":[]}","Render vertex requires three coordinates");
     check_bad_mesh("{\"vertices\":[[0,0],[1,0,0],[0,1,0]],\"parts\":[]}","Render vertex requires three coordinates");
-    check_bad_mesh("{\"vertices\":[[0,0,0],[501,0,0],[0,1,0]],\"parts\":[]}","CAD dimensions and coordinates must be within +/-500 mm");
+    check_bad_mesh("{\"vertices\":[[0,0,0],[5001,0,0],[0,1,0]],\"parts\":[]}","CAD dimensions and coordinates must be within +/-5000 mm");
     let triangle="{\"vertices\":[[0,0,0],[1,0,0],[0,1,0]],\"parts\":[";
     check_bad_mesh(m_cat(triangle,"{\"color\":\"#123\",\"triangles\":[0,1,2]}]}"),"Invalid CAD render color");
     check_bad_mesh(m_cat(triangle,"{\"color\":\"#abcdef0\",\"triangles\":[0,1,2]}]}"),"Invalid CAD render color");

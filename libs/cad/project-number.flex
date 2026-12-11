@@ -25,7 +25,7 @@ fn pc_serial_number(value,places,factor,limit) {
     if n>limit*factor {return cg_fail("Coordinate or angle exceeds range");}
     if negative {return -n;}return n;
 }
-fn pc_pose_number(value) {return pc_serial_number(value,6,1000000,500);}
+fn pc_pose_number(value) {return pc_serial_number(value,6,1000000,5000);}
 fn pc_uv(row) {
     return cg_v(pc_pose_number(j_get(row,"x")),pc_pose_number(j_get(row,"y")),0);
 }

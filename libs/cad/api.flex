@@ -5,8 +5,8 @@ fn cad_begin() {
     return cg_begin();
 }
 fn cad_coordinate(value) {
-    if value< -500 || value>500 {
-        cg_fail("CAD coordinates must be within +/-500");
+    if value< -5000 || value>5000 {
+        cg_fail("CAD coordinates must be within +/-5000");
         return 0;
     }
     return value*1000000;

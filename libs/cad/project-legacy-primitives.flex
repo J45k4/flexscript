@@ -12,7 +12,7 @@ fn plp_number(row,key,limit) {
 }
 fn plp_point(shape,key) {
     let row=j_get(shape,key);
-    return cg_v(plp_number(row,"x",500),plp_number(row,"y",500),0);
+    return cg_v(plp_number(row,"x",5000),plp_number(row,"y",5000),0);
 }
 fn plp_emit(out,x,y) {
     let nm=f64_from_i64(1000000);
@@ -23,7 +23,7 @@ fn plp_rotate(shape) {
 }
 fn plp_ellipse(shape) {
     let center=plp_point(shape,"center");let count=j_integer(shape,"segments");
-    let rx=f64_scalbn(plp_number(shape,"width",500),-1);let ry=f64_scalbn(plp_number(shape,"height",500),-1);
+    let rx=f64_scalbn(plp_number(shape,"width",5000),-1);let ry=f64_scalbn(plp_number(shape,"height",5000),-1);
     let rotation=plp_rotate(shape);
     if cg_error || !f64_gt(rx,0) || !f64_gt(ry,0) || count<8 || count>4096 {return cg_fail("Invalid legacy ellipse axes or segment count");}
     let c=f64_cos(rotation);let s=f64_sin(rotation);let n=f64_from_i64(count);let out=cg_array();let i=0;
@@ -38,7 +38,7 @@ fn plp_ellipse(shape) {
 }
 fn plp_polygon(shape) {
     let center=plp_point(shape,"center");let count=j_integer(shape,"sides");
-    let radius=plp_number(shape,"radius",500);let rotation=plp_rotate(shape);
+    let radius=plp_number(shape,"radius",5000);let rotation=plp_rotate(shape);
     if cg_error || !f64_gt(radius,0) || count<3 || count>64 {return cg_fail("Invalid legacy polygon radius or side count");}
     let n=f64_from_i64(count);let out=cg_array();let i=0;
     while i<count && !cg_error {
@@ -51,7 +51,7 @@ fn plp_polygon(shape) {
 }
 fn plp_capsule(shape) {
     let from=plp_point(shape,"from");let to=plp_point(shape,"to");let count=j_integer(shape,"arcSegments");
-    let radius=f64_scalbn(plp_number(shape,"width",500),-1);
+    let radius=f64_scalbn(plp_number(shape,"width",5000),-1);
     let dx=f64_sub(load64(to),load64(from));let dy=f64_sub(load64(to+8),load64(from+8));
     let distance=f64_hypot(dx,dy);
     if cg_error || !f64_gt(radius,0) || !f64_gt(distance,0x3e112e0be826d695) || count<1 || count>4096 {

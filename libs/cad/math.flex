@@ -300,7 +300,7 @@ fn cg_sin(angle) {
 fn cg_cos(angle) {
     return cg_sin(angle+90000);
 }
-fn cg_number(value) {return cg_number_bounded(value,500);}
+fn cg_number(value) {return cg_number_bounded(value,5000);}
 fn cg_number_bounded(value,limit) {
     if j_kind(value)==1 {
         let n=j_value(value);
