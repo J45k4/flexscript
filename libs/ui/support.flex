@@ -2,6 +2,14 @@
 global m_blocks=0;
 global m_used=0;
 global m_capacity=0;
+global m_free64=0;
+global m_freebig=0;
+fn m_recycle(p) {
+    let sz=load64(p+8);
+    if sz==65536 {store64(p,m_free64);m_free64=p;}
+    else {store64(p,m_freebig);m_freebig=p;}
+    return 0;
+}
 fn m_len(s) {let n=0;if s {while load8(s+n) {n=n+1;}}return n;}
 fn m_print(fd,s) {return syscall(1,fd,s,m_len(s),0,0,0);}
 fn m_die(s) {m_print(2,"Monolith: ");m_print(2,s);m_print(2,"\n");syscall(60,1,0,0,0,0,0);return 0;}
@@ -10,7 +18,19 @@ fn m_take(n) {
     m_assert(n>=0 && n<16777216,"allocation limit");n=(n+7)/8*8;
     if !m_blocks || n>m_capacity-m_used {
         let size=65536;if n+16>size {size=(n+4111)/4096*4096;}
-        let p=alloc(size);m_assert(p>0,"allocation failed");
+        let p=0;
+        if size==65536 && m_free64 {p=m_free64;m_free64=load64(p);}
+        else if size>65536 && m_freebig {
+            let prev=0;let cur=m_freebig;
+            while cur {
+                let bsz=load64(cur+8);
+                if bsz>=size && bsz<=size*2 {
+                    if prev {store64(prev,load64(cur));}else {m_freebig=load64(cur);}
+                    p=cur;size=bsz;cur=0;
+                }else {prev=cur;cur=load64(cur);}
+            }
+        }
+        if !p {p=alloc(size);m_assert(p>0,"allocation failed");}
         store64(p,m_blocks);store64(p+8,size);m_blocks=p;m_capacity=size-16;m_used=0;
     }
     let p=m_blocks+16+m_used;m_used=m_used+n;return p;
@@ -19,9 +39,9 @@ fn m_mark() {m_used=m_capacity;return m_blocks;}
 fn m_state() {let p=m_take(24);store64(p,m_blocks);store64(p+8,m_used);store64(p+16,m_capacity);return p;}
 fn m_restore(p) {m_blocks=load64(p);m_used=load64(p+8);m_capacity=load64(p+16);return 0;}
 fn m_fresh() {m_blocks=0;m_used=0;m_capacity=0;return 0;}
-fn m_free_state(state) {let p=load64(state);while p {let next=load64(p);syscall(11,p,load64(p+8),0,0,0,0);p=next;}return 0;}
+fn m_free_state(state) {let p=load64(state);while p {let next=load64(p);m_recycle(p);p=next;}return 0;}
 fn m_reset(mark) {
-    while m_blocks!=mark {let p=m_blocks;m_blocks=load64(p);syscall(11,p,load64(p+8),0,0,0,0);}
+    while m_blocks!=mark {let p=m_blocks;m_blocks=load64(p);m_recycle(p);}
     m_capacity=0;if m_blocks {m_capacity=load64(m_blocks+8)-16;}m_used=m_capacity;return 0;
 }
 fn m_copy(to,from,n) {let i=0;while i<n {store8(to+i,load8(from+i));i=i+1;}return to;}
