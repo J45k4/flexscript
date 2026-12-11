@@ -10,7 +10,10 @@ shader vertex {
         axis: vec4f,
         pivot: vec4f,
         sel_mode: vec4i,
-        clip_plane: vec4f
+        clip_plane0: vec4f,
+        clip_plane1: vec4f,
+        clip_plane2: vec4f,
+        clip_plane3: vec4f
     }
     input position: vec3f location(0)
     input vertexColor: vec4f location(1)
@@ -60,7 +63,7 @@ shader vertex {
             cw = ortho_x
         }
         let lo: i32 = block.sel_mode.w
-        if lo == 2 { cz = cz - 0.00025 * cw }
+        if lo == 2 or lo == 9 { cz = cz - 0.00025 * cw }
         if lo == 3 { cz = cz - 0.00002 * cw }
         if lo == 6 { cz = cz - 0.0003 * cw }
         if lo == 7 { cz = cz - 0.00005 * cw }

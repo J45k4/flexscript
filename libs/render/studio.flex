@@ -4,7 +4,7 @@
 fn render_studio_material(d) {
     let m=render_material(d,render_shader_for(d,0),render_shader_for(d,1));
     if !m {return 0;}
-    let buf=gui__zero(alloc(208),208);
+    let buf=gui__zero(alloc(256),256);
     let z_scale=1000;let z_bias=0;
     if render_is_webgpu(d) {z_scale=500;z_bias=500;}
     render_float(buf+108,z_scale,1000);
@@ -15,7 +15,7 @@ fn render_studio_material(d) {
 
 fn render_studio_flush(m) {
     if !m || !load64(m+64) {return 0;}
-    return render_block_update(m,0,"sw_block0",0,load64(m+64),208);
+    return render_block_update(m,0,"sw_block0",0,load64(m+64),256);
 }
 
 fn render_studio_bind_camera(m,camera_mat,eye_mm,basis,pan_nm,distance_mm,radius_mm,ortho,sel_first,sel_last) {
@@ -39,7 +39,7 @@ fn render_studio_bind_camera(m,camera_mat,eye_mm,basis,pan_nm,distance_mm,radius
     gui__put32(buf+180,sel_last);
     gui__put32(buf+184,0);
     gui__put32(buf+188,0);
-    gui__zero(buf+192,16);
+    gui__zero(buf+192,64);
     if !render_material_bind(m,0) {return 0;}
     return render_studio_flush(m);
 }
@@ -75,18 +75,28 @@ fn render_studio_set_overlay(m,overlay_mode) {
     return 1;
 }
 
-fn render_studio_set_clip(m,enabled,nx_um,ny_um,nz_um,dist_nm) {
-    if !m || !load64(m+64) {return 0;}
+fn render_studio_set_clip_slot(m,slot,enabled,nx_um,ny_um,nz_um,dist_nm) {
+    if !m || !load64(m+64) || slot<0 || slot>3 {return 0;}
+    let off=192+slot*16;
     let buf=load64(m+64);
     if !enabled {
-        gui__zero(buf+192,16);
+        gui__zero(buf+off,16);
         return 1;
     }
-    render_float(buf+192,nx_um,1000000);
-    render_float(buf+196,ny_um,1000000);
-    render_float(buf+200,nz_um,1000000);
-    render_float(buf+204,dist_nm,1000000000);
+    render_float(buf+off,nx_um,1000000);
+    render_float(buf+off+4,ny_um,1000000);
+    render_float(buf+off+8,nz_um,1000000);
+    render_float(buf+off+12,dist_nm,1000000000);
     return 1;
+}
+
+fn render_studio_set_clip(m,enabled,nx_um,ny_um,nz_um,dist_nm) {
+    if !m || !load64(m+64) {return 0;}
+    if !enabled {
+        gui__zero(load64(m+64)+192,64);
+        return 1;
+    }
+    return render_studio_set_clip_slot(m,0,1,nx_um,ny_um,nz_um,dist_nm);
 }
 
 fn render_studio_draw(d,m,mesh,primitive,first,count) {

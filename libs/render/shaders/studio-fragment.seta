@@ -10,7 +10,10 @@ shader fragment {
         axis: vec4f,
         pivot: vec4f,
         sel_mode: vec4i,
-        clip_plane: vec4f
+        clip_plane0: vec4f,
+        clip_plane1: vec4f,
+        clip_plane2: vec4f,
+        clip_plane3: vec4f
     }
     input world: vec3f location(0)
     input vNormal: vec3f location(1)
@@ -32,7 +35,21 @@ shader fragment {
     fn main() -> void {
         let flatN: vec3f = cross(dpdx(world), dpdy(world))
         let lo: i32 = block.sel_mode.w
-        if lo == 1 or lo == 2 {
+        if lo == 0 or lo == 7 or lo == 8 or lo == 9 {
+            if dot(block.clip_plane0.xyz, block.clip_plane0.xyz) > 0.5 {
+                if dot(world, block.clip_plane0.xyz) - block.clip_plane0.w > 0.0 { discard }
+            }
+            if dot(block.clip_plane1.xyz, block.clip_plane1.xyz) > 0.5 {
+                if dot(world, block.clip_plane1.xyz) - block.clip_plane1.w > 0.0 { discard }
+            }
+            if dot(block.clip_plane2.xyz, block.clip_plane2.xyz) > 0.5 {
+                if dot(world, block.clip_plane2.xyz) - block.clip_plane2.w > 0.0 { discard }
+            }
+            if dot(block.clip_plane3.xyz, block.clip_plane3.xyz) > 0.5 {
+                if dot(world, block.clip_plane3.xyz) - block.clip_plane3.w > 0.0 { discard }
+            }
+        }
+        if lo == 1 or lo == 2 or lo == 9 {
             color = vec4f(ink.rgb, 1.0)
             return
         }
@@ -75,11 +92,6 @@ shader fragment {
         if lo == 8 {
             color = vec4f(ink.rgb, 1.0)
             return
-        }
-        if dot(block.clip_plane.xyz, block.clip_plane.xyz) > 0.5 {
-            if dot(world, block.clip_plane.xyz) - block.clip_plane.w > 0.0 {
-                discard
-            }
         }
         let n: vec3f = vec3f(0.0, 0.0, 1.0)
         if dot(vNormal, vNormal) > 0.01 {
