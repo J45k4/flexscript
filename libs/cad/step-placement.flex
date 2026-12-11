@@ -60,7 +60,7 @@ fn sa_placement(file,relation,parent,child) {
     let r=m_take(72);let pos=j_array();let i=0;while i<3 {
         let j=0;while j<3 {store64(r+i*24+j*8,sa_dot(to+i*24,from+j*24));j=j+1;}
         let mm=f64_sub(load64(to+72+i*8),sa_dot(r+i*24,from+72));
-        if !f64_is_finite(mm) || f64_magnitude(mm)>f64_from_i64(500) {return cg_fail("STEP occurrence translation exceeds 500 mm");}
+        if !f64_is_finite(mm) || f64_magnitude(mm)>f64_from_i64(5000) {return cg_fail("STEP occurrence translation exceeds 5000 mm");}
         j_add(pos,0,si_compact(si_round(f64_mul(mm,f64_from_i64(1000000)))));i=i+1;
     }
     let pitch_y=f64_math_neg(load64(r+48));let c=f64_sqrt(f64_add(f64_mul(load64(r),load64(r)),f64_mul(load64(r+24),load64(r+24))));
