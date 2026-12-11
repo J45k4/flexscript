@@ -28,7 +28,7 @@ fn gui__ime_emit(window,epoch,serial,matching,before,after,commit,preedit,begin,
 // Stable application editor identity, independent of temporary model addresses.
 // A changed identity starts a new composition session, even on the same surface.
 fn gui_text_focus(window,identity){
-    if !gui__record(window){return 0;}if gui__ime_window==window && gui__ime_identity==identity{return 1;}
+    let p=gui__record(window);if !p{return 0;}if load64(p+648)==2{return 1;}if gui__ime_window==window && gui__ime_identity==identity{return 1;}
     gui__ime_window=window;gui__ime_identity=identity;gui__ime_epoch=gui__ime_epoch+1;
     if gui__native{let c=load64(gui__record(window));wm_reset(c,load64(load64(c+192)+256));}
     return gui_text_input(identity!=0);

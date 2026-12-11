@@ -28,22 +28,153 @@ fn gui_gl_open_msaa(title,width,height,flags,major,minor,es,samples) {
 fn gui_gl_open(title,width,height,flags,major,minor,es) {
     return gui_gl_open_msaa(title,width,height,flags,major,minor,es,0);
 }
+fn gui__egl_close(p,window) {
+    let st=load64(p);
+    if st {
+        let egl_lib=load64(st);let gl_lib=load64(st+8);let dpy=load64(st+16);
+        if dpy {
+            if load64(st+48) {ffi_call(load64(st+48),dpy,0,0,0,0,0);}
+            if load64(st+24) {ffi_call(ffi_symbol(egl_lib,"eglDestroySurface"),dpy,load64(st+24),0,0,0,0);}
+            if load64(st+32) {ffi_call(ffi_symbol(egl_lib,"eglDestroyContext"),dpy,load64(st+32),0,0,0,0);}
+            ffi_call(ffi_symbol(egl_lib,"eglTerminate"),dpy,0,0,0,0,0);
+        }
+        if gl_lib {ffi_close(gl_lib);}
+        if egl_lib {ffi_close(egl_lib);}
+        syscall(11,st,64,0,0,0,0);
+    }
+    if gui__gl_current==window {gui__gl_current=0;}
+    store64(p,0);store64(p+24,0);store64(p+648,0);store64(p+664,0);
+    return 1;
+}
+fn gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,ctx,st,msg) {
+    if dpy {
+        let mc=ffi_symbol(egl_lib,"eglMakeCurrent");
+        if mc {ffi_call(mc,dpy,0,0,0,0,0);}
+        if surf {ffi_call(ffi_symbol(egl_lib,"eglDestroySurface"),dpy,surf,0,0,0,0);}
+        if ctx {ffi_call(ffi_symbol(egl_lib,"eglDestroyContext"),dpy,ctx,0,0,0,0);}
+        ffi_call(ffi_symbol(egl_lib,"eglTerminate"),dpy,0,0,0,0,0);
+    }
+    if gl_lib {ffi_close(gl_lib);}
+    if egl_lib {ffi_close(egl_lib);}
+    if st {syscall(11,st,64,0,0,0,0);}
+    return gui__fail(msg);
+}
+fn gui_gl_open_headless(width,height,major,minor) {
+    if width<1 || height<1 || width>16384 || height>16384 {return gui__fail("Invalid headless dimensions");}
+    if major<1 || major>9 || minor<0 || minor>9 {return gui__fail("Invalid OpenGL version");}
+    if !gui__records {
+        gui__records=gui__zero(alloc(32*704),32*704);
+        gui__raw=alloc(64);gui__scratch=alloc(1088);
+    }
+    let i=0;while i<32 && load64(gui__records+i*704) {i=i+1;}
+    if i==32 {return gui__fail("GUI window limit (32) reached");}
+    let egl_lib=ffi_open("libEGL.so.1");
+    if !egl_lib {return gui__fail("EGL runtime is required (libEGL.so.1)");}
+    let gl_lib=ffi_open("libGL.so.1");
+    if !gl_lib {ffi_close(egl_lib);return gui__fail("OpenGL runtime is required (libGL.so.1)");}
+    let fn_plat=ffi_symbol(egl_lib,"eglGetPlatformDisplay");
+    let fn_dpy=ffi_symbol(egl_lib,"eglGetDisplay");
+    let fn_init=ffi_symbol(egl_lib,"eglInitialize");
+    let fn_bind=ffi_symbol(egl_lib,"eglBindAPI");
+    let fn_cfg=ffi_symbol(egl_lib,"eglChooseConfig");
+    let fn_pb=ffi_symbol(egl_lib,"eglCreatePbufferSurface");
+    let fn_ctx=ffi_symbol(egl_lib,"eglCreateContext");
+    let fn_mc=ffi_symbol(egl_lib,"eglMakeCurrent");
+    let fn_proc=ffi_symbol(egl_lib,"eglGetProcAddress");
+    if !fn_init || !fn_bind || !fn_cfg || !fn_pb || !fn_ctx || !fn_mc || !fn_proc {
+        return gui__egl_fail_cleanup(egl_lib,gl_lib,0,0,0,0,"Incomplete EGL runtime");
+    }
+    let dpy=0;
+    if fn_plat {dpy=ffi_call(fn_plat,0x31dd,0,0,0,0,0);}
+    if !dpy && fn_dpy {dpy=ffi_call(fn_dpy,0,0,0,0,0,0);}
+    if !dpy || ffi_call_i32(fn_init,dpy,0,0,0,0,0)!=1 {
+        return gui__egl_fail_cleanup(egl_lib,gl_lib,0,0,0,0,"Cannot initialize headless EGL display");
+    }
+    if ffi_call_i32(fn_bind,0x30a2,0,0,0,0,0)!=1 {
+        return gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,0,0,0,"Cannot bind OpenGL API in headless EGL");
+    }
+    let attrs=gui__scratch;
+    gui__put32(attrs,0x3033);gui__put32(attrs+4,1);
+    gui__put32(attrs+8,0x3040);gui__put32(attrs+12,8);
+    gui__put32(attrs+16,0x3024);gui__put32(attrs+20,8);
+    gui__put32(attrs+24,0x3023);gui__put32(attrs+28,8);
+    gui__put32(attrs+32,0x3022);gui__put32(attrs+36,8);
+    gui__put32(attrs+40,0x3021);gui__put32(attrs+44,8);
+    gui__put32(attrs+48,0x3025);gui__put32(attrs+52,24);
+    gui__put32(attrs+56,0x3026);gui__put32(attrs+60,8);
+    gui__put32(attrs+64,0x3038);
+    let cfg_out=attrs+128;let num_out=attrs+136;
+    store64(cfg_out,0);gui__put32(num_out,0);
+    if ffi_call_i32(fn_cfg,dpy,attrs,cfg_out,1,num_out,0)!=1 || !gui__u32(num_out) {
+        gui__put32(attrs+56,0x3038);
+        if ffi_call_i32(fn_cfg,dpy,attrs,cfg_out,1,num_out,0)!=1 || !gui__u32(num_out) {
+            return gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,0,0,0,"No headless EGL pbuffer config for OpenGL");
+        }
+    }
+    let cfg=load64(cfg_out);
+    gui__put32(attrs,0x3057);gui__put32(attrs+4,width);
+    gui__put32(attrs+8,0x3056);gui__put32(attrs+12,height);
+    gui__put32(attrs+16,0x3038);
+    let surf=ffi_call(fn_pb,dpy,cfg,attrs,0,0,0);
+    if !surf {
+        return gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,0,0,0,"Cannot create headless EGL pbuffer surface");
+    }
+    gui__put32(attrs,0x3098);gui__put32(attrs+4,major);
+    gui__put32(attrs+8,0x30fb);gui__put32(attrs+12,minor);
+    gui__put32(attrs+16,0x30fd);gui__put32(attrs+20,1);
+    gui__put32(attrs+24,0x3038);
+    let ctx=ffi_call(fn_ctx,dpy,cfg,0,attrs,0,0);
+    if !ctx {
+        return gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,0,0,"Cannot create headless OpenGL context");
+    }
+    if ffi_call_i32(fn_mc,dpy,surf,surf,ctx,0,0)!=1 {
+        return gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,ctx,0,"Cannot make headless EGL context current");
+    }
+    let st=gui__zero(alloc(64),64);
+    store64(st,egl_lib);store64(st+8,gl_lib);store64(st+16,dpy);
+    store64(st+24,surf);store64(st+32,ctx);store64(st+40,fn_proc);store64(st+48,fn_mc);
+    let p=gui__records+i*704;let generation=load64(p+48)+1;
+    let dispatch=load64(p+656);let shader_scratch=load64(p+672);
+    gui__zero(p,704);store64(p+656,dispatch);store64(p+672,shader_scratch);
+    store64(p,st);store64(p+24,ctx);store64(p+48,generation);
+    store64(p+56,width);store64(p+64,height);store64(p+72,width);store64(p+80,height);
+    store64(p+648,2);store64(p+664,0);
+    let handle=gui__handle(p);gui__gl_current=handle;gui_error=0;
+    return handle;
+}
 fn gui_gl_current(window) {
     let p=gui__record(window);if !p {return 0;}
     if !load64(p+24) {return gui__fail("Window has no OpenGL context");}
+    if load64(p+648)==2 {
+        let st=load64(p);
+        if ffi_call_i32(load64(st+48),load64(st+16),load64(st+24),load64(st+24),load64(st+32),0,0)!=1 {
+            return gui__fail("Headless EGL makeCurrent failed");
+        }
+        gui__gl_current=window;return 1;
+    }
     if gui__int("SDL_GL_MakeCurrent",load64(p),load64(p+24),0,0,0,0)<0 {return gui__sdl_error();}gui__gl_current=window;return 1;
 }
 fn gui_gl_proc(window,name) {
     if !name {return gui__fail("OpenGL symbol name is null");}if !gui_gl_current(window) {return 0;}
-    let p=gui__call("SDL_GL_GetProcAddress",name,0,0,0,0,0);
-    if !p {gui__sdl_error();}return p;
+    let p=gui__record(window);
+    if p && load64(p+648)==2 {
+        let st=load64(p);
+        let sym=ffi_symbol(load64(st+8),name);
+        if !sym {sym=ffi_call(load64(st+40),name,0,0,0,0,0);}
+        if !sym {return gui__fail(name);}
+        return sym;
+    }
+    let fn_ptr=gui__call("SDL_GL_GetProcAddress",name,0,0,0,0,0);
+    if !fn_ptr {gui__sdl_error();}return fn_ptr;
 }
 fn gui_gl_swap_interval(window,interval) {
     if interval< -1 || interval>1 {return gui__fail("Invalid OpenGL swap interval");}if !gui_gl_current(window) {return 0;}
+    let p=gui__record(window);if p && load64(p+648)==2 {return 1;}
     if gui__int("SDL_GL_SetSwapInterval",interval,0,0,0,0,0)<0 {return gui__sdl_error();}return 1;
 }
 fn gui_gl_swap(window) {
     if !gui_gl_current(window) {return 0;}let p=gui__record(window);
+    if load64(p+648)==2 {gui_gl_call(window,"glFinish",0,0,0,0,0,0);return 1;}
     gui__call("SDL_GL_SwapWindow",load64(p),0,0,0,0,0);return 1;
 }
 // Cache belongs to the live window generation. Names are copied, so callers may

@@ -54,6 +54,17 @@ fn render_open_msaa(title,width,height,flags,samples) {
 fn render_open(title,width,height,flags) {
     return render_open_msaa(title,width,height,flags,4);
 }
+fn render_open_headless(width,height,samples) {
+    if samples<0 || samples>16 {return gui__fail("Invalid MSAA sample count");}
+    let w=gui_gl_open_headless(width,height,4,5);if !w {return 0;}
+    let d=render_attach(w);if !d {gui_close(w);return 0;}
+    store64(d+40,1);
+    if samples>1 && !load64(d+64) {
+        store64(d+72,samples);
+        render_gl(d,"glEnable",0x809d,0,0,0,0,0);
+    }
+    return d;
+}
 fn render_live(d) {
     if !d || load64(d+8) {return gui__fail("Renderer is closed");}
     let w=load64(d);if !gui__record(w) {return 0;}

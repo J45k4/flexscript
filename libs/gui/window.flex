@@ -87,6 +87,7 @@ fn gui__by_id(id) {
     let i=0;while i<32 {let p=gui__records+i*704;if load64(p) && load64(p+32)==id {return p;}i=i+1;}return 0;
 }
 fn gui__dimensions(p) {
+    if load64(p+648)==2 {return 1;}
     if gui__native{return gn_dimensions(p);}
     gui__zero(gui__scratch,16);
     gui__call("SDL_GetWindowSize",load64(p),gui__scratch,gui__scratch+4,0,0,0);
@@ -124,6 +125,7 @@ fn gui_close(window) {
     let p=gui__record(window);if !p {return 0;}
     if gui__clipboard_window==window{gui_clipboard_cancel(gui__clipboard_id);}
     if gui__ime_window==window{gui_text_focus(window,0);gui__ime_clear();gui__ime_window=0;}
+    if load64(p+648)==2 {return gui__egl_close(p,window);}
     if gui__native{return gn_close(p);}
     gd_release(p);
     if gui__relative==window {gui__int("SDL_SetRelativeMouseMode",0,0,0,0,0,0);gui__relative=0;}
@@ -138,6 +140,7 @@ fn gui_quit() {
     let i=0;while gui__records && i<32 {let p=gui__records+i*704;if load64(p) {gui_close(gui__handle(p));}i=i+1;}
     if gui__native{gn_quit();gui__initialized=0;return 0;}
     gd_stop();
+    if !gui__sdl {gui__initialized=0;return 0;}
     if gui__initialized {gui__call("SDL_QuitSubSystem",32,0,0,0,0,0);gui__initialized=0;}return 0;
 }
 fn gui_width(window) {let p=gui__record(window);if !p {return 0;}gui__dimensions(p);return load64(p+56);}
@@ -145,9 +148,10 @@ fn gui_height(window) {let p=gui__record(window);if !p {return 0;}gui__dimension
 fn gui_pixel_width(window) {let p=gui__record(window);if !p {return 0;}gui__dimensions(p);return load64(p+72);}
 fn gui_pixel_height(window) {let p=gui__record(window);if !p {return 0;}gui__dimensions(p);return load64(p+80);}
 // Density in thousandths, independent of pixel rounding at odd window sizes.
-fn gui_scale(window){let p=gui__record(window);if !p{return 0;}if gui__native{return ws_scale(load64(p))*1000/120;}gui__dimensions(p);let w=load64(p+56);let h=load64(p+64);if w<1{w=1;}if h<1{h=1;}let x=load64(p+72)*1000/w;let y=load64(p+80)*1000/h;if y>x{return y;}return x;}
+fn gui_scale(window){let p=gui__record(window);if !p{return 0;}if load64(p+648)==2{return 1000;}if gui__native{return ws_scale(load64(p))*1000/120;}gui__dimensions(p);let w=load64(p+56);let h=load64(p+64);if w<1{w=1;}if h<1{h=1;}let x=load64(p+72)*1000/w;let y=load64(p+80)*1000/h;if y>x{return y;}return x;}
 fn gui_title(window,title) {
     let p=gui__record(window);if !p || !title {return gui__fail("Invalid window or title");}
+    if load64(p+648)==2 {return 1;}
     if gui__native{if !wt_title(load64(p),title){return gui__fail(wl_error);}return wt_flush(load64(p));}
     gui__call("SDL_SetWindowTitle",load64(p),title,0,0,0,0);return 1;
 }
@@ -159,6 +163,7 @@ fn gui_resize(window,width,height) {
 }
 fn gui_show(window,visible) {
     let p=gui__record(window);if !p {return 0;}
+    if load64(p+648)==2 {return 1;}
     if gui__native{return gn_show(p,visible);}
     if !visible && load64(p+696){wpd_cancel(load64(p+696));gd_frame_cancel(load64(p+696));}if visible {gui__call("SDL_ShowWindow",load64(p),0,0,0,0,0);}else {gui__call("SDL_HideWindow",load64(p),0,0,0,0,0);}if load64(p+696){gd_refresh(p,load64(p+696));}return 1;
 }
@@ -192,7 +197,7 @@ fn gui_text_input(enabled) {
     if gui__native{gn_text_enabled=enabled!=0;let p=gui__records;if p && load64(p){let c=load64(p);wm_enable(c,load64(load64(c+192)+256),enabled);}return 1;}
     if enabled {gui__call("SDL_StartTextInput",0,0,0,0,0,0);}else {gui__call("SDL_StopTextInput",0,0,0,0,0,0);}return 1;
 }
-fn gui_ticks() {if !gui_init() {return 0;}if gui__native{return gui_monotonic_ns()/1000000;}return gui__call("SDL_GetTicks64",0,0,0,0,0,0);}
+fn gui_ticks() {if !gui__sdl && !gui__native {return gui_monotonic_ns()/1000000;}if !gui_init() {return 0;}if gui__native{return gui_monotonic_ns()/1000000;}return gui__call("SDL_GetTicks64",0,0,0,0,0,0);}
 fn gui_delay(ms) {
     if ms<0 || ms>0xffffffff {return gui__fail("Invalid delay");}if !gui_init() {return 0;}
     if gui__native{store64(gui__scratch,ms/1000);store64(gui__scratch+8,(ms%1000)*1000000);syscall(35,gui__scratch,0,0,0,0,0);return 1;}

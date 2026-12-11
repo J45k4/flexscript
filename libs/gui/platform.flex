@@ -12,13 +12,15 @@ global gui__event_read=0;
 global gui__event_write=0;
 global gui__diagnostics=0;
 fn gui_pointer_capture(window,enabled){
-    if !gui__record(window){return 0;}
+    let p=gui__record(window);if !p{return 0;}
+    if load64(p+648)==2{return 1;}
     if gui__native{return 1;} // wl_pointer button grabs are implicit.
     if gui__int("SDL_CaptureMouse",enabled!=0,0,0,0,0,0)<0{return gui__sdl_error();}return 1;
 }
 fn gui_cursor(window,kind){
-    if !gui__record(window){return 0;}
-    if gui__native{let p=gui__record(window);let c=load64(p);return wn_set(c,load64(c+192),kind);}
+    let p=gui__record(window);if !p{return 0;}
+    if load64(p+648)==2{return 1;}
+    if gui__native{return wn_set(load64(p),load64(load64(p)+192),kind);}
     if kind!=GUI_CURSOR_DEFAULT && kind!=GUI_CURSOR_SIZE_HORIZONTAL && kind!=GUI_CURSOR_SIZE_VERTICAL{return gui__fail("Unknown GUI cursor");}
     let cursor=0;if kind==GUI_CURSOR_SIZE_HORIZONTAL{
         if !gui__resize_cursor{gui__resize_cursor=gui__call("SDL_CreateSystemCursor",7,0,0,0,0,0);}cursor=gui__resize_cursor;
@@ -63,7 +65,7 @@ fn gui__event_pop(event){
     }if kind==GUI_IME{gui__ime_active=load64(event+16);}return 1;
 }
 fn gui_backend_name(){if gui__native{return "wayland";}return "sdl2";}
-fn gui_video_driver(){if gui__native{return "wayland";}return gui__call("SDL_GetCurrentVideoDriver",0,0,0,0,0,0);}
+fn gui_video_driver(){if gui__native{return "wayland";}if !gui__sdl{return "egl-headless";}return gui__call("SDL_GetCurrentVideoDriver",0,0,0,0,0,0);}
 fn gui_renderer_info(window){
     let p=gui__canvas(window);if !p{return 0;}if !gui__diagnostics{gui__diagnostics=alloc(96);}
     if gui__native{gui__zero(gui__diagnostics,96);store64(gui__diagnostics,gr_gl(load64(p+8),46,0x1f01,0,0,0,0,0));gui__put32(gui__diagnostics+8,10);return gui__diagnostics;}
