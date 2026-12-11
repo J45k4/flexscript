@@ -9,7 +9,8 @@ shader vertex {
         cam_fwd: vec4f,
         axis: vec4f,
         pivot: vec4f,
-        sel_mode: vec4i
+        sel_mode: vec4i,
+        clip_plane: vec4f
     }
     input position: vec3f location(0)
     input vertexColor: vec4f location(1)
@@ -62,6 +63,8 @@ shader vertex {
         if lo == 2 { cz = cz - 0.00025 * cw }
         if lo == 3 { cz = cz - 0.00002 * cw }
         if lo == 6 { cz = cz - 0.0003 * cw }
+        if lo == 7 { cz = cz - 0.00005 * cw }
+        if lo == 8 { cz = cz - 0.00010 * cw }
         cz = cz * block.cam_right.w + cw * block.cam_up.w
         pos = vec4f(cx, cy, cz, cw)
         if lo == 5 {

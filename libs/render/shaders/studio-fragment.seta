@@ -9,7 +9,8 @@ shader fragment {
         cam_fwd: vec4f,
         axis: vec4f,
         pivot: vec4f,
-        sel_mode: vec4i
+        sel_mode: vec4i,
+        clip_plane: vec4f
     }
     input world: vec3f location(0)
     input vNormal: vec3f location(1)
@@ -54,6 +55,31 @@ shader fragment {
             if d > 0.5 or d < 0.32 { discard }
             color = vec4f(ink.rgb, 0.95)
             return
+        }
+        if lo == 7 {
+            let s: f32 = dot(world, vNormal)
+            let phase: f32 = s - floor(s)
+            let baseCap: vec3f = ink.rgb
+            let lum: f32 = baseCap.x * 0.299 + baseCap.y * 0.587 + baseCap.z * 0.114
+            if phase < 0.24 {
+                if lum < 0.20 {
+                    color = vec4f(0.62, 0.65, 0.69, 1.0)
+                } else {
+                    color = vec4f(baseCap * 0.34, 1.0)
+                }
+            } else {
+                color = vec4f(clamp(baseCap * 0.92 + vec3f(0.06, 0.06, 0.06), vec3f(0.0), vec3f(1.0)), 1.0)
+            }
+            return
+        }
+        if lo == 8 {
+            color = vec4f(ink.rgb, 1.0)
+            return
+        }
+        if dot(block.clip_plane.xyz, block.clip_plane.xyz) > 0.5 {
+            if dot(world, block.clip_plane.xyz) - block.clip_plane.w > 0.0 {
+                discard
+            }
         }
         let n: vec3f = vec3f(0.0, 0.0, 1.0)
         if dot(vNormal, vNormal) > 0.01 {
