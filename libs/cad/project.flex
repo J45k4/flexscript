@@ -259,7 +259,7 @@ fn pc_profile_feature(nodes,feature,bodies,sources) {
         }else if reverse {start=low;depth=-low;}else {depth=high;}
         if depth<=0 {return cg_fail("Target is unreachable in the extrusion direction");}
     }
-    if depth<10000 || cg_abs(start)>500000000 || cg_abs(start+depth)>500000000 {
+    if depth<10000 || cg_abs(start)>5000000000 || cg_abs(start+depth)>5000000000 {
         return cg_fail("Extrusion extent exceeds geometry limits");
     }
     let solid=pc_prism(load64(cg_at(region,0)),frame,start,depth);let i=1;

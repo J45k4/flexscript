@@ -45,7 +45,7 @@ fn pc_seed_normal(curve,line,end) {
     if f64_lt(along,0) {ux=f64_math_neg(ux);uy=f64_math_neg(uy);}
     let actual=load64(frame);let len=f64_from_i64(length);
     let x=load64(actual)+f64_to_i64_round(f64_mul(len,ux));let y=load64(actual+8)+f64_to_i64_round(f64_mul(len,uy));
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return cg_fail("Normal line exceeds its coordinate range");}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return cg_fail("Normal line exceeds its coordinate range");}
     return po_position(foot,actual,1) && po_position(tip,cg_v(x,y,0),1);
 }
 

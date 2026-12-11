@@ -10,7 +10,7 @@ fn csp_line_limit_axis(x,y,span,position,offset,last,apply,row) {
     csm_gradient(row,position,1000000,offset);
     if last {csm_gradient(row,span,-1000000,offset);}
     let peak=csm_normalize_gradient(row);if !peak {return 0;}
-    return csm_displace(row,x,y,error*1000000/peak,500000000);
+    return csm_displace(row,x,y,error*1000000/peak,5000000000);
 }
 
 fn csp_line_project(item,x,y,apply,row,state) {
@@ -25,5 +25,5 @@ fn csp_line_project(item,x,y,apply,row,state) {
     let error=load64(state+32);
     if cg_abs(error)<=20 {return 1;}
     if !apply {return 0;}
-    return cslc_step(item,x,y,row,state,error,500000000);
+    return cslc_step(item,x,y,row,state,error,5000000000);
 }

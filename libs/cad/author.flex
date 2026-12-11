@@ -33,7 +33,7 @@ fn cad_project_add_primitive(project,sketch_id,kind,a,b) {
     if point {if !a {return cg_fail("Select a sketch point");}b=a;}
     if !a || !b {return cg_fail("Select two sketch points");}
     let k=0;while k<16 {
-        if load64(a+k)< -500000000 || load64(a+k)>500000000 || load64(b+k)< -500000000 || load64(b+k)>500000000 {return cg_fail("Sketch point exceeds coordinate range");}
+        if load64(a+k)< -5000000000 || load64(a+k)>5000000000 || load64(b+k)< -5000000000 || load64(b+k)>5000000000 {return cg_fail("Sketch point exceeds coordinate range");}
         k=k+8;
     }
     let index=pc_free_index(nodes,"native-entity-");let id=m_cat("native-entity-",m_int(index));
@@ -82,7 +82,7 @@ fn pc_arc_through(id,a,through,b) {
     let cx=f64_div(f64_sub(f64_mul(vy,uu),f64_mul(uy,vv)),divisor);
     let cy=f64_div(f64_sub(f64_mul(ux,vv),f64_mul(vx,uu)),divisor);
     let radius=f64_sqrt(f64_add(f64_mul(cx,cx),f64_mul(cy,cy)));
-    if f64_lt(f64_from_i64(500000000),radius) {return cg_fail("Arc radius exceeds coordinate range");}
+    if f64_lt(f64_from_i64(5000000000),radius) {return cg_fail("Arc radius exceeds coordinate range");}
     let center=cg_v(load64(a)+f64_to_i64_round(cx),load64(a+8)+f64_to_i64_round(cy),0);
     let start=f64_atan2(f64_sub(0,cy),f64_sub(0,cx));let end=f64_atan2(f64_sub(vy,cy),f64_sub(vx,cx));
     let sweep=f64_sub(end,start);let tau=0x401921fb54442d18;
@@ -187,7 +187,7 @@ fn cad_project_add_curve(project,sketch_id,kind,points) {
     let id=m_cat("native-entity-",m_int(pc_free_index(nodes,"native-entity-")));let entity=j_object();
     cg_j_text(entity,"id",id);cg_j_text(entity,"sketchId",sketch_id);
     let coords=j_array();let i=0;while i<count {
-        let p=cg_at(points,i);if cg_abs(load64(p))>500000000 || cg_abs(load64(p+8))>500000000 {return cg_fail("Sketch point exceeds coordinate range");}
+        let p=cg_at(points,i);if cg_abs(load64(p))>5000000000 || cg_abs(load64(p+8))>5000000000 {return cg_fail("Sketch point exceeds coordinate range");}
         j_add(coords,0,pc_json_point(p));i=i+1;
     }
     let picks=pc_profile_tool_count(kind);
@@ -218,7 +218,7 @@ fn cad_project_add_extrusion(project,sketch_id,profile,depth,operation) {
 }
 fn cad_project_add_extrusion_options(project,sketch_id,profile,depth,operation,end,flip,target_id) {
     cg_begin();
-    if profile<1 || depth<=0 || depth>500000000 {return cg_fail("Invalid extrusion profile or depth");}
+    if profile<1 || depth<=0 || depth>5000000000 {return cg_fail("Invalid extrusion profile or depth");}
     if !pc_extrusion_options_valid(operation,end,flip,target_id) {return 0;}
     return pc_add_profile_feature(project,sketch_id,profile,operation,depth,0,cg_v(end,flip,target_id));
 }
@@ -268,7 +268,7 @@ fn cad_project_add_loft(project,first,first_profile,second,second_profile,op) {
 fn cad_project_add_edge_finish(project,kind,size,references) {
     cg_begin();
     if !m_eq(kind,"fillet") && !m_eq(kind,"chamfer") {return cg_fail("Choose chamfer or fillet");}
-    if size<=0 || size>500000000 || !pc_first(references) {return cg_fail("Choose a positive size and at least one edge");}
+    if size<=0 || size>5000000000 || !pc_first(references) {return cg_fail("Choose a positive size and at least one edge");}
     let result=j_parse(j_encode(project));let nodes=pc_nodes(cad_project_part(result));
     let index=pc_free_index(nodes,"native-edge-finish-");let node=j_object();
     cg_j_text(node,"id",m_cat("native-edge-finish-",m_int(index)));cg_j_text(node,"type","edgeFinish");
@@ -545,7 +545,7 @@ fn cad_project_insert_instance(project,part_id) {
         x=pc_bodies_x_limit(existing,1)-pc_bodies_x_limit(bodies,0)+10000000;
     }
     if cg_error {return 0;}
-    if cg_abs(x)>500000000 {return cg_fail("Instance placement exceeds +/-500 mm");}
+    if cg_abs(x)>5000000000 {return cg_fail("Instance placement exceeds +/-5000 mm");}
     let number=1;let row=pc_first(instances);
     while row {
         if m_eq(j_string(row,"partId"),part_id) {number=number+1;}row=load64(row+24);

@@ -242,8 +242,8 @@ fn pca_boundaries(nodes,sketch,node,data,clicked,extend) {
 
 fn pca_edit(project,sketch_id,curve_id,click,tolerance,extend) {
     cg_begin();
-    if !click || tolerance<1 || tolerance>500000000 || cg_abs(load64(click))>500000000
-        || cg_abs(load64(click+8))>500000000 {return cg_fail("Choose a point on a circular curve");}
+    if !click || tolerance<1 || tolerance>5000000000 || cg_abs(load64(click))>5000000000
+        || cg_abs(load64(click+8))>5000000000 {return cg_fail("Choose a point on a circular curve");}
     let revised=cad_project_rebuild_projections(project);if !revised {return 0;}
     if revised==project {revised=j_parse(j_encode(project));}
     let part=cad_project_part(revised);let nodes=pc_nodes(part);let sketch=pc_find(nodes,sketch_id);

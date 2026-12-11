@@ -72,7 +72,7 @@ fn ca_held(value) {
             if cg_abs(n)>1000010 {return cg_fail("Held rotation coefficients exceed the rigid range");}
             store64(matrix+(axis*3+column)*8,n);column=column+1;cell=load64(cell+24);
         }
-        // A nested frame can lie outside the solid's +/-500 mm world envelope.
+        // A nested frame can lie outside the solid's +/-5000 mm world envelope.
         // Bound translations so 32 composed frames stay within 64-bit products.
         store64(matrix+72+axis*8,cg_number_bounded(cell,150000));axis=axis+1;row=load64(row+24);
     }
@@ -386,7 +386,7 @@ fn ca_place(shape,t) {
         let vertices=cg_array();let old=load64(cg_at(shape,i));let j=0;
         while j<cg_count(old) && !cg_error {
             let v=ca_point(t,cg_at(old,j));let k=0;
-            while k<3 {if cg_abs(load64(v+k*8))>500000000 {cg_fail("Assembly pose exceeds +/-500 mm");}k=k+1;}
+            while k<3 {if cg_abs(load64(v+k*8))>5000000000 {cg_fail("Assembly pose exceeds +/-5000 mm");}k=k+1;}
             cg_push(vertices,v);j=j+1;
         }
         // Preserve convex polygon faces for BSP checks. Tessellation happens

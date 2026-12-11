@@ -15,14 +15,14 @@ fn pc_reference_frame(plane) {
     if m_eq(plane,"YZ") {return pc_frame(origin,y,z,x,0);}
     return cg_fail("Unknown reference plane");
 }
-fn pc_world(frame,x,y,z) {return pc_frame_point(frame,x,y,z,500000000);}
+fn pc_world(frame,x,y,z) {return pc_frame_point(frame,x,y,z,5000000000);}
 fn pc_frame_point(frame,x,y,z,limit) {
     let origin=load64(frame);let u=load64(frame+8);let v=load64(frame+16);let n=load64(frame+24);
     let result=m_take(24);let k=0;
     while k<24 {
         let coord=load64(origin+k)+(x*load64(u+k)+y*load64(v+k)+z*load64(n+k))/1000000000;
         if cg_abs(coord)>limit {
-            if limit==500000000 {cg_fail("Extruded coordinates exceed +/-500 mm");}
+            if limit==5000000000 {cg_fail("Extruded coordinates exceed +/-5000 mm");}
             else {cg_fail("Edge finish cutter exceeds the supported range");}
         }
         store64(result+k,coord);k=k+8;

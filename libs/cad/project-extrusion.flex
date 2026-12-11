@@ -96,7 +96,7 @@ fn pc_extrusion_validation_tree(project,id) {
 }
 fn cad_project_set_extrusion_options(project,feature_id,depth,operation,end,flip,target_id) {
     cg_begin();
-    if depth<=0 || depth>500000000 {return cg_fail("Extrusion depth must be positive and at most 500 mm");}
+    if depth<=0 || depth>5000000000 {return cg_fail("Extrusion depth must be positive and at most 5000 mm");}
     if !pc_extrusion_options_valid(operation,end,flip,target_id) {return 0;}
     let nodes=pc_nodes(cad_project_part(project));let before=pc_find(nodes,feature_id);
     if !m_eq(j_string(before,"type"),"extrude") {return cg_fail("Select an extrusion");}

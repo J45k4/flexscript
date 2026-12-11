@@ -151,8 +151,8 @@ fn ple_apply(project,edited,part,sketch,line,left,right,extend) {
 
 fn ple_line_edit(project,sketch_id,line_id,click,tolerance,extend) {
     cg_begin();
-    if !click || tolerance<1 || tolerance>500000000 || cg_abs(load64(click))>500000000
-        || cg_abs(load64(click+8))>500000000 {return cg_fail("Choose a point on a sketch line");}
+    if !click || tolerance<1 || tolerance>5000000000 || cg_abs(load64(click))>5000000000
+        || cg_abs(load64(click+8))>5000000000 {return cg_fail("Choose a point on a sketch line");}
     let edited=cad_project_rebuild_projections(project);if !edited {return 0;}
     if edited==project {edited=j_parse(j_encode(project));}
     let part=cad_project_part(edited);let nodes=pc_nodes(part);
@@ -196,7 +196,7 @@ fn ple_line_edit(project,sketch_id,line_id,click,tolerance,extend) {
     if extend {
         if !nearest {return cg_fail("No boundary found beyond this endpoint");}
         let end=ple_at(a,b,nearest);
-        if cg_abs(load64(end))>500000000 || cg_abs(load64(end+8))>500000000 {return cg_fail("Extended endpoint exceeds the sketch coordinate range");}
+        if cg_abs(load64(end))>5000000000 || cg_abs(load64(end+8))>5000000000 {return cg_fail("Extended endpoint exceeds the sketch coordinate range");}
         if from_start {right=end;}else {left=end;}
     }else {
         if lower {left=ple_at(a,b,lower);if pc_line_span(a,left)<=10 {left=0;}}

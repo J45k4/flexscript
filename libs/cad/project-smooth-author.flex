@@ -36,7 +36,7 @@ fn ps_tangent_arc(id,frame,target) {
     let small=f64_div(f64_sqrt(squared),f64_from_i64(1000000));if f64_lt(small,f64_from_i64(1)) {small=f64_from_i64(1);}
     if !squared || !f64_lt(small,f64_magnitude(projection)) {return cg_fail("Choose an endpoint away from the tangent line");}
     let offset=f64_div(squared,f64_add(projection,projection));let radius=f64_magnitude(offset);
-    if f64_lt(f64_from_i64(500000000),radius) {return cg_fail("Arc radius exceeds coordinate range");}
+    if f64_lt(f64_from_i64(5000000000),radius) {return cg_fail("Arc radius exceeds coordinate range");}
     let cx=f64_mul(nx,offset);let cy=f64_mul(ny,offset);let a=f64_atan2(f64_sub(0,cy),f64_sub(0,cx));
     let b=f64_atan2(f64_sub(dy,cy),f64_sub(dx,cx));let sweep=f64_sub(b,a);
     if f64_lt(0,offset) && f64_lt(sweep,0) {sweep=f64_add(sweep,0x401921fb54442d18);}
@@ -127,11 +127,11 @@ fn ps_move_arc(node,end,target) {
     if pc_elliptic_arc(node) {
         let width=f64_to_i64_round(f64_mul(f64_from_i64(pc_pose_number(j_get(arc,"width"))),scale));
         let height=f64_to_i64_round(f64_mul(f64_from_i64(pc_pose_number(j_get(arc,"height"))),scale));
-        if cg_error || width<2 || height<2 || width>500000000 || height>500000000 {return cg_fail("Elliptic arc axes exceed range");}
+        if cg_error || width<2 || height<2 || width>5000000000 || height>5000000000 {return cg_fail("Elliptic arc axes exceed range");}
         cg_j_set(arc,"width",cg_json_number(width));cg_j_set(arc,"height",cg_json_number(height));
     }else {
         let radius=f64_mul(f64_from_i64(pc_pose_number(j_get(arc,"radius"))),scale);
-        if f64_lt(f64_from_i64(500000000),radius) {return cg_fail("Arc radius exceeds coordinate range");}
+        if f64_lt(f64_from_i64(5000000000),radius) {return cg_fail("Arc radius exceeds coordinate range");}
         cg_j_set(arc,"radius",cg_json_number(f64_to_i64_round(radius)));
     }
     return ps_transform(node,fixed,fixed,c,s);
@@ -145,7 +145,7 @@ fn ps_translate_normal_seed(source,line,end) {
     if f64_lt(f64_from_i64(length/1000000+1),f64_magnitude(along)) {return 1;}
     let contact=load64(frame);
     let x=load64(b)+load64(contact)-load64(a);let y=load64(b+8)+load64(contact+8)-load64(a+8);
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return 1;}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return 1;}
     return po_position(foot,contact,1) && po_position(tip,cg_v(x,y,0),1);
 }
 fn ps_seed_spline_normals(nodes,sketch,source,records) {

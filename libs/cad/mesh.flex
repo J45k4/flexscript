@@ -90,11 +90,27 @@ fn cg_edge_query_prepared(node,query) {
     if x>=load64(query) && x<=load64(query+24) && y>=load64(query+8) && y<=load64(query+32)
         && z>=load64(query+16) && z<=load64(query+40) {
         let d=cg_sub(v,load64(query+48));let delta=load64(query+56);
-        let dot=load64(d)*load64(delta)+load64(d+8)*load64(delta+8)+load64(d+16)*load64(delta+16);
-        if dot>0 && dot<load64(query+64) {
-            let cross=cg_cross(delta,d);let tolerance=load64(query+72);
-            if cg_abs(load64(cross))<=tolerance && cg_abs(load64(cross+8))<=tolerance && cg_abs(load64(cross+16))<=tolerance {
-                let item=m_take(16);store64(item,dot);store64(item+8,v);cg_push(load64(query+80),item);
+        let dx=load64(d);let dy=load64(d+8);let dz=load64(d+16);
+        let lx=load64(delta);let ly=load64(delta+8);let lz=load64(delta+16);
+        if cg_abs(dx)>1000000000 || cg_abs(dy)>1000000000 || cg_abs(dz)>1000000000
+            || cg_abs(lx)>1000000000 || cg_abs(ly)>1000000000 || cg_abs(lz)>1000000000 {
+            let dot_f=f64_add(f64_mul(f64_from_i64(dx),f64_from_i64(lx)),
+                      f64_add(f64_mul(f64_from_i64(dy),f64_from_i64(ly)),
+                              f64_mul(f64_from_i64(dz),f64_from_i64(lz))));
+            let len_f=f64_from_i64(load64(query+64));
+            if f64_gt(dot_f,f64_from_i64(0)) && f64_lt(dot_f,len_f) {
+                let cross=cg_cross(delta,d);let tol_f=f64_from_i64(load64(query+72));
+                if !f64_gt(f64_from_i64(cg_abs(load64(cross))),tol_f) && !f64_gt(f64_from_i64(cg_abs(load64(cross+8))),tol_f) && !f64_gt(f64_from_i64(cg_abs(load64(cross+16))),tol_f) {
+                    let item=m_take(16);store64(item,f64_to_i64_round(dot_f));store64(item+8,v);cg_push(load64(query+80),item);
+                }
+            }
+        }else {
+            let dot=dx*lx+dy*ly+dz*lz;
+            if dot>0 && dot<load64(query+64) {
+                let cross=cg_cross(delta,d);let tolerance=load64(query+72);
+                if cg_abs(load64(cross))<=tolerance && cg_abs(load64(cross+8))<=tolerance && cg_abs(load64(cross+16))<=tolerance {
+                    let item=m_take(16);store64(item,dot);store64(item+8,v);cg_push(load64(query+80),item);
+                }
             }
         }
     }

@@ -97,7 +97,7 @@ fn si_compact(n) {
 fn si_position(file,ref,places) {
     let point=si_mm(file,ref,places);if !point {return 0;}
     let k=0;while k<24 {
-        let mm=load64(point+k);if f64_magnitude(mm)>f64_from_i64(500) {return cg_fail("STEP coordinates exceed 500 mm");}
+        let mm=load64(point+k);if f64_magnitude(mm)>f64_from_i64(5000) {return cg_fail("STEP coordinates exceed 5000 mm");}
         store64(point+k,si_round(f64_mul(mm,f64_from_i64(1000000))));k=k+8;
     }return point;
 }

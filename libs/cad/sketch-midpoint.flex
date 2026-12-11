@@ -7,7 +7,7 @@ fn csm_midpoint_gradient(row,span,position,axis) {
 }
 
 fn csm_midpoint_step(row,x,y,axis,error) {
-    if csm_displace(row,x,y,error,500000000) {return 2;}
+    if csm_displace(row,x,y,error,5000000000) {return 2;}
     // Near the integer grid, simultaneous changes may all round to zero.
     // Move one root with the strongest coefficient to finish the correction.
     let roots=x;if axis {roots=y;}

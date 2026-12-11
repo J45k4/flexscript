@@ -172,7 +172,7 @@ fn pcv_bind(variables) {
 fn pcv_length(text,bindings) {
     let result=pcv_evaluate(text,1,bindings,0);if !result {return 0;}
     let value=load64(result);
-    if f64_lt(value,0) || f64_lt(f64_from_i64(500),value) {return cg_fail("Line length must be from 0.01 to 500 mm");}
+    if f64_lt(value,0) || f64_lt(f64_from_i64(5000),value) {return cg_fail("Line length must be from 0.01 to 5000 mm");}
     return f64_to_i64_round(f64_mul(value,f64_from_i64(1000000)));
 }
 // Called after successful parsing. A signed decimal or exponent literal

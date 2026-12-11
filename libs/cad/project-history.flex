@@ -20,7 +20,7 @@ fn cad_project_suppress_feature(project,id,suppressed) {
 // The web v4 chamfer stores optional d2. Zero selects the saved d1 default.
 fn cad_project_set_chamfer_distances(project,id,d1,d2) {
     cg_begin();
-    if d1<=0 || d1>500000000 || d2<0 || d2>500000000 {return cg_fail("Chamfer distances must be positive and at most 500 mm");}
+    if d1<=0 || d1>5000000000 || d2<0 || d2>5000000000 {return cg_fail("Chamfer distances must be positive and at most 5000 mm");}
     let result=j_parse(j_encode(project));let nodes=pc_nodes(cad_project_part(result));let row=pc_find(nodes,id);
     if !m_eq(j_string(row,"type"),"chamfer") {return cg_fail("Select a saved chamfer");}
     if !pc_chamfer_reference(nodes,row) {return 0;}

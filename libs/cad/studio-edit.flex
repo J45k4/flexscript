@@ -41,7 +41,7 @@ fn cad_studio_properties(project) {
 }
 fn cad_studio_set_property(project,index,value) {
     cg_begin();let copy=j_parse(j_encode(project));let entry=cg_at(cad_studio_properties(copy),index);
-    if !entry || value< -500000000 || value>500000000 {return cg_fail("Invalid PCAD property or value");}
+    if !entry || value< -5000000000 || value>5000000000 {return cg_fail("Invalid PCAD property or value");}
     let number=cg_json_number(value);let key=load64(entry+8);let slot=load64(entry+16);
     if key {cg_j_set(load64(entry),key,number);}
     else {store64(slot,j_kind(number));store64(slot+8,j_value(number));}
@@ -54,7 +54,7 @@ fn pcs_shell_copy(project,side,thickness) {
     if !m_eq(side,"x") && !m_eq(side,"-x") && !m_eq(side,"y") && !m_eq(side,"-y") && !m_eq(side,"z") && !m_eq(side,"-z") {
         return cg_fail("Choose the signed local X, Y or Z opening face");
     }
-    if thickness<10000 || thickness>500000000 {return cg_fail("Wall thickness must be from 0.01 to 500 mm");}
+    if thickness<10000 || thickness>5000000000 {return cg_fail("Wall thickness must be from 0.01 to 5000 mm");}
     return cad_project_open(j_encode(project));
 }
 

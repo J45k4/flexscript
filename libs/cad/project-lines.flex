@@ -401,7 +401,7 @@ fn pc_solve_lines_mode(lines,records,index,end,at,target,source,write) {
             let row=j_object();cg_j_text(row,"id",j_string(line,"id"));cg_j_set(row,"length",cg_json_number(length));
             let j=0;while j<2 {
                 let p=a;let field="p0";if j {p=b;field="p1";}
-                if cg_abs(load64(p))>500000000 || cg_abs(load64(p+8))>500000000 {return cg_fail("Solved endpoint exceeds coordinate range");}
+                if cg_abs(load64(p))>5000000000 || cg_abs(load64(p+8))>5000000000 {return cg_fail("Solved endpoint exceeds coordinate range");}
                 let xy=j_object();pc_line_write_xy(xy,p);j_add(row,field,xy);
                 if write {pc_line_write_xy(j_get(line,field),p);}j=j+1;
             }
@@ -1066,7 +1066,7 @@ fn pc_line_edit(project,sketch_id,id,end,at,length,text) {
             text=pcv_trim(text);length=pcv_length(text,pcv_bind(j_get(sketch,"variables")));if cg_error {return 0;}
             if pcv_plain(text) {text=0;}
         }
-        if length<10000 || length>500000000 {return cg_fail("Line length must be from 0.01 to 500 mm");}
+        if length<10000 || length>5000000000 {return cg_fail("Line length must be from 0.01 to 5000 mm");}
         let dimension=0;let owner=0;let used=j_object();let i=0;
         while i<cg_count(records) {
             let entry=cg_at(records,i);cg_j_int(used,load64(entry+8),1);let row=load64(entry);let kind=j_string(row,"type");
@@ -1239,7 +1239,7 @@ fn cad_project_edit_line_variable(project,sketch_id,previous,name,text) {
                     if pc_circular_arc(line) && !pc_mirror_arc_resize(nodes,records,line,j_string(rel,"type")) {return 0;}
                 }else {
                     let length=pcv_length(j_string(rel,"expression"),bindings);if cg_error {return 0;}
-                    if length<10000 {return cg_fail("Line length must be from 0.01 to 500 mm");}
+                    if length<10000 {return cg_fail("Line length must be from 0.01 to 5000 mm");}
                     if length!=pc_pose_number(j_get(rel,"value")) {
                         cg_j_set(rel,"value",cg_json_number(length));
                         if !pc_solve_lines(lines,affine,i,"p0",j_get(line,"p0"),0) || !ps_follow_driver(nodes,sketch,id) {return 0;}

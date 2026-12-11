@@ -143,8 +143,8 @@ fn cs_solve_arc_radius(edge,dimension,positions) {
         sagitta=chord2/(4*(radius+offset));
         if load64(dimension+8) {sagitta=radius+offset;}
     }
-    if sagitta<10000 || sagitta>500000000 {
-        return cg_fail(m_cat(label," (solved arc sagitta must have a magnitude of 0.01 to 500 mm)"));
+    if sagitta<10000 || sagitta>5000000000 {
+        return cg_fail(m_cat(label," (solved arc sagitta must have a magnitude of 0.01 to 5000 mm)"));
     }
     if load64(edge+16)<0 {sagitta=-sagitta;}
     store64(edge+16,sagitta);
@@ -251,7 +251,7 @@ fn cs_solve(sketch,report,parameters) {
     item=load64(names+16);i=1;
     while item && !cg_error {
         let a=cs_coordinate(x,i);let b=cs_coordinate(y,i);
-        if cg_abs(a)>500000000 || cg_abs(b)>500000000 {return cg_fail("Solved sketch points must stay within +/-500 mm");}
+        if cg_abs(a)>5000000000 || cg_abs(b)>5000000000 {return cg_fail("Solved sketch points must stay within +/-5000 mm");}
         cg_push(positions,cg_v(a,b,0));
         if load64(x+i*24)==i {freedom=freedom+1;}
         if load64(y+i*24)==i {freedom=freedom+1;}
@@ -336,7 +336,7 @@ fn cs_arc(ring,a,b,sagitta,depth) {
     if chord<10000 {return cg_fail("Arc endpoints must be at least 0.01 mm apart");}
     let x=(load64(a)+load64(b))/2-dy*sagitta/chord;
     let y=(load64(a+8)+load64(b+8))/2+dx*sagitta/chord;
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return cg_fail("Sketch arc exceeds +/-500 mm");}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return cg_fail("Sketch arc exceeds +/-5000 mm");}
     let midpoint=cg_v(x,y,0);let half=chord/2;
     let span=cg_sqrt(half*half+sagitta*sagitta);
     let inner=sagitta*span/(2*(span+half));

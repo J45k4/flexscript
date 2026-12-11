@@ -167,7 +167,7 @@ fn pc_edge_ray_candidate(edge,eye,ray,limit) {
 fn cad_project_pick_edge_in(project,eye,direction,tolerance,id) {
     cg_begin();
     let ray=pc_pick_direction(eye,direction);if !ray {return 0;}
-    if tolerance<=0 || tolerance>500000000 {return cg_fail("Invalid edge pick tolerance");}
+    if tolerance<=0 || tolerance>5000000000 {return cg_fail("Invalid edge pick tolerance");}
     let bodies=pc_visible_bodies(pc_part_bodies(cad_project_part(project)),id);
     let limit=(tolerance/1000)*(tolerance/1000);let depth=20000001;let best=0;let best_body=0;let i=0;
     while i<cg_count(bodies) && !cg_error {

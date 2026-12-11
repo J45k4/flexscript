@@ -63,7 +63,7 @@ fn csh_shell(body,node) {
     if thickness<10000 {return cg_fail("Shell wall thickness must be at least 0.01 mm");}
     let planes=cc_planes(body,"Shell");
     if cg_error {return 0;}
-    let lo=cg_v(500000000,500000000,500000000);let hi=cg_v(-500000000,-500000000,-500000000);
+    let lo=cg_v(5000000000,5000000000,5000000000);let hi=cg_v(-5000000000,-5000000000,-5000000000);
     if !cc_outer_bounds(body,planes,lo,hi,"Shell") {return 0;}
     let open=0;let i=0;
     while i<cg_count(planes) && !cg_error {

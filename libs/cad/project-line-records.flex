@@ -284,7 +284,7 @@ fn pc_check_reflection(nodes,sk,rel) {
 fn pc_distance_input(text,bindings,axis) {
     let q=pcv_evaluate(text,1,bindings,0);if !q {return 0;}
     let bits=load64(q);
-    if f64_lt(f64_from_i64(500),f64_magnitude(bits)) {return cg_fail("Distance exceeds 500 mm");}
+    if f64_lt(f64_from_i64(5000),f64_magnitude(bits)) {return cg_fail("Distance exceeds 5000 mm");}
     let n=f64_to_i64_round(f64_mul(bits,f64_from_i64(1000000)));
     if !axis && n<10000 {return cg_fail("Driving distance must be at least 0.01 mm");}return n;
 }

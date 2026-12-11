@@ -49,7 +49,7 @@ fn csm_constraint(row,edges,seen,pending,parameters,names,junctions,dimensions) 
         mode=9;if midpoint {mode=8;}
     }else if round_point {
         value=j_integer(row,"radius_nm");
-        if value<=0 || value>500000000 || j_kind(j_get(row,"radius_nm"))!=1 || load64(edge+16) || j_get(row,"parameter") {
+        if value<=0 || value>5000000000 || j_kind(j_get(row,"radius_nm"))!=1 || load64(edge+16) || j_get(row,"parameter") {
             return cg_fail(m_cat("Point on a circular curve needs a positive radius: ",id));
         }
         if arc_point {
@@ -80,7 +80,7 @@ fn csm_constraint(row,edges,seen,pending,parameters,names,junctions,dimensions) 
             other=cse_support_axes(rx,ry,radians);
         }else {
             value=j_integer(row,"signed_radius_nm");
-            if !value || value< -500000000 || value>500000000 || j_kind(j_get(row,"signed_radius_nm"))!=1 {
+            if !value || value< -5000000000 || value>5000000000 || j_kind(j_get(row,"signed_radius_nm"))!=1 {
                 return cg_fail(m_cat("Line/circle tangent needs a signed radius: ",id));
             }
         }

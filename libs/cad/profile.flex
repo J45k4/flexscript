@@ -13,7 +13,7 @@ global pc_circle_smooth_render=0;
 fn pc_oriented_point(origin,x,y,cosine,sine) {
     let px=load64(origin)+(x*cosine-y*sine)/1000000;
     let py=load64(origin+8)+(x*sine+y*cosine)/1000000;
-    if cg_abs(px)>500000000 || cg_abs(py)>500000000 {return cg_fail("Sketch exceeds coordinate range");}
+    if cg_abs(px)>5000000000 || cg_abs(py)>5000000000 {return cg_fail("Sketch exceeds coordinate range");}
     return cg_v(px,py,0);
 }
 fn pc_box_loop(center,rx,ry,rotation) {
@@ -401,7 +401,7 @@ fn cad_project_profile(nodes,sketch,feature) {
     }
     return cg_fail("Extrusion profile not found");
 }
-fn pc_prism(points,frame,start,depth) {return pc_prism_in_range(points,frame,start,depth,500000000);}
+fn pc_prism(points,frame,start,depth) {return pc_prism_in_range(points,frame,start,depth,5000000000);}
 fn pc_prism_in_range(points,frame,start,depth,limit) {
     return pc_prism_scaled(points,frame,start,depth,limit,1000000);
 }

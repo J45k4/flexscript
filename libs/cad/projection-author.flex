@@ -153,7 +153,7 @@ fn pc_projection_pick(context,point,tolerance) {
 
 fn cad_project_project_edge(project,sketch_id,point,tolerance) {
     cg_begin();
-    if !point || tolerance<=0 || cg_abs(load64(point))>500000000 || cg_abs(load64(point+8))>500000000 {
+    if !point || tolerance<=0 || cg_abs(load64(point))>5000000000 || cg_abs(load64(point+8))>5000000000 {
         return cg_fail("Pick a visible straight edge near the sketch");
     }
     let copied=pc_projection_editable_copy(project);if !copied {return 0;}

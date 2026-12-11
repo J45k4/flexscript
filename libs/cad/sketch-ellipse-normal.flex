@@ -10,7 +10,7 @@ fn csn_constraint(row,edge,names,pending) {
     let range=0;let radius=0;
     if m_eq(j_string(row,"type"),"line-circle-normal") {
         radius=j_integer(row,"radius_nm");
-        if radius<=0 || radius>500000000 || j_kind(j_get(row,"radius_nm"))!=1 || j_get(row,"parameter") {
+        if radius<=0 || radius>5000000000 || j_kind(j_get(row,"radius_nm"))!=1 || j_get(row,"parameter") {
             return cg_fail(m_cat("Normal to a circular curve needs a positive radius: ",id));
         }
     }else {range=cso_constraint_range(row,id);if !range {return 0;}}

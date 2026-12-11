@@ -183,7 +183,7 @@ fn cfa_point(frame,point,origin) {
     while i<3 {
         let value=(load64(u+i*8)*load64(point)+load64(v+i*8)*load64(point+8)
             +load64(n+i*8)*load64(point+16))/1000000000+load64(origin+i*8);
-        if cg_abs(value)>500000000 {return cg_fail("Transformed CAD coordinates exceed +/-500 mm");}
+        if cg_abs(value)>5000000000 {return cg_fail("Transformed CAD coordinates exceed +/-5000 mm");}
         store64(out+i*8,value);i=i+1;
     }
     return out;

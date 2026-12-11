@@ -107,8 +107,8 @@ fn cg_transform_point(point,offset,angles) {
     x=x+load64(offset);
     y=y+load64(offset+8);
     z=z+load64(offset+16);
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 || cg_abs(z)>500000000 {
-        cg_fail("Transformed CAD coordinates exceed +/-500 mm");
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 || cg_abs(z)>5000000000 {
+        cg_fail("Transformed CAD coordinates exceed +/-5000 mm");
     }
     return cg_v(x,y,z);
 }

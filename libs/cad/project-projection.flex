@@ -180,7 +180,7 @@ fn pc_projection_write_edge(relation,edge,reversed) {
 
 fn pc_projection_write_xy(point,position) {
     let x=load64(position);let y=load64(position+8);
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return cg_fail("Projected coordinates exceed +/-500 mm");}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return cg_fail("Projected coordinates exceed +/-5000 mm");}
     if !j_get(point,"x") || pc_pose_number(j_get(point,"x"))!=x {cg_j_set(point,"x",cg_json_number(x));}
     if !j_get(point,"y") || pc_pose_number(j_get(point,"y"))!=y {cg_j_set(point,"y",cg_json_number(y));}
     return !cg_error;
@@ -312,7 +312,7 @@ fn pc_refresh_sketch_projections(nodes,sketch,bodies,sources) {
 // Return the nearest projected line point within the supplied sketch-space tolerance.
 fn cad_sketch_snap_projected_edges(nodes,sketch,point,tolerance) {
     if !point || cg_abs(load64(point))>1000000000 || cg_abs(load64(point+8))>1000000000 {return 0;}
-    if tolerance<1 || tolerance>500000000 {return 0;}
+    if tolerance<1 || tolerance>5000000000 {return 0;}
     let nearest=tolerance*tolerance;let result=0;
     let relation=pc_first(j_get(sketch,"relations"));
     while relation {

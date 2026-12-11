@@ -56,7 +56,7 @@ fn cp_resolve(index,slot) {
     if expression {value=cp_expression(index,expression);}
     else {value=cg_number(literal);}
     if cg_error {return 0;}
-    if cg_abs(value)>500000000 {return cg_fail(m_cat("Parameter must resolve within +/-500 mm: ",id));}
+    if cg_abs(value)>5000000000 {return cg_fail(m_cat("Parameter must resolve within +/-5000 mm: ",id));}
     store64(slot+16,value);store64(slot+8,2);
     return value;
 }

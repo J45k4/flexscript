@@ -281,7 +281,7 @@ fn pf_solve(instances,world,links) {
             let pose=load64(row+24);let placed=pf_product(load64(group+16),pf_start(row),m_take(96));
             let k=0;while k<96 {
                 let value=f64_to_i64_round(f64_mul(load64(placed+k),f64_from_i64(1000000)));
-                if k>=72 && (value>500000000 || value< -500000000) {return cg_fail("Assembly pose exceeds +/-500 mm");}
+                if k>=72 && (value>5000000000 || value< -5000000000) {return cg_fail("Assembly pose exceeds +/-5000 mm");}
                 store64(pose+k,value);k=k+8;
             }
         }

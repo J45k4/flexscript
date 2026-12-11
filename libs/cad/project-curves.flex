@@ -26,7 +26,7 @@ fn pc_sampled_curve(row) {
     return m_eq(kind,"sketchArc") || m_eq(kind,"sketchSpline") || pc_elliptic_arc(row);
 }
 fn pc_curve_point(points,x,y) {
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return cg_fail("Sketch curve exceeds coordinate range");}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return cg_fail("Sketch curve exceeds coordinate range");}
     return cg_push(points,cg_v(x,y,0));
 }
 fn pc_ellipse_rotation(primitive) {

@@ -2,7 +2,7 @@ import "project-lines.flex";
 
 fn pc_tangent_shift(point,dx,dy) {
     let x=load64(point)+dx;let y=load64(point+8)+dy;
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return 0;}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return 0;}
     return cg_v(x,y,0);
 }
 

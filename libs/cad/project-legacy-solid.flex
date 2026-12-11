@@ -125,9 +125,9 @@ fn pc_legacy_extrusion_tool(features,nodes,steps,step,previous,sources,op) {
         let margin=(high-low)/1000000;if margin<10000 {margin=10000;}
         start=low-margin;depth=high-low+2*margin;
     }else if m_len(end) && !m_eq(end,"blind") {return cg_fail("Unknown legacy extrusion extent");}
-    let shape=pc_prism_scaled(outer,frame,start,depth,500000000,scale);let i=1;
+    let shape=pc_prism_scaled(outer,frame,start,depth,5000000000,scale);let i=1;
     while i<cg_count(region) && !cg_error {
-        let hole=pc_prism_scaled(load64(cg_at(region,i)),frame,start,depth,500000000,scale);
+        let hole=pc_prism_scaled(load64(cg_at(region,i)),frame,start,depth,5000000000,scale);
         shape=cg_boolean(shape,hole,"subtract");i=i+1;
     }
     if cg_error {return 0;}
@@ -175,8 +175,8 @@ fn pc_legacy_round_loft(bottom_radius,top_radius,height,segments,origin) {
     if bottom_radius<=0 || top_radius<=0 || height<=0 {return cg_fail("Loft radii and plane offset must be positive");}
     let x=load64(origin);let y=load64(origin+8);let z=load64(origin+16);
     let radius=bottom_radius;if top_radius>radius {radius=top_radius;}
-    if cg_abs(x)+radius>500000000 || cg_abs(y)+radius>500000000 || cg_abs(z)>500000000 || cg_abs(z+height)>500000000 {
-        return cg_fail("Loft coordinates exceed +/-500 mm");
+    if cg_abs(x)+radius>5000000000 || cg_abs(y)+radius>5000000000 || cg_abs(z)>5000000000 || cg_abs(z+height)>5000000000 {
+        return cg_fail("Loft coordinates exceed +/-5000 mm");
     }
     let bottom=cg_array();let top=cg_array();let i=0;
     let turn=f64_div(0x401921fb54442d18,f64_from_i64(segments));

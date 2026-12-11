@@ -72,7 +72,7 @@ fn pcd_box_size(index,slots,axis,parameters) {
         value=load64(size+axis*8);
     }
     if cg_error {return 0;}
-    if value<10000 || value>500000000 {return cg_fail("Evaluated box dimensions must be 0.01–500 mm");}
+    if value<10000 || value>5000000000 {return cg_fail("Evaluated box dimensions must be 0.01–5000 mm");}
     store64(slot+8,value);
     store64(slot,2);
     return value;
@@ -100,7 +100,7 @@ fn pcd_vector(index,authored,bindings,parameters) {
         let axis=pcd_axis(load64(binding+32));
         let value=pcd_bound_value(index,binding,parameters);
         if cg_error {return 0;}
-        if value< -500000000 || value>500000000 {return cg_fail("Evaluated datum coordinates must be within +/-500 mm");}
+        if value< -5000000000 || value>5000000000 {return cg_fail("Evaluated datum coordinates must be within +/-5000 mm");}
         store64(position+axis*8,value);
         binding=load64(binding+24);
     }

@@ -129,7 +129,7 @@ fn pm_near_body(body,eye,ray,radius) {
 fn pm_element_hit(project,eye,direction,visible,tolerance) {
     cg_begin();let item=cad_project_item(project);if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let ray=pc_pick_direction(eye,direction);if !ray {return 0;}
-    if tolerance<=0 || tolerance>500000000 {return cg_fail("Invalid mate pick tolerance");}
+    if tolerance<=0 || tolerance>5000000000 {return cg_fail("Invalid mate pick tolerance");}
     let bodies=pc_visible_bodies(pc_assembly_bodies(project,item),visible);if cg_error {return 0;}
     let surface=pc_visible_hit(bodies,eye,ray);let vertex=cg_v(0,0,0);let edge=cg_v(0,0,0);
     let et=tolerance/1000;let vt=tolerance*3/2000;let i=0;

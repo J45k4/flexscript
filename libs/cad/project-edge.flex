@@ -144,7 +144,7 @@ fn pc_edge_finish_shape(shape,edge,size,rounded) {
     let length=cg_sqrt(cg_distance2(a,b));let extension=length;if size>extension {extension=size;}
     extension=extension/1000;
     // The disposable cutter extends past the ends of the edge, including a
-    // model on the 500 mm boundary. Authored geometry keeps the document limit.
+    // model on the 5000 mm boundary. Authored geometry keeps the document limit.
     let tool=pc_prism_in_range(profile,pc_frame(a,n,y,axis,0),-extension,length+2*extension,1000000000);
     if cg_error {return 0;}
     let op="subtract";if sign<0 {op="union";}
@@ -608,7 +608,7 @@ fn pc_ce_bevel_convex(shape,chain,size,rounded) {
         let a=cg_v(0,n,cg_dot(n,p));let b=cg_v(0,m,cg_dot(m,p));
         if !rounded {
             let setback=size*sine/1000000000;
-            let pl=cet_slice_plane(a,b,500000000,500000000,setback,0);
+            let pl=cet_slice_plane(a,b,5000000000,5000000000,setback,0);
             out=cc_clip(out,load64(pl),load64(pl+8));
         }else {
             let s=1;

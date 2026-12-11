@@ -72,7 +72,7 @@ fn csy_project(item,x,y,apply,row,state) {
             valid=0;
             if apply {
                 let peak=csm_normalize_gradient(row);
-                if peak && csm_displace(row,x,y,error*1000000/peak,500000000) {moved=2;}
+                if peak && csm_displace(row,x,y,error*1000000/peak,5000000000) {moved=2;}
             }
         }
         midpoint=midpoint+1;

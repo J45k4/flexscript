@@ -17,7 +17,7 @@ fn ch_pair(row) {
 }
 
 fn ch_axial_bounds(body,axis) {
-    let lo=500000000;let hi=-500000000;
+    let lo=5000000000;let hi=-5000000000;
     let i=0;
     while i<cg_count(body) && !cg_error {
         let vertices=load64(cg_at(body,i));let j=0;
@@ -115,8 +115,8 @@ fn ch_hole(body,node,segments) {
     let copy=0;
     while copy<copies && !cg_error {
         let u=load64(center)+copy*load64(step);let v=load64(center+8)+copy*load64(step+8);
-        if cg_abs(u)+radius>500000000 || cg_abs(v)+radius>500000000 {
-            return cg_fail("The hole tool exceeds the +/-500 mm transverse bounds");
+        if cg_abs(u)+radius>5000000000 || cg_abs(v)+radius>5000000000 {
+            return cg_fail("The hole tool exceeds the +/-5000 mm transverse bounds");
         }
         let cutter=ch_cutter(cylinder,axis,u,v,bottom);
         // A wholly outside tool can still split coplanar faces in BSP.

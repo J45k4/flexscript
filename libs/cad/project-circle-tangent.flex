@@ -35,7 +35,7 @@ fn pct_shape(node) {
 fn pct_distance(a,b,internal,id) {
     let first=load64(a+8);let second=load64(b+8);let distance=first+second;
     if internal {distance=first-second;}
-    if distance<10000 || distance>500000000 {return cg_fail(m_cat("Circular tangent center separation must be 0.01 to 500 mm: ",id));}
+    if distance<10000 || distance>5000000000 {return cg_fail(m_cat("Circular tangent center separation must be 0.01 to 5000 mm: ",id));}
     return distance;
 }
 fn pct_angle(a,b) {
@@ -82,7 +82,7 @@ fn pct_center_at(center,angle,distance) {
     let radians=f64_div(f64_from_i64(angle),f64_from_i64(1000000000000));let delta=f64_from_i64(distance);
     let x=load64(center)+f64_to_i64_round(f64_mul(f64_cos(radians),delta));
     let y=load64(center+8)+f64_to_i64_round(f64_mul(f64_sin(radians),delta));
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return 0;}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return 0;}
     return cg_v(x,y,0);
 }
 fn pct_contact_center(a,b,internal,distance) {

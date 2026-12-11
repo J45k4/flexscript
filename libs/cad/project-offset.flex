@@ -26,11 +26,11 @@ fn po_scaled(n,scale) {return f64_to_i64_round(f64_mul(f64_from_i64(n),scale));}
 fn po_cross(x,y,u,v) {return x*v-y*u;}
 fn po_near(a,b) {return cg_abs(load64(a)-load64(b))<=500 && cg_abs(load64(a+8)-load64(b+8))<=500;}
 fn po_bounded(x,y) {
-    if cg_abs(x)>500000000 || cg_abs(y)>500000000 {return cg_fail("Offset exceeds sketch coordinate range");}
+    if cg_abs(x)>5000000000 || cg_abs(y)>5000000000 {return cg_fail("Offset exceeds sketch coordinate range");}
     return cg_v(x,y,0);
 }
 fn po_number(row,field,value,write) {
-    if cg_abs(value)>500000000 {return cg_fail("Offset exceeds sketch coordinate range");}
+    if cg_abs(value)>5000000000 {return cg_fail("Offset exceeds sketch coordinate range");}
     let saved=pc_pose_number(j_get(row,field));if cg_error {return 0;}
     if write {if saved!=value {cg_j_set(row,field,cg_json_number(value));}return 1;}
     return cg_abs(saved-value)<=500;
@@ -63,7 +63,7 @@ fn po_join(left,right) {
         // Bound the float before converting an almost-parallel intersection.
         let x=f64_add(f64_from_i64(load64(a)),f64_mul(t,f64_from_i64(dx)));
         let y=f64_add(f64_from_i64(load64(a+8)),f64_mul(t,f64_from_i64(dy)));
-        let bound=f64_from_i64(500000000);
+        let bound=f64_from_i64(5000000000);
         if f64_lt(bound,f64_magnitude(x)) || f64_lt(bound,f64_magnitude(y)) {return cg_fail("Offset miter exceeds sketch coordinate range");}
         join=cg_v(f64_to_i64_round(x),f64_to_i64_round(y),0);
     }

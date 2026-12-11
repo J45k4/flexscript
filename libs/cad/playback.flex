@@ -41,7 +41,7 @@ fn cap_check_bounds(bounds,matrix,minimum,maximum) {
     while corner<8 && !cg_error {
         let p=cg_v(load64(bounds+(corner&1)*24),load64(bounds+8+((corner>>1)&1)*24),load64(bounds+16+((corner>>2)&1)*24));
         let v=ca_point(matrix,p);let k=0;
-        while k<3 {let n=load64(v+k*8);if cg_abs(n)>500000000 {cg_fail("Playback bounds exceed +/-500 mm");return 0;}if n<load64(minimum+k*8) {store64(minimum+k*8,n);}if n>load64(maximum+k*8) {store64(maximum+k*8,n);}k=k+1;}
+        while k<3 {let n=load64(v+k*8);if cg_abs(n)>5000000000 {cg_fail("Playback bounds exceed +/-5000 mm");return 0;}if n<load64(minimum+k*8) {store64(minimum+k*8,n);}if n>load64(maximum+k*8) {store64(maximum+k*8,n);}k=k+1;}
         corner=corner+1;
     }
     return !cg_error;
@@ -82,7 +82,7 @@ fn cad_assembly_playback(source,from,to,frames,duration_ms) {
         let transforms=cg_json_array();i=0;
         while i<cg_count(displayed) && !cg_error {
             let delta=ca_identity();if index {delta=ca_product(load64(cg_at(displayed,i)+40),cg_at(inverse,i));}
-            let k=0;while k<3 {if cg_abs(load64(delta+72+k*8))>500000000 {cg_fail("Playback relative translation exceeds +/-500 mm");}k=k+1;}
+            let k=0;while k<3 {if cg_abs(load64(delta+72+k*8))>5000000000 {cg_fail("Playback relative translation exceeds +/-5000 mm");}k=k+1;}
             cap_check_bounds(cg_at(bounds,i),delta,minimum,maximum);cg_json_push(transforms,cap_matrix(delta));i=i+1;
         }
         let frame=j_object();j_add(frame,"pose",pose);j_add(frame,"transforms",transforms);cg_json_push(sequence,frame);index=index+1;

@@ -65,7 +65,7 @@ fn pc_projection_fit_curve(points,path,representative,reversed,closed,has_curved
     let a=cg_at(points,0);let b=cg_at(points,n/3);let c=cg_at(points,2*n/3);
     let center=pc_projection_circle_center(a,b,c);if !center {return 0;}
     let radius=pc_line_span(center,a);
-    if radius<=1 || radius>500000000 || cg_abs(load64(center))>500000000 || cg_abs(load64(center+8))>500000000 {return 0;}
+    if radius<=1 || radius>5000000000 || cg_abs(load64(center))>5000000000 || cg_abs(load64(center+8))>5000000000 {return 0;}
     let tolerance=radius/1000;if tolerance<1000 {tolerance=1000;}
     let start=pc_projection_curve_angle(center,a);let angle=start;let sweep=0;let i=1;
     while i<=count {

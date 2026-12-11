@@ -10,8 +10,8 @@ fn cr_outline(profile,around_x,segments) {
         let r=load64(center);let z=load64(center+8);
         if around_x {r=load64(center+8);z=load64(center);}
         if r<=radius {return cg_fail("A revolved circle must lie strictly on the positive side of its axis");}
-        if r+radius>500000000 || cg_abs(z)+radius>500000000 {
-            return cg_fail("Revolved circles must stay within +/-500 mm");
+        if r+radius>5000000000 || cg_abs(z)+radius>5000000000 {
+            return cg_fail("Revolved circles must stay within +/-5000 mm");
         }
         let ring=cg_array();let i=0;
         while i<segments && !cg_error {

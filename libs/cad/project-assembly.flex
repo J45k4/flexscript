@@ -279,7 +279,7 @@ fn cad_project_set_instance_component(project,id,group,axis,value) {
     cg_begin();
     if !m_eq(group,"translation") && !m_eq(group,"rotation") && !m_eq(group,"scale") {return cg_fail("Unknown transform field");}
     if !m_eq(axis,"x") && !m_eq(axis,"y") && !m_eq(axis,"z") {return cg_fail("Unknown transform axis");}
-    if value< -500000000 || value>500000000 {return cg_fail("Transform component exceeds supported range");}
+    if value< -5000000000 || value>5000000000 {return cg_fail("Transform component exceeds supported range");}
     let scaling=m_eq(group,"scale");if scaling && !value {return cg_fail("Assembly scale must be nonzero");}
     let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
@@ -385,7 +385,7 @@ fn cad_project_set_connector_component(project,owner,id,group,axis,value) {
     cg_begin();
     if !m_eq(group,"position") && !m_eq(group,"rotation") {return cg_fail("Unknown connector frame field");}
     if !m_eq(axis,"x") && !m_eq(axis,"y") && !m_eq(axis,"z") {return cg_fail("Unknown connector frame axis");}
-    if value< -500000000 || value>500000000 {return cg_fail("Connector frame component exceeds supported range");}
+    if value< -5000000000 || value>5000000000 {return cg_fail("Connector frame component exceeds supported range");}
     let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let data=j_get(item,"data");let connector=pc_editable_connector(data,owner,id);
@@ -415,7 +415,7 @@ fn cad_project_servo_angle(project,mate_id,degrees) {
     return pc_set_servo_angle(updated,data,servo,degrees);
 }
 fn pc_set_servo_angle(updated,data,servo,degrees) {
-    if cg_abs(degrees)>500000000 {return cg_fail("Servo angle exceeds supported range");}
+    if cg_abs(degrees)>5000000000 {return cg_fail("Servo angle exceeds supported range");}
     cg_j_set(servo,"homeDeg",cg_json_number(degrees));
     let range=j_get(servo,"commandRange");
     if !range {range=j_object();j_add(servo,"commandRange",range);}

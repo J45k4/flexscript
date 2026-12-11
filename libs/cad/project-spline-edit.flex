@@ -4,7 +4,7 @@ import "project-line-edit.flex";
 import "project-spline-bounds.flex";
 
 fn pse_valid_pick(point,tolerance) {
-    return point && tolerance>=1 && tolerance<=500000000 && cg_abs(load64(point))<=500000000 && cg_abs(load64(point+8))<=500000000;
+    return point && tolerance>=1 && tolerance<=5000000000 && cg_abs(load64(point))<=5000000000 && cg_abs(load64(point+8))<=5000000000;
 }
 
 fn cad_sketch_spline_pick(node,point,tolerance) {
@@ -46,7 +46,7 @@ fn pse_portion(data,from,to) {
         while j<4 {
             let point=psb_controls_point(cubic+j*16);
             if load64(origin)!=load64(point) || load64(origin+8)!=load64(point+8) {distinct=1;}
-            if cg_abs(load64(point))>500000000 || cg_abs(load64(point+8))>500000000 {
+            if cg_abs(load64(point))>5000000000 || cg_abs(load64(point+8))>5000000000 {
                 return cg_fail("Spline control point exceeds the sketch coordinate range");
             }
             if j || !count {cg_json_push(points,pc_json_point(point));count=count+1;}

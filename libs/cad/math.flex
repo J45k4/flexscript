@@ -126,13 +126,41 @@ fn cg_sub(a,b) {
 }
 fn cg_distance2(a,b) {
     let x=load64(a)-load64(b);let y=load64(a+8)-load64(b+8);let z=load64(a+16)-load64(b+16);
+    if cg_abs(x)>1000000000 || cg_abs(y)>1000000000 || cg_abs(z)>1000000000 {
+        return 0x3fffffffffffffff;
+    }
     return x*x+y*y+z*z;
 }
+fn cg_distance(a,b) {
+    let x=f64_from_i64(load64(a)-load64(b));
+    let y=f64_from_i64(load64(a+8)-load64(b+8));
+    let z=f64_from_i64(load64(a+16)-load64(b+16));
+    return f64_to_i64_round(f64_sqrt(f64_add(f64_mul(x,x),f64_add(f64_mul(y,y),f64_mul(z,z)))));
+}
 fn cg_cross(a,b) {
-    return cg_v(load64(a+8)*load64(b+16)-load64(a+16)*load64(b+8),load64(a+16)*load64(b)-load64(a)*load64(b+16),load64(a)*load64(b+8)-load64(a+8)*load64(b));
+    let ax=load64(a);let ay=load64(a+8);let az=load64(a+16);
+    let bx=load64(b);let by=load64(b+8);let bz=load64(b+16);
+    let ma=cg_abs(ax);
+    if cg_abs(ay)>ma {ma=cg_abs(ay);}
+    if cg_abs(az)>ma {ma=cg_abs(az);}
+    let mb=cg_abs(bx);
+    if cg_abs(by)>mb {mb=cg_abs(by);}
+    if cg_abs(bz)>mb {mb=cg_abs(bz);}
+    if ma>1000000000 {let da=ma/1000000000+1;ax=ax/da;ay=ay/da;az=az/da;}
+    if mb>1000000000 {let db=mb/1000000000+1;bx=bx/db;by=by/db;bz=bz/db;}
+    return cg_v(ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx);
 }
 fn cg_dot(a,b) {
-    return (load64(a)*load64(b)+load64(a+8)*load64(b+8)+load64(a+16)*load64(b+16))/1000000000;
+    let ax=load64(a);let ay=load64(a+8);let az=load64(a+16);
+    let bx=load64(b);let by=load64(b+8);let bz=load64(b+16);
+    if cg_abs(ax)<=1000000000 && cg_abs(ay)<=1000000000 && cg_abs(az)<=1000000000
+        && cg_abs(bx)<=1000000000 && cg_abs(by)<=1000000000 && cg_abs(bz)<=1000000000 {
+        return (ax*bx+ay*by+az*bz)/1000000000;
+    }
+    let dot=f64_add(f64_mul(f64_from_i64(ax),f64_from_i64(bx)),
+            f64_add(f64_mul(f64_from_i64(ay),f64_from_i64(by)),
+                    f64_mul(f64_from_i64(az),f64_from_i64(bz))));
+    return f64_to_i64_round(f64_div(dot,f64_from_i64(1000000000)));
 }
 fn cg_normal(a) {
     let largest=cg_abs(load64(a));

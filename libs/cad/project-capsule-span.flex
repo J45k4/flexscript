@@ -113,7 +113,7 @@ fn pc_capsule_span_solve(primitive,distance,from,to,conflict) {
     let i=0;let scale=f64_from_i64(1000000);
     while i<4 {
         let nm=f64_to_i64_round(f64_mul(load64(centers+i*8),scale));
-        if cg_abs(nm)>500000000 {return cg_fail("Capsule endpoint exceeds sketch coordinate range");}
+        if cg_abs(nm)>5000000000 {return cg_fail("Capsule endpoint exceeds sketch coordinate range");}
         store64(centers+i*8,nm);i=i+1;
     }
     return centers;

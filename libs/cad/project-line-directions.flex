@@ -13,7 +13,7 @@ fn pc_seed_line_pair(source,target,kind) {
     let start=pc_uv(j_get(target,"p0"));if cg_error {return 0;}
     let end_x=load64(start)+f64_to_i64_round(f64_mul(f64_from_i64(x),ratio));
     let end_y=load64(start+8)+f64_to_i64_round(f64_mul(f64_from_i64(y),ratio));
-    if cg_abs(end_x)<=500000000 && cg_abs(end_y)<=500000000 {pc_line_write_xy(j_get(target,"p1"),cg_v(end_x,end_y,0));}
+    if cg_abs(end_x)<=5000000000 && cg_abs(end_y)<=5000000000 {pc_line_write_xy(j_get(target,"p1"),cg_v(end_x,end_y,0));}
     return 1;
 }
 
