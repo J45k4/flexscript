@@ -1,0 +1,47 @@
+import "../../scripts/lib/build.flex";
+// Exercise the standalone layout in an empty directory outside this tree.
+// Check every manifest after all writes so shared files must agree.
+fn game_test_snapshot(compiler) {
+    let dest=h_temp();
+    let names=h_args("sync-gui","sync-render","sync-game",0,0,0);
+    let i=0;
+    while i<h_count(names) {
+        let name=h_at(names,i);let tool=h_join(dest,name);
+        h_compile(compiler,h_cat3("scripts/",name,".flex"),tool);
+        h_ok(h_args(tool,dest,0,0,0,0));i=i+1;
+    }
+    i=0;
+    while i<h_count(names) {
+        h_ok(h_args(h_join(dest,h_at(names,i)),dest,"--check",0,0,0));i=i+1;
+    }
+    let source=h_join(dest,"standalone.flex");let binary=h_join(dest,"standalone");
+    h_save(source,"import \"render.flex\"; import \"game/loop.flex\"; import \"render/geometry/residency.flex\"; fn main(){let m=alloc(64);return render_identity(m)!=m || game_ticks_due(1000000,60)!=60 || gp_limit(0)!=2048;}");
+    h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
+    h_remove(dest);return 0;
+}
+fn game_test_pair(compiler,name) {
+    let source=h_cat3("tests/game/",name,".flex");
+    let out=h_cat("build/game/",name);
+    h_compile(compiler,source,out);
+    h_ok(h_args(out,0,0,0,0,0));
+    h_ok(h_args(compiler,"--target","wasm32",source,"-o",h_cat(out,".wasm")));
+    return 0;
+}
+fn main(argc,argv) {
+    h_environment(argc,argv);
+    let compiler=b_option(argc,argv,"--compiler",0);
+    h_assert(compiler,"Use scripts/test-game.flex to select a compiler");
+    h_mkdir("build/game");
+    let stages=h_args("glsl","glsl-es","wgsl",0,0,0);
+    let stage=0;
+    while stage<3 {
+        let target=h_at(stages,stage);
+        h_ok(h_args(compiler,"--target",target,"libs/render/shaders/atmosphere-weather.seta","-o",h_cat("build/game/weather.",target)));
+        stage=stage+1;
+    }
+    game_test_snapshot(compiler);
+    game_test_pair(compiler,"core");
+    h_ok(h_args("bun","tests/game/wasm.js",0,0,0,0));
+    h_print(1,"Standalone snapshots, weather shaders and game engine native and Wasm checks passed.\n");
+    return 0;
+}

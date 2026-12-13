@@ -28,6 +28,7 @@ fn main(argc,argv) {
     h_mkdir(h_join(share,"docs"));install_copy("docs/monolith.md",h_join(share,"docs/monolith.md"));
     install_copy("docs/ui.md",h_join(share,"docs/ui.md"));
     install_copy("docs/render.md",h_join(share,"docs/render.md"));
+    install_copy("docs/game.md",h_join(share,"docs/game.md"));
     // Atomic binary replacement. Library sources are copied before publishing
     // the new compiler; existing compiler processes retain their old inode.
     let temporary=h_cat(destination,".install-next");

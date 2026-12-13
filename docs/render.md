@@ -160,10 +160,11 @@ flexscript scripts/sync-render.flex -o /tmp/sync-render
 /tmp/sync-render /path/to/application/src/platform --check
 ```
 
-The snapshot records source/content SHA256 values and relocates only the word
-FFI import. Window/GL support is synchronized separately with `scripts/sync-gui.flex`.
-Canonical updates originate in Flexscript. Generated shader output stays a build
-artifact. The library bundle and installer include renderer sources and examples.
+The snapshot records SHA256 values before and after relocating the word FFI
+and binary64 imports. Use `scripts/sync-gui.flex` from the same revision to
+provide window and GL support. The renderer includes its built-in shader module.
+Applications compile their own materials separately. See [the game library](game.md)
+for portable geometry, game timing, input and 3D rendering adapters.
 
 ```sh
 flexscript scripts/test-render.flex -o /tmp/test-render

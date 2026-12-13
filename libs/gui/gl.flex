@@ -28,24 +28,6 @@ fn gui_gl_open_msaa(title,width,height,flags,major,minor,es,samples) {
 fn gui_gl_open(title,width,height,flags,major,minor,es) {
     return gui_gl_open_msaa(title,width,height,flags,major,minor,es,0);
 }
-fn gui__egl_close(p,window) {
-    let st=load64(p);
-    if st {
-        let egl_lib=load64(st);let gl_lib=load64(st+8);let dpy=load64(st+16);
-        if dpy {
-            if load64(st+48) {ffi_call(load64(st+48),dpy,0,0,0,0,0);}
-            if load64(st+24) {ffi_call(ffi_symbol(egl_lib,"eglDestroySurface"),dpy,load64(st+24),0,0,0,0);}
-            if load64(st+32) {ffi_call(ffi_symbol(egl_lib,"eglDestroyContext"),dpy,load64(st+32),0,0,0,0);}
-            ffi_call(ffi_symbol(egl_lib,"eglTerminate"),dpy,0,0,0,0,0);
-        }
-        if gl_lib {ffi_close(gl_lib);}
-        if egl_lib {ffi_close(egl_lib);}
-        syscall(11,st,64,0,0,0,0);
-    }
-    if gui__gl_current==window {gui__gl_current=0;}
-    store64(p,0);store64(p+24,0);store64(p+648,0);store64(p+664,0);
-    return 1;
-}
 fn gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,ctx,st,msg) {
     if dpy {
         let mc=ffi_symbol(egl_lib,"eglMakeCurrent");

@@ -121,6 +121,25 @@ fn gui__create(title,width,height,flags,gl) {
     gui__dimensions(p);gui_error=0;return gui__handle(p);
 }
 fn gui_open(title,width,height,flags) {return gui__create(title,width,height,flags,0);}
+// gui_close also ships in canvas-only applications without gl.flex.
+fn gui__egl_close(p,window) {
+    let st=load64(p);
+    if st {
+        let egl_lib=load64(st);let gl_lib=load64(st+8);let dpy=load64(st+16);
+        if dpy {
+            if load64(st+48) {ffi_call(load64(st+48),dpy,0,0,0,0,0);}
+            if load64(st+24) {ffi_call(ffi_symbol(egl_lib,"eglDestroySurface"),dpy,load64(st+24),0,0,0,0);}
+            if load64(st+32) {ffi_call(ffi_symbol(egl_lib,"eglDestroyContext"),dpy,load64(st+32),0,0,0,0);}
+            ffi_call(ffi_symbol(egl_lib,"eglTerminate"),dpy,0,0,0,0,0);
+        }
+        if gl_lib {ffi_close(gl_lib);}
+        if egl_lib {ffi_close(egl_lib);}
+        syscall(11,st,64,0,0,0,0);
+    }
+    if gui__gl_current==window {gui__gl_current=0;}
+    store64(p,0);store64(p+24,0);store64(p+648,0);store64(p+664,0);
+    return 1;
+}
 fn gui_close(window) {
     let p=gui__record(window);if !p {return 0;}
     if gui__clipboard_window==window{gui_clipboard_cancel(gui__clipboard_id);}

@@ -124,6 +124,9 @@ jobs:
       - name: Test WebAssembly output and compiler self-hosting
         run: build/tools/test-wasm build/stage2 --report build/wasm-tests.json
 
+      - name: Test the game engine on native and Wasm
+        run: build/tools/test-game --compiler build/stage2
+
       - name: Test installed libraries and Monolith native and browser apps
         run: |
           build/tools/test-cdp-http --compiler build/stage2

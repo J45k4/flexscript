@@ -257,18 +257,20 @@ materials, shaders and HUD behavior remain in the application.
 
 ## Standalone application snapshots
 
-Setaworld vendors a byte-identical snapshot under `src/platform/` so it can build
-outside the Flexscript checkout. Update it from this library, from the Flexscript
-root, and verify the source files and SHA256 provenance together:
+Standalone applications can pin the GUI and its windowing, text and FFI
+dependencies under `src/platform/`. Run the following from the Flexscript root
+when upgrading a compatible application.
 
 ```sh
-build/flex scripts/sync-gui.flex -o build/sync-gui
-build/sync-gui workdir/setaworld/src/platform
-build/sync-gui workdir/setaworld/src/platform --check
+flexscript scripts/sync-gui.flex -o build/sync-gui
+build/sync-gui /path/to/application/src/platform
+build/sync-gui /path/to/application/src/platform --check
 ```
 
-The destination must already exist. This Flexscript maintenance tool uses the
-host's `sha256sum`; neither hashing nor synchronization runs in the game loop.
+The destination must already exist. The tool relocates `lib/` imports to the
+platform root and records the resulting SHA256 values with OpenSSL 3. Use the
+matching renderer snapshot if the application imports both. Building this GUI
+requires compiler support for native callbacks.
 
 ## Verification
 

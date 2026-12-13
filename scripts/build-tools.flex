@@ -31,6 +31,7 @@ fn main(argc,argv) {
     h_add(names,"test-proof-trusted");
     h_add(names,"test-proof-vm");
     h_add(names,"test-wasm");
+    h_add(names,"test-game");
     h_add(names,"test-esp32");
     h_add(names,"test-esp32-branches");
     h_add(names,"test-esp32-locals");
