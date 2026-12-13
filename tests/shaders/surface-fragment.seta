@@ -1,0 +1,24 @@
+plugin shader.surface_fragment v1 {}
+shader fragment {
+    input uv: vec2f location(0)
+    output pixel: vec4f location(0)
+    uniform models: array<mat4f, 2> binding(0)
+    texture_cube environment binding(2) unit(0)
+    texture atlas binding(4) unit(1)
+
+    fn main() -> void {
+        let scale = fwidth(uv) * 64.0
+        let texel = sample_grad(atlas, uv, dpdx(uv), dpdy(uv))
+        let axis = mat3f(models[i32(uv.x * 2.0)]) * vec3f(1.0, 0.0, 0.0)
+        let radiance = sample_level(environment, axis, 0.0)
+        let bits = bitcast_u32(vec2f(1.0, 2.0))
+        let exponent = (bits >> 23u) & 255u
+        let one = bitcast_f32(127u << 23)
+        let gain = select(0.0, one, exponent.x == 127u and exponent.y == 128u)
+        let v = vec2f(-2.5, 1.0)
+        v.x = mod(v.x, 1.0)
+        v.y *= round(sign(scale.y))
+        if uv.y < 0.5 { discard }
+        pixel = vec4f(radiance.rgb * gain * v.y, texel.r * scale.x * v.x)
+    }
+}

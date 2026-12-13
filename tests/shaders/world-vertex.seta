@@ -1,0 +1,31 @@
+plugin shader.world_vertex v1 {}
+shader vertex {
+    struct Frame {
+        view_proj: mat4f, model: mat4f, eye: vec4f, sun: vec4f
+        forward: vec4f, right: vec4f, up: vec4f, light_vp: mat4f
+        weather: vec4f, car: vec4f, heading: vec4f
+    }
+    struct Instances { models: array<mat4f, 64> }
+    uniform frame: Frame binding(0)
+    uniform instances: Instances binding(2)
+    input id: u32 builtin(instance_index)
+    input vertex: vec3f location(0)
+    output position: vec4f builtin(position)
+    output world: vec3f location(0)
+    output uv: vec2f location(1)
+    output instance: i32 location(2)
+
+    fn main() -> void {
+        let model = frame.model
+        instance = -1
+        if id < array_length(instances.models) {
+            model = instances.models[id]
+            instance = i32(id)
+        }
+        let point = model * vec4f(vertex, 1.0)
+        point.w = 1.0
+        world = point.xyz
+        uv = vertex.xz
+        position = frame.view_proj * point
+    }
+}

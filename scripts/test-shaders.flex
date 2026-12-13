@@ -47,6 +47,17 @@ fn suite(compiler) {
     sh_positive("tests/shaders/types-fragment.seta","frag");
     sh_positive("tests/shaders/types-compute.seta","comp");
     sh_positive("tests/shaders/limits.seta","frag");
+    sh_positive("tests/shaders/surface-fragment.seta","frag");
+    sh_positive("tests/shaders/world-vertex.seta","vert");
+    sh_positive("tests/shaders/world-fragment.seta","frag");
+    h_check(sh_compile("tests/shaders/world-fragment.seta","wgsl",t_binary),0,"");
+    let world=h_read(t_binary);
+    t_assert(h_has(world,"// layout Frame size 320:"),"frame layout");
+    t_assert(h_has(world,"// layout Instruments size 1616: driving@0 lamps@16 vehicles@528 distant@1296 sky@1360 street_eye@1376 tracks@1472 lens@1488"),"instrument offsets");
+    t_assert(h_has(world,"// layout Instances size 4096: models@0"),"instance layout");
+    t_assert(h_has(world,"@binding(35)"),"last texture sampler");
+    h_check(sh_compile("tests/shaders/world-fragment.seta","glsl",t_binary),0,"");
+    t_assert(h_has(h_read(t_binary),"layout(binding=4) uniform samplerCube sw_r4012;"),"explicit cube unit");
     // Structs: nested host layout, struct buffers/uniforms, field assignment.
     sh_positive("tests/shaders/structs-compute.seta","comp");
     sh_positive("tests/shaders/structs-fragment.seta","frag");
@@ -61,7 +72,12 @@ fn suite(compiler) {
     while link_index<2 {
         h_check(sh_compile("tests/shaders/bindings-vertex.seta",h_at(link_targets,link_index),vertex),0,"");
         h_check(sh_compile("tests/shaders/bindings-fragment.seta",h_at(link_targets,link_index),fragment),0,"");
-        h_ok(h_args("glslangValidator","-l",vertex,fragment,0,0));t_checks=t_checks+1;link_index=link_index+1;
+        h_ok(h_args("glslangValidator","-l",vertex,fragment,0,0));t_checks=t_checks+1;
+        // The extra Instruments struct shifts the index of Instances in the fragment stage.
+        h_check(sh_compile("tests/shaders/world-vertex.seta",h_at(link_targets,link_index),vertex),0,"");
+        h_check(sh_compile("tests/shaders/world-fragment.seta",h_at(link_targets,link_index),fragment),0,"");
+        h_ok(h_args("glslangValidator","-l",vertex,fragment,0,0));t_checks=t_checks+1;
+        link_index=link_index+1;
     }
     h_save(t_fixture,"plugin test v1 {} shader compute(1,1,1) { fn main() -> void {} }");
     let es=h_check(sh_compile(t_fixture,"glsl-es",t_binary),1,0);
@@ -76,9 +92,24 @@ fn suite(compiler) {
     sh_bad("let value = i32(true)","bool and numeric conversions");
     sh_bad("let value = vec2f(1.0).z","invalid shader swizzle");
     sh_bad("let value = vec2f(1.0).xr","invalid shader swizzle");
-    sh_bad("let value = vec2f(1.0) value.x = 2.0","read-only or not assignable");
+    sh_bad("let value = vec2f(1.0) value.xy = vec2f(2.0)","read-only or not assignable");
     sh_bad("let value = true ? 1.0 : 2.0","conditional expressions require if/else");
-    sh_bad("let value = 1 << 2","shifts are not supported");
+    sh_bad("let value = 1 << 32","shift count");
+    sh_bad("let value = 1.0 >> 2u","shifts require integers");
+    sh_bad("let value = 1u >> -1","type mismatch");
+    sh_bad("let value = bitcast_u32(1)","type mismatch");
+    sh_bad("let value = bitcast_f32(1.0)","type mismatch");
+    sh_bad("let value = fwidth(1u)","requires f32");
+    sh_bad("let value = mat2f(vec2f(1.0))","matrix requires");
+    sh_bad("let value = vec3f(1.0)[3]","index out of bounds");
+    sh_bad("let value = vec3f(1.0)[-1]","index out of bounds");
+    sh_bad("let value = transpose(1.0)","requires a matrix");
+    sh_bad("let value = array<vec2f, 2>(vec2f(0.0))","every element");
+    sh_bad("let value = array<f32, 2>(0.0, 1)","type mismatch");
+    sh_bad("let value = array_length(3)","requires a buffer");
+    sh_bad("let value = select(1.0, 2.0, 0)","type mismatch");
+    sh_bad("break","require a loop");
+    sh_bad("continue","require a loop");
     sh_bad("let value = sin(1)","requires f32");
     sh_bad("let value = sin(1.0, 2.0)","argument count");
     sh_bad("let value = load64(0)","host calls are unavailable");
@@ -102,9 +133,27 @@ fn suite(compiler) {
     sh_reject("plugin test v1 {} shader fragment { depth_texture d binding(0) fn main() -> void { let x = sample(d, vec2f(0.0)) } }","requires a declared texture");
     sh_reject("plugin test v1 {} shader fragment { depth_texture d binding(0) fn main() -> void { let x = sample_compare(d, vec2f(0.0), 1) } }","type mismatch");
     sh_reject("plugin test v1 {} shader fragment { depth_texture d binding(0) uniform u: vec4f binding(1) fn main() -> void {} }","overlapping");
-    sh_reject("plugin test v1 {} shader fragment { depth_texture d binding(31) fn main() -> void {} }","binding out of range");
+    sh_reject("plugin test v1 {} shader fragment { depth_texture d binding(63) fn main() -> void {} }","binding out of range");
     sh_reject("plugin test v1 {} shader fragment { depth_texture d binding(0) fn main() -> void { let x = d } }","invalid shader local type");
     sh_reject("plugin test v1 {} shader vertex { output p: vec4f builtin(position) depth_texture d binding(0) fn main() -> void { let x = sample_compare(d, vec2f(0.0), 0.5) } }","requires fragment stage");
+    sh_reject("plugin test v1 {} shader vertex { output p: vec4f builtin(position) fn main() -> void { discard } }","requires fragment stage");
+    sh_reject("plugin test v1 {} shader compute(1,1,1) { fn main() -> void { let x = dpdy(0.5) } }","require fragment stage");
+    sh_reject("plugin test v1 {} shader fragment { texture t binding(2) fn bad(v: texture2d) -> void { v = t } fn main() -> void {} }","read-only");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: array<mat4f, 2> binding(1) fn main() -> void { let x = u[0.0] } }","index must be");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: array<mat4f, 2> binding(1) fn main() -> void { let x = u[2u] } }","index out of bounds");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: array<mat4f, 2> binding(1) fn main() -> void { u[0][0].x = 0.0 } }","read-only");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: array<mat4f, 2> binding(1) fn main() -> void { let x = u[0][4] } }","index out of bounds");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: mat2f binding(1) fn main() -> void {} }","host-shareable");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: array<vec2f, 3> binding(1) fn main() -> void {} }","host-shareable");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: array<mat4f, 1025> binding(1) fn main() -> void {} }","array size");
+    sh_reject("plugin test v1 {} shader fragment { uniform u: array<vec4f, 0> binding(1) fn main() -> void {} }","array size");
+    sh_reject("plugin test v1 {} shader fragment { texture t binding(2) fn main() -> void { let v = texture_size(t, 0.0) } }","type mismatch");
+    sh_reject("plugin test v1 {} shader fragment { texture t binding(2) fn main() -> void { let v = sample_grad(t, vec2f(0.0), vec3f(0.0), vec2f(0.0)) } }","type mismatch");
+    sh_reject("plugin test v1 {} shader fragment { texture_cube env binding(2) fn main() -> void { let v = env } }","invalid shader local type");
+    sh_reject("plugin test v1 {} shader fragment { texture_cube env binding(2) fn main() -> void { let v = sample(env, vec2f(0.0)) } }","type mismatch");
+    sh_reject("plugin test v1 {} shader fragment { texture_cube env binding(2) unit(64) fn main() -> void {} }","texture unit out of range");
+    sh_reject("plugin test v1 {} shader fragment { texture_cube env binding(2) uniform u: f32 binding(3) fn main() -> void {} }","overlapping");
+    sh_reject("plugin test v1 {} shader fragment { texture_cube env binding(2) unit(1) texture t binding(4) unit(1) fn main() -> void {} }","duplicate shader texture unit");
     sh_reject("plugin test v1 {} shader fragment { struct S { a: f32 } struct S { b: f32 } fn main() -> void {} }","reserved shader name");
     sh_reject("plugin test v1 {} shader fragment { struct S { a: f32, a: f32 } fn main() -> void {} }","duplicate shader struct field");
     sh_reject("plugin test v1 {} shader fragment { struct S {} fn main() -> void {} }","requires fields");

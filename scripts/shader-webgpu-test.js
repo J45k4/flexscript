@@ -20,27 +20,55 @@ async function verify(shaders) {
     check(!failures.length, `${name}: ${failures.map(m => `${m.lineNum}:${m.linePos}: ${m.message}`).join('\n')}`);
     modules[name] = module;
   }
-  for (const textured of [false, true]) {
-    const prefix = textured ? 'textured' : 'triangle';
+  // Validate all 16 texture/sampler pairs and the shared instance block together.
+  await device.createRenderPipelineAsync({
+    layout: 'auto',
+    vertex: { module: modules['world-vertex'], entryPoint: 'main', buffers: [
+      { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
+    ] },
+    fragment: { module: modules['world-fragment'], entryPoint: 'main', targets: [{ format: 'rgba8unorm' }] },
+  });
+  for (const prefix of ['triangle', 'textured', 'surface']) {
+    const textured = prefix !== 'triangle';
+    const surface = prefix === 'surface';
     const pipeline = await device.createRenderPipelineAsync({
       layout: 'auto',
-      vertex: { module: modules[`${prefix}-vertex`], entryPoint: 'main' },
+      vertex: { module: modules[textured ? 'textured-vertex' : 'triangle-vertex'], entryPoint: 'main' },
       fragment: { module: modules[`${prefix}-fragment`], entryPoint: 'main', targets: [{ format: 'rgba8unorm' }] },
       primitive: { topology: 'triangle-list' },
     });
     const texture = device.createTexture({ size: [64, 64], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
     const readback = device.createBuffer({ size: 64 * 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    let group, paint, uniform;
+    let group, paint, uniform, cube;
     if (textured) {
       paint = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
       device.queue.writeTexture({ texture: paint }, new Uint8Array([192, 128, 64, 255]), { bytesPerRow: 4 }, [1, 1]);
-      uniform = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      device.queue.writeBuffer(uniform, 0, new Float32Array([0.5, 1, 0.5, 1]));
-      group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: paint.createView() },
-        { binding: 1, resource: device.createSampler() },
-        { binding: 2, resource: { buffer: uniform } },
-      ] });
+      if (surface) {
+        const models = new Float32Array(32);
+        models[0] = 1;
+        models[16] = -1;
+        uniform = device.createBuffer({ size: models.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(uniform, 0, models);
+        cube = device.createTexture({ size: [1, 1, 6], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        const faces = new Uint8Array(24);
+        faces.set([255, 0, 0, 255, 0, 255, 0, 255]);
+        device.queue.writeTexture({ texture: cube }, faces, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, 6]);
+        group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uniform } },
+          { binding: 2, resource: cube.createView({ dimension: 'cube' }) },
+          { binding: 3, resource: device.createSampler() },
+          { binding: 4, resource: paint.createView() },
+          { binding: 5, resource: device.createSampler() },
+        ] });
+      } else {
+        uniform = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(uniform, 0, new Float32Array([0.5, 1, 0.5, 1]));
+        group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: paint.createView() },
+          { binding: 1, resource: device.createSampler() },
+          { binding: 2, resource: { buffer: uniform } },
+        ] });
+      }
     }
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView(), clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }] });
@@ -53,7 +81,13 @@ async function verify(shaders) {
     await readback.mapAsync(GPUMapMode.READ);
     const bytes = new Uint8Array(readback.getMappedRange());
     const expected = textured ? [96, 128, 32, 255] : [64, 128, 191, 255];
-    for (let i = 0; i < bytes.length; i++) check(Math.abs(bytes[i] - expected[i % 4]) <= 1, `${prefix}: pixel byte ${i} = ${bytes[i]}, expected ${expected[i % 4]}`);
+    for (let i = 0; i < bytes.length; i++) {
+      // WebGPU row zero is at the top. UVs below 0.5 are discarded.
+      let pixel = expected;
+      if (surface) pixel = i >= 8192 ? [0, 0, 0, 0] : i % 256 < 128 ? [255, 0, 0, 96] : [0, 255, 0, 96];
+      check(Math.abs(bytes[i] - pixel[i % 4]) <= 1, `${prefix}: pixel byte ${i} = ${bytes[i]}, expected ${pixel[i % 4]}`);
+    }
+    cube?.destroy();
     readback.unmap();readback.destroy();texture.destroy();paint?.destroy();uniform?.destroy();
   }
   const count = 129;
@@ -131,7 +165,7 @@ async function verify(shaders) {
   check(!validation, validation?.message);check(!errors.length, errors.join('\n'));
   const info = adapter.info;
   device.destroy();
-  return { modules: Object.keys(modules).length, renderedPixels: 8192, computeResults: count, structRecords: count, shadowComparisons: 4096, adapter: { vendor: info?.vendor, architecture: info?.architecture, description: info?.description } };
+  return { modules: Object.keys(modules).length, renderedPixels: 12288, computeResults: count, structRecords: count, shadowComparisons: 4096, adapter: { vendor: info?.vendor, architecture: info?.architecture, description: info?.description } };
 }
 
 const option = (name, fallback) => {

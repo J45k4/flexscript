@@ -1,0 +1,106 @@
+plugin shader.world_fragment v1 {}
+shader fragment {
+    // Match the driving simulator's std140 blocks, including the final lens pair.
+    struct Frame {
+        view_proj: mat4f, model: mat4f, eye: vec4f, sun: vec4f
+        forward: vec4f, right: vec4f, up: vec4f, light_vp: mat4f
+        weather: vec4f, car: vec4f, heading: vec4f
+    }
+    struct Instruments {
+        driving: vec4i
+        lamps: array<vec4f, 32>
+        vehicles: array<vec4f, 48>
+        distant: mat4f
+        sky: vec4f
+        street_eye: array<vec4f, 6>
+        tracks: vec4f
+        lens: array<mat4f, 2>
+    }
+    struct Instances { models: array<mat4f, 64> }
+    uniform frame: Frame binding(0)
+    uniform instruments: Instruments binding(1)
+    uniform instances: Instances binding(2)
+
+    texture ortho binding(4) unit(0)
+    depth_texture shadow binding(6) unit(1)
+    texture cover binding(8) unit(2)
+    depth_texture distant binding(10) unit(3)
+    texture_cube street binding(12) unit(4)
+    texture light binding(14) unit(5)
+    texture materials binding(16) unit(6)
+    texture normals binding(18) unit(7)
+    texture canopy binding(20) unit(8)
+    texture mirror binding(22) unit(9)
+    texture letters binding(24) unit(10)
+    texture rooms binding(26) unit(11)
+    texture crowns binding(28) unit(12)
+    texture dials binding(30) unit(13)
+    texture details binding(32) unit(14)
+    texture walls binding(34) unit(15)
+
+    input world: vec3f location(0)
+    input uv: vec2f location(1)
+    input instance: i32 location(2)
+    output pixel: vec4f location(0)
+
+    fn hash21(p: vec2f) -> f32 {
+        let bits = bitcast_u32(p)
+        let v = (bits.x * 1597334677u) ^ (bits.y * 3812015801u)
+        v = v ^ (v >> 16)
+        v *= 2246822519u
+        v = v ^ (v >> 13u)
+        return f32(v ^ (v >> 16u)) / 4294967296.0
+    }
+
+    fn tap(depth: depth_texture, st: vec2f) -> f32 {
+        let texel = 1.0 / vec2f(texture_size(depth, 0))
+        return sample_compare(depth, st + texel, 0.5)
+    }
+    fn shade(depth: depth_texture, st: vec2f) -> f32 {
+        return tap(depth, st)
+    }
+    fn scan(atlas: texture2d, st: vec2f) -> vec4f {
+        return sample_grad(atlas, fract(st), dpdx(st), dpdy(st))
+    }
+    fn coat(env: texture_cube, ray: vec3f) -> vec3f {
+        return sample_level(env, ray, 1.5).rgb
+    }
+    fn main() -> void {
+        let model = frame.model
+        if instance >= 0 and instance < i32(array_length(instances.models)) {
+            model = instances.models[instance]
+        }
+        let rays = array<vec2f, 2>(vec2f(0.8, 0.6), vec2f(-0.6, 0.8))
+        let uv_rot = mat2f(rays[0], rays[1]) * uv
+        let paint = scan(materials, uv_rot)
+        let n = normalize(mat3f(model) * (sample(normals, uv).rgb * 2.0 - 1.0))
+        let ray = reflect(normalize(world - frame.eye.xyz), n)
+        let reflected = coat(street, ray)
+        let local = -transpose(mat3f(model)) * ray
+        let sky_uv = vec2f(atan2(local.z, local.x), acos(clamp(local.y, -1.0, 1.0)))
+        let sky = sample(light, sky_uv).rgb
+        let projected = instruments.lens[1] * vec4f(world, 1.0)
+        let shadowing = shade(shadow, uv)
+        if uv.x > 0.1 { shadowing *= sample_compare_level(distant, uv, 0.5) }
+        let base = mix(sample(ortho, uv), sample(cover, uv), 0.5)
+        let mask = sample(canopy, uv).g * sample(crowns, uv).a
+        let glass = sample(mirror, uv) * sample(rooms, uv)
+        let signage = sample(letters, uv) * sample(dials, uv)
+        let surface = scan(walls, uv) * sample(details, uv)
+        let width = fwidth(uv_rot)
+        let grain = hash21(uv)
+        if mask < smoothstep(0.1, 0.5, grain) { discard }
+        let illumination = vec3f(0.0)
+        for i in 0..32 {
+            let lamp = instruments.lamps[i]
+            if lamp.w <= 0.0 { break }
+            let delta = lamp.xyz - world
+            if delta.y < 0.0 { continue }
+            illumination += delta * inversesqrt(max(dot(delta, delta), 0.01))
+        }
+        let fade = exp(-distance(frame.eye.xyz, world) * 0.01)
+        let albedo = (base + glass + signage + surface + paint).rgb * 0.2
+        let color = mix(sky, albedo * (illumination + shadowing) + reflected, fade)
+        pixel = vec4f(color, width.x + projected.w + instruments.vehicles[47].x + model[3].w)
+    }
+}

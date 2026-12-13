@@ -127,6 +127,7 @@ fn suite(compiler) {
     // The same typed shader frontend and emitters run inside the self-hosted
     // Wasm compiler. Compare complete outputs against the native compiler.
     let shader_names=h_args("examples/seta/shaders/triangle-vertex.seta","examples/seta/shaders/triangle-fragment.seta","examples/seta/shaders/textured-vertex.seta","examples/seta/shaders/textured-fragment.seta","examples/seta/shaders/vector-compute.seta","tests/shaders/structs-compute.seta");h_add(shader_names,"examples/seta/shaders/shadow-fragment.seta");
+    h_add(shader_names,"tests/shaders/surface-fragment.seta");h_add(shader_names,"tests/shaders/world-vertex.seta");h_add(shader_names,"tests/shaders/world-fragment.seta");
     let shader_targets=h_args("glsl","wgsl","glsl-es",0,0,0);let si=0;
     while si<h_count(shader_names) {
         let sj=0;let shader_count=3;if si==4 || si==5 {shader_count=2;}while sj<shader_count {

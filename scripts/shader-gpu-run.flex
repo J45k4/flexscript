@@ -27,6 +27,35 @@ fn sh_render(dir,vertex,fragment,textured) {
     if textured {gfx_u32(ids,paint);gfx_call("glDeleteTextures",1,ids,0,0,0,0);gfx_u32(ids,uniform);gfx_call("glDeleteBuffers",1,ids,0,0,0,0);}
     gfx_call("glDeleteProgram",program,0,0,0,0,0);return 0;
 }
+// UV selects the first or second matrix, pointing down +X or -X into
+// a red/green cube. The lower half is discarded. Alpha is 192 * 0.5.
+fn sh_surface(dir) {
+    let program=gfx_program(sh_source(dir,"textured-vertex"),sh_source(dir,"surface-fragment"));
+    h_assert(program,gfx_error);
+    let matrices=alloc(128);gfx_u32(matrices,0x3f800000);gfx_u32(matrices+64,0xbf800000);
+    let uniform=sh_buffer(0,0x8a11,matrices,128);
+    let ids=alloc(12);gfx_call("glCreateTextures",0x8513,1,ids,0,0,0);
+    let cube=gfx_get_u32(ids);gfx_call("glTextureStorage2D",cube,1,0x8058,1,1,0);
+    let faces=alloc(24);gfx_u32(faces,0xff0000ff);gfx_u32(faces+4,0xff00ff00);
+    let words=alloc(88);store64(words,cube);store64(words+40,1);store64(words+48,1);
+    store64(words+56,6);store64(words+64,0x1908);store64(words+72,0x1401);store64(words+80,faces);
+    ffi_call_words(gfx_symbol("glTextureSubImage3D"),words);
+    gfx_call("glTextureParameteri",cube,0x2801,0x2600,0,0,0);
+    gfx_call("glBindTextureUnit",0,cube,0,0,0,0);
+    let atlas=gfx_texture(1,1);gfx_texture_clear(atlas,0xff4080c0);gfx_call("glBindTextureUnit",1,atlas,0,0,0,0);
+    let target=gfx_texture(64,64);gfx_texture_clear(target,0);
+    h_assert(gfx_draw(program,target,64,64,3),gfx_error);
+    let pixels=alloc(16384);h_assert(!gfx_read(target,pixels,16384),"surface readback failed");
+    let i=0;while i<4096 {
+        let expected=0;
+        if i>=2048 {expected=0x600000ff;if i%64>=32 {expected=0x6000ff00;}}
+        h_assert(gfx_get_u32(pixels+i*4)==expected,h_cat("GLSL surface mismatch at pixel ",h_int(i)));
+        i=i+1;
+    }
+    gfx_u32(ids+4,atlas);gfx_u32(ids+8,target);gfx_call("glDeleteTextures",3,ids,0,0,0,0);
+    gfx_u32(ids,uniform);gfx_call("glDeleteBuffers",1,ids,0,0,0,0);
+    gfx_call("glDeleteProgram",program,0,0,0,0,0);return 0;
+}
 fn sh_compute(dir) {
     let shader=gfx_shader(0x91b9,sh_source(dir,"vector-compute"));h_assert(shader,gfx_error);
     let program=gfx_int("glCreateProgram",0,0,0,0,0,0);gfx_call("glAttachShader",program,shader,0,0,0,0);gfx_call("glLinkProgram",program,0,0,0,0,0);
@@ -85,11 +114,24 @@ fn sh_shadow(dir) {
         h_assert((lit && r>=254 && g<=1) || (!lit && r<=1 && g>=254),h_cat("GLSL shadow comparison mismatch at x ",h_int(x)));h_assert(b>=63 && b<=65,"GLSL shadow blue channel");x=x+1;}y=y+1;}
     let ids=alloc(8);gfx_u32(ids,target);gfx_u32(ids+4,depth);gfx_call("glDeleteTextures",2,ids,0,0,0,0);gfx_call("glDeleteProgram",program,0,0,0,0,0);return 0;
 }
+fn sh_block_size(program,name,expected) {
+    let index=gfx_int("glGetUniformBlockIndex",program,name,0,0,0,0);
+    h_assert(index>=0,h_cat("Missing GLSL block ",name));
+    let bytes=alloc(4);
+    gfx_call("glGetActiveUniformBlockiv",program,index,0x8a40,bytes,0,0);
+    h_assert(gfx_get_u32(bytes)==expected,h_cat("Unexpected std140 size for ",name));
+    return 0;
+}
 fn main(argc,argv) {
     h_environment(argc,argv);let dir=b_option(argc,argv,"--dir","build/shaders");
     if !gfx_open(0,64,64) {h_print(2,h_cat3("Graphics unavailable: ",gfx_error,"\n"));gfx_close();return 77;}
     h_print(1,h_cat3("OpenGL renderer: ",gfx_renderer(),"\n"));
+    let world=gfx_program(sh_source(dir,"world-vertex"),sh_source(dir,"world-fragment"));h_assert(world,gfx_error);
+    sh_block_size(world,"sw_block0",320);
+    sh_block_size(world,"sw_block1",1616);
+    sh_block_size(world,"sw_block2",4096);
+    gfx_call("glDeleteProgram",world,0,0,0,0,0);
     sh_render(dir,"triangle-vertex","triangle-fragment",0);
-    sh_render(dir,"textured-vertex","textured-fragment",1);sh_compute(dir);sh_structs(dir);sh_shadow(dir);gfx_close();
-    h_print(1,"GLSL execution: 8192 rendered pixels, 129 compute results, 129 struct records and 4096 shadow comparisons passed\n");return 0;
+    sh_render(dir,"textured-vertex","textured-fragment",1);sh_surface(dir);sh_compute(dir);sh_structs(dir);sh_shadow(dir);gfx_close();
+    h_print(1,"GLSL execution: 12288 rendered pixels, 129 compute results, 129 struct records and 4096 shadow comparisons passed\n");return 0;
 }
