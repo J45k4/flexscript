@@ -7,7 +7,8 @@ global gr_error=0;
 // Context +424 tracks scissor enable; +432 is known opacity of this window
 // backbuffer. FBO clears do not affect it; swap/resize/surface changes reset it.
 // +440..464 cache the physical scissor rectangle; +472/480 cache the shader's
-// logical viewport. The canvas owns its context/program/VAO/VBO/texture unit.
+// logical viewport. +488 holds the pending read/draw buffer for framebuffer zero.
+// The canvas owns its context/program/VAO/VBO/texture unit.
 fn gr_fail(text){gr_error=text;return 0;}
 fn gr_egl(g,name,a,b,c,d,e,f){return ffi_call(ffi_symbol(load64(g),name),a,b,c,d,e,f);}
 fn gr_egli(g,name,a,b,c,d,e,f){return ffi_call_i32(ffi_symbol(load64(g),name),a,b,c,d,e,f);}
@@ -16,7 +17,7 @@ fn gr_gl(g,index,a,b,c,d,e,f){return ffi_call(load64(g+512+index*8),a,b,c,d,e,f)
 fn gr_words(g,index,count){return ffi_words_call(load64(g+56),load64(g+512+index*8),g+320,count);}
 fn gr_arg(g,index,value){store64(g+320+index*8,value);return 0;}
 fn gr_functions(g){
-    let names="glCreateShader;glShaderSource;glCompileShader;glGetShaderiv;glGetShaderInfoLog;glDeleteShader;glCreateProgram;glAttachShader;glLinkProgram;glGetProgramiv;glGetProgramInfoLog;glDeleteProgram;glUseProgram;glGetUniformLocation;glUniform2i;glUniform1i;glGenVertexArrays;glBindVertexArray;glDeleteVertexArrays;glGenBuffers;glBindBuffer;glBufferData;glDeleteBuffers;glEnableVertexAttribArray;glVertexAttribIPointer;glGenTextures;glBindTexture;glTexParameteri;glTexImage2D;glTexSubImage2D;glDeleteTextures;glActiveTexture;glGenFramebuffers;glBindFramebuffer;glFramebufferTexture2D;glCheckFramebufferStatus;glDeleteFramebuffers;glViewport;glEnable;glDisable;glScissor;glBlendFuncSeparate;glDrawArrays;glClearBufferfv;glPixelStorei;glReadPixels;glGetString;glGetIntegerv;glGetError;";
+    let names="glCreateShader;glShaderSource;glCompileShader;glGetShaderiv;glGetShaderInfoLog;glDeleteShader;glCreateProgram;glAttachShader;glLinkProgram;glGetProgramiv;glGetProgramInfoLog;glDeleteProgram;glUseProgram;glGetUniformLocation;glUniform2i;glUniform1i;glGenVertexArrays;glBindVertexArray;glDeleteVertexArrays;glGenBuffers;glBindBuffer;glBufferData;glDeleteBuffers;glEnableVertexAttribArray;glVertexAttribIPointer;glGenTextures;glBindTexture;glTexParameteri;glTexImage2D;glTexSubImage2D;glDeleteTextures;glActiveTexture;glGenFramebuffers;glBindFramebuffer;glFramebufferTexture2D;glCheckFramebufferStatus;glDeleteFramebuffers;glViewport;glEnable;glDisable;glScissor;glBlendFuncSeparate;glDrawArrays;glClearBufferfv;glPixelStorei;glReadPixels;glGetString;glGetIntegerv;glGetError;glDrawBuffer;glReadBuffer;";
     let at=0;let index=0;while load8(names+at){let n=0;while load8(names+at)!=59{store8(g+1024+n,load8(names+at));n=n+1;at=at+1;}store8(g+1024+n,0);at=at+1;let p=gr_proc(g,g+1024);if !p{return gr_fail("Required OpenGL 3.3 entry point is unavailable");}store64(g+512+index*8,p);index=index+1;}return 1;
 }
 fn gr_shader(g,type,source){
@@ -40,7 +41,16 @@ fn gr_size(g,width,height){
 fn gr_target(g,texture){
     if texture && load64(texture+56)!=g{return gr_fail("Texture belongs to another renderer");}let fbo=0;let width=load64(g+128);let height=load64(g+136);
     if texture{fbo=load64(texture+40);if !fbo{return gr_fail("Texture is not a render target");}width=load64(texture+8);height=load64(texture+16);}
-    gr_flush(g);store64(g+104,texture);store64(g+144,width);store64(g+152,height);gr_gl(g,33,0x8d40,fbo,0,0,0,0);gr_gl(g,37,0,0,width,height,0,0);if load64(g+424){gr_gl(g,39,0x0c11,0,0,0,0,0);}store64(g+424,0);if !texture{let client=load64(g+72);width=load64(client+72);height=load64(client+80);}return gr_size(g,width,height);
+    gr_flush(g);store64(g+104,texture);store64(g+144,width);store64(g+152,height);gr_gl(g,33,0x8d40,fbo,0,0,0,0);
+    // A surface switch can happen while a layer is bound. Apply the new
+    // selection once, when framebuffer zero is bound, never to a layer.
+    let buffer=load64(g+488);
+    if !fbo && buffer{
+        gr_gl(g,49,buffer,0,0,0,0,0);
+        gr_gl(g,50,buffer,0,0,0,0,0);
+        store64(g+488,0);
+    }
+    gr_gl(g,37,0,0,width,height,0,0);if load64(g+424){gr_gl(g,39,0x0c11,0,0,0,0,0);}store64(g+424,0);if !texture{let client=load64(g+72);width=load64(client+72);height=load64(client+80);}return gr_size(g,width,height);
 }
 fn gr_clip(g,x,y,width,height){
     let pw=load64(g+144);let ph=load64(g+152);let vw=load64(g+112);let vh=load64(g+120);
@@ -112,7 +122,13 @@ fn gr_resize(g){
 // objects are released before the xdg role is destroyed and remapped.
 fn gr_surface(g,hidden,width,height){
     let display=load64(g+16);let surface=0;if hidden{let attrs=g+2048;bytes_store32(attrs,0x3057);bytes_store32(attrs+4,width);bytes_store32(attrs+8,0x3056);bytes_store32(attrs+12,height);bytes_store32(attrs+16,0x3038);surface=gr_egl(g,"eglCreatePbufferSurface",display,load64(g+64),attrs,0,0,0);}else{surface=gr_egl(g,"eglCreateWindowSurface",display,load64(g+64),load64(g+48),0,0,0);}if !surface{return gr_fail("Cannot create the native window/offscreen EGL surface");}
-    if gr_egli(g,"eglMakeCurrent",display,surface,surface,load64(g+32),0,0)!=1{gr_egl(g,"eglDestroySurface",display,surface,0,0,0,0);return gr_fail("Cannot switch the native window/offscreen EGL surface");}let old=load64(g+24);store64(g+24,surface);store64(g+304,hidden);store64(g+432,0);if old{gr_egl(g,"eglDestroySurface",display,old,0,0,0,0);}gr_egli(g,"eglSwapInterval",display,0,0,0,0,0);return 1;
+    if gr_egli(g,"eglMakeCurrent",display,surface,surface,load64(g+32),0,0)!=1{gr_egl(g,"eglDestroySurface",display,surface,0,0,0,0);return gr_fail("Cannot switch the native window/offscreen EGL surface");}
+    // The same context moves between a single-buffered EGL pbuffer
+    // (GL_FRONT) and a double-buffered Wayland window (GL_BACK).
+    let buffer=0x0405;if hidden{buffer=0x0404;}
+    store64(g+488,buffer);
+    let old=load64(g+24);store64(g+24,surface);store64(g+304,hidden);store64(g+432,0);
+    if old{gr_egl(g,"eglDestroySurface",display,old,0,0,0,0);}gr_egli(g,"eglSwapInterval",display,0,0,0,0,0);return 1;
 }
 fn gr_suspend(g){if load64(g+304){return 1;}gr_flush(g);if !gr_surface(g,1,load64(g+128),load64(g+136)){return 0;}return gr_target(g,load64(g+104));}
 fn gr_present(g){

@@ -47,8 +47,28 @@ fn gui_present(window) {
 }
 // Read before present: SDL does not promise to retain the backbuffer afterwards.
 fn gui_read_pixels(window,pixels,pitch,bytes) {
-    let p=gui__canvas(window);if !p || !gui__dimensions(p) {return 0;}
-    if !gui__buffer(pixels,load64(p+72),load64(p+80),pitch,bytes) {return 0;}
-    if gui__native{return gr_read(load64(p+8),pixels,pitch,bytes);}
-    if gui__int("SDL_RenderReadPixels",load64(p+8),0,0x16762004,pixels,pitch,0)<0 {return gui__sdl_error();}return 1;
+    let p=gui__canvas(window);if !p{return 0;}
+    let renderer=load64(p+8);let width=0;let height=0;
+    if gui__native{
+        // gr_target tracks the physical dimensions of the currently bound
+        // framebuffer, including layers smaller or larger than the window.
+        width=load64(renderer+144);height=load64(renderer+152);
+    }else{
+        let texture=gui__call("SDL_GetRenderTarget",renderer,0,0,0,0,0);
+        if texture{
+            if gui__int("SDL_QueryTexture",texture,0,0,gui__scratch,gui__scratch+4,0)<0{return gui__sdl_error();}
+            width=gui__u32(gui__scratch);height=gui__u32(gui__scratch+4);
+        }else{
+            if !gui__dimensions(p){return 0;}
+            width=load64(p+72);height=load64(p+80);
+        }
+    }
+    if !gui__buffer(pixels,width,height,pitch,bytes){return 0;}
+    if gui__native{return gr_read(renderer,pixels,pitch,bytes);}
+    // A scaled SDL viewport may exceed the active texture. Limit the read
+    // to the same physical rectangle that passed the byte-count check.
+    gui__zero(gui__scratch,16);
+    gui__put32(gui__scratch+8,width);gui__put32(gui__scratch+12,height);
+    if gui__int("SDL_RenderReadPixels",renderer,gui__scratch,0x16762004,pixels,pitch,0)<0{return gui__sdl_error();}
+    return 1;
 }

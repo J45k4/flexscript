@@ -3,9 +3,10 @@ import "../../libs/gui/draw.flex";
 import "../../scripts/lib/json.flex";
 global cc_out=0;global cc_checks=0;
 fn cc_pixels(window,width,height){
-    let pixels=alloc(width*height*4);h_assert(pixels>0,"Cannot allocate clear capture");let p=gui__record(window);let ok=0;
-    if gui__native{ok=gr_read(load64(p+8),pixels,width*4,width*height*4);}else{ok=gui__int("SDL_RenderReadPixels",load64(p+8),0,0x16762004,pixels,width*4,0)==0;}
-    if !ok{if gui__native{h_assert(0,gr_error);}else{gui__sdl_error();h_assert(0,gui_error);}}return pixels;
+    let n=width*height*4;let pixels=alloc(n);h_assert(pixels>0,"Cannot allocate clear capture");
+    h_assert(!gui_read_pixels(window,pixels,width*4,n-1),"Accepted a short canvas readback buffer");
+    if !gui_read_pixels(window,pixels,width*4,n){h_assert(0,gui_error);}
+    return pixels;
 }
 fn cc_expect(window,name,width,height,outside,inside,rectangle){
     let pixels=cc_pixels(window,width,height);h_save_bytes(h_cat3(cc_out,name,".rgba"),pixels,width*height*4,420);let y=0;
@@ -15,7 +16,11 @@ fn cc_expect(window,name,width,height,outside,inside,rectangle){
 fn main(argc,argv){
     h_environment(argc,argv);h_assert(argc==3,"capture-prefix report.json");cc_out=load64(argv+8);
     let window=gui_open("Canvas clear fixture",320,240,GUI_RESIZABLE|GUI_HIGH_DPI);h_assert(window && gui_canvas_open(window,0),gui_error);let event=gui_event();let warm=0;while warm<3{h_assert(gui_clear(window,0x101820) && gui_present(window),gui_error);let until=gui_ticks()+40;while gui_ticks()<until{while gui_poll(event){}gui_wait(1);}warm=warm+1;}
-    let width=gui_pixel_width(window);let height=gui_pixel_height(window);let vw=gui_width(window)/2;let vh=gui_height(window)/2;h_assert(width%4==0 && height%4==0 && vw%4==0 && vh%4==0,"Clear fixture needs integral quarter boundaries");h_assert(gui_canvas_size(window,vw,vh) && gui_canvas_unclip(window) && gui_clear(window,0x102030) && gui_canvas_clip(window,vw/4,vh/4,vw/2,vh/2),gui_error);
+    let width=gui_pixel_width(window);let height=gui_pixel_height(window);let vw=gui_width(window)/2;let vh=gui_height(window)/2;
+    // At 2x a 1600x1000 surface has a 500-unit logical height. Its half
+    // has fractional quarters. Keep the aspect ratio and use 2:1 scaling.
+    if vw%4 || vh%4{vw=width/2;vh=height/2;}
+    h_assert(width%4==0 && height%4==0 && vw%4==0 && vh%4==0,"Clear fixture needs integral quarter boundaries");h_assert(gui_canvas_size(window,vw,vh) && gui_canvas_unclip(window) && gui_clear(window,0x102030) && gui_canvas_clip(window,vw/4,vh/4,vw/2,vh/2),gui_error);
     // A queued draw before clear must not survive or be reordered after it.
     h_assert(gui_fill(window,0,0,vw,vh,0xff0000) && gui_clear(window,0x234567) && gui_fill(window,0,0,vw,vh,0x60c080),gui_error);cc_expect(window,"window-clipped",width,height,0xff234567,0xff60c080,1);
     if gui__native{h_assert(load64(load64(gui__record(window)+8)+432),"Whole opaque clear failed to prove window opacity");}
