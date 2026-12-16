@@ -96,6 +96,9 @@ fn te_state_io() {
 }
 fn te_array_trap(body) {
     t_program(h_cat3("plugin test v1 {} state {a:i32[3]=[1,2,3] guard:i32=99} fn bad(i:i32)->i32{",body,"} fn main()->i32{return bad(read_word())}"));
+    return te_index_traps();
+}
+fn te_index_traps() {
     te_compile(t_fixture,0,t_binary);let module=h_join(t_work,"trap.wasm");te_compile(t_fixture,"wasm32",module);
     let indices=h_args("-1","3","4294967296","9223372036854775807",0,0);let i=0;
     while i<h_count(indices) {
@@ -322,7 +325,7 @@ fn te_platform_link() {
     args=h_args(t_compiler,"--platform",platform,"--target","ir",t_fixture);h_add(args,"-o");h_add(args,t_binary);
     p=h_run(args);h_check(p,1,0);t_assert(h_has(h_err(p),"--platform supports native, VM, Wasm and ESP32 output"),h_err(p));
     te_reject("extern fn main()->i32;","main cannot be extern");
-    te_reject("extern fn f()->i32 {return 1} fn main()->i32{return 0}","only pure function declarations");
+    te_reject("extern fn f()->i32 {return 1} fn main()->i32{return 0}","expected SetaScript fn, actor or message");
     te_reject("fn main()->i32{return syscall(60,0,0,0,0,0,0)}","host calls are not supported");
     // Trusted code still runs under the VM capability policy it is linked into.
     h_save(partial,"fn mix(a,b){return syscall(39,0,0,0,0,0,0);}\nfn odd(a){return 0;}\nfn wide(){return 0;}\n");
@@ -410,6 +413,125 @@ fn te_imports() {
     te_routes("examples/seta/imports/game.seta",42);
     h_setenv("FLEXSCRIPT_LIB",original);return 0;
 }
+fn te_actors() {
+    let source="examples/seta/actors.seta";let artifact=h_join(t_work,"actors.fir");
+    let external=h_join(t_work,"external-actors.fir");
+    te_routes(source,42);te_compile(source,"ir",artifact);
+    te_language="ir";te_routes(artifact,42);te_language=0;
+    te_frontend="examples/extensions/seta.flex";te_compile(source,"ir",external);
+    t_assert(h_equal(h_sha(artifact),h_sha(external)),"external and bundled actor IR identity");
+    te_routes(source,42);te_frontend=0;
+    // Both kinds of declarations can refer forward, including across imports.
+    let entry=h_join(t_work,"actor-main.seta");let lib=h_join(t_work,"actor-lib.seta");
+    h_save(lib,"actor Relay {\n  on start(to) { send to.add(21) send to.add(21) }\n}\n");
+    h_save(entry,"plugin test v1 {}\nimport \"actor-lib.seta\"\nmessage start(target:Handle<Score>)\nactor Score { state { pub value=0 } on add(n:i32){value+=n} message add(amount:i32) }\nfn main()->i32{send Relay.start(Score) deliver(Relay) deliver(Score) return Score.value}");
+    te_routes(entry,42);
+    h_save(lib,"actor Relay {\n  on start(a,b) {}\n}\n");
+    te_import_bad(entry,"handler argument count","actor-lib.seta:2:6: error");
+    h_save(lib,"actor Relay {\n  on start(to) {\n    while true {}\n  }\n}\n");
+    te_import_bad(entry,"unbounded while loops","actor-lib.seta:3:5: error");
+    // Interleaved tags, a wraparound while delivering and explicit lifetimes.
+    let lifetime=h_buffer();
+    h_text(lifetime,"plugin test v1 {} state {saved:i32=0}\n");
+    h_text(lifetime,"actor Meter[3] inbox 4 {\n");
+    h_text(lifetime,"  state {pub n=1}\n");
+    h_text(lifetime,"  on spawned {n+=id}\n");
+    h_text(lifetime,"  on despawning {state.saved+=n}\n");
+    h_text(lifetime,"  message add(value:i32)\n");
+    h_text(lifetime,"  on add(k){n+=k}\n");
+    h_text(lifetime,"  message clear\n");
+    h_text(lifetime,"  on clear {reset(self) send self.add(5)}\n");
+    h_text(lifetime,"}\n");
+    h_text(lifetime,"fn main()->i32{\n");
+    h_text(lifetime,"  let m=Meter[1] spawn(m)\n");
+    h_text(lifetime,"  if m.n!=2 {return 1}\n");
+    h_text(lifetime,"  send m.add(1) send m.clear() send m.add(2) send m.add(3)\n");
+    h_text(lifetime,"  if deliver(m)!=2 or pending(m)!=1 or m.n!=1 {return 2}\n");
+    h_text(lifetime,"  if deliver(m)!=1 or m.n!=6 {return 3}\n");
+    h_text(lifetime,"  send m.add(6) despawn(m)\n");
+    h_text(lifetime,"  if pending(m)!=0 or m.n!=1 {return 4}\n");
+    h_text(lifetime,"  return state.saved*7\n");
+    h_text(lifetime,"}\n");
+    te_program(h_data(lifetime),42);
+    // Evaluate the target and named arguments once, in source order. Names in
+    // the handler differ from those in the declaration, including a handle.
+    let named=h_buffer();
+    h_text(named,"plugin test v1 {} state {calls:i32=0}\n");
+    h_text(named,"fn next()->i32{state.calls+=1 return state.calls}\n");
+    h_text(named,"message set(a:i32,b:i32,other:Handle<Bucket>)\n");
+    h_text(named,"actor Bucket[2] inbox 1 {\n");
+    h_text(named,"  state {pub value:i32} state {enabled:bool=true}\n");
+    h_text(named,"  on set(x,y,peer) {if enabled and peer!=self {value=x*10+y enabled=false}}\n");
+    h_text(named,"  message offset(number:i32) -> i32\n");
+    h_text(named,"  on offset(n) {return self.value+n}\n");
+    h_text(named,"}\n");
+    h_text(named,"fn main()->i32{\n");
+    h_text(named,"  send Bucket[next()].set(b:next(),other:Bucket[0],a:next())\n");
+    h_text(named,"  if state.calls!=3 or deliver(Bucket[1])!=1 {return 1}\n");
+    h_text(named,"  return ask Bucket[1].offset(10)\n");
+    h_text(named,"}\n");
+    te_program(h_data(named),42);
+    // Tags with different payload widths share a ring. Check FIFO order,
+    // self-sends, free slots after wraparound and explicit self.field writes.
+    let ring=h_buffer();
+    h_text(ring,"plugin test v1 {} actor Ring[2] inbox 3 {state {pub n:i32}\n");
+    h_text(ring,"message digit(n:i32,again:bool) on digit(n,again){self.n*=10 self.n+=n if again {send self.digit(n,false)}}\n");
+    h_text(ring,"message twice on twice {n*=2} message clear()->i32 on clear{n=0 return 0}}\n");
+    h_text(ring,"fn main()->i32{let r=Ring[1] repeat(50){\n");
+    h_text(ring,"send r.digit(2,true) send r.twice() send r.digit(3,true)\n");
+    h_text(ring,"if deliver(r)!=3 or r.n!=43 or pending(r)!=2 {return 1}\n");
+    h_text(ring,"if not send r.twice() or send r.twice() {return 2}\n");
+    h_text(ring,"if deliver(r)!=3 or r.n!=8646 or pending(r)!=0 {return 3}\n");
+    h_text(ring,"ask r.clear() send r.twice() deliver(r)} return 42+Ring[0].n}\n");
+    te_program(h_data(ring),42);
+    let platform=h_join(t_work,"actor-host.flex");
+    h_save(platform,"fn seat(){return 1;} fn points(i){return i*42;}");
+    te_platform=platform;
+    te_program("plugin test v1 {} extern fn seat()->Handle<Score> extern fn points(i:i32)->i32 actor Score[2]{message get()->i32 on get{return points(id)}} fn main()->i32{let s=seat() return ask s.get()}",42);
+    te_platform=0;
+    te_program("plugin test v1 {} actor Foo {} fn main()->i32{let actor=20 let message=22 let on=0 return actor+message+on+pending(Foo)+deliver(Foo)}",42);
+    // Every constructed handle is checked, even if its handler has no state.
+    t_program("plugin test v1 {} actor A[3]{message ping on ping{}} fn at(i:i32)->Handle<A>{return A[i]} fn main()->i32{let a=at(read_word()) send a.ping() return 0}");
+    te_index_traps();
+    te_reject("actor A{} actor A{}","duplicate SetaScript actor");
+    te_reject("actor A[0]{}","invalid SetaScript actor count");
+    te_reject("actor A inbox 0 {}","invalid SetaScript inbox capacity");
+    te_reject("actor A[50000] inbox 50000 {message ping on ping{}}","inbox exceeds IR state limit");
+    te_reject("actor A{state{x=1} state{x=0}}","duplicate actor state field");
+    te_reject("actor A{state{x}}","requires a type or initializer");
+    te_reject("actor A{state{x:bool=2}}","boolean state initializer");
+    te_reject("actor A{state{id=0}}","read-only");
+    te_reject("actor A{message m(x:i32,x:bool)}","duplicate message parameter");
+    te_reject("message m() message m(x:i32)","duplicate SetaScript message");
+    te_reject("actor A{message m message m}","duplicate SetaScript message");
+    te_reject("actor A{on m{}}","unknown SetaScript message");
+    te_reject("actor A{message m on m{} on m{}}","duplicate SetaScript handler");
+    te_reject("message m(x:bool) actor A{on m(n:i32){}}","handler parameter type mismatch");
+    te_reject("message m(x:bool) actor A{on m{}}","handler argument count");
+    te_reject("message m(x:Handle<Unknown>)","unknown SetaScript actor");
+    te_reject("actor A{on spawned(k){}}","lifecycle handlers take no arguments");
+    te_reject("actor A{on spawned{self=1}}","read-only");
+    te_reject("actor A{on spawned{let id=2}}","read-only");
+    te_reject("actor A{on spawned{}} fn main()->i32{send A.spawned() return 0}","use spawn or despawn");
+    te_reject("actor A{state{x=1}} fn main()->i32{return A.x}","private actor state");
+    te_reject("actor A{state{pub x=1}} fn main()->i32{A.x=3 return 0}","write actor state");
+    te_reject("actor A[2]{} fn main()->i32{return pending(A)}","requires an index");
+    te_reject("actor A{} actor B{} fn main()->i32{let a:Handle<A>=B return 0}","type mismatch");
+    te_reject("actor A{} fn main()->i32{send A.m() return 0}","no handler");
+    te_reject("actor A{message m(x:i32) on m(n){}} fn main()->i32{send A.m() return 0}","argument count");
+    te_reject("actor A{message m(x:i32) on m(n){}} fn main()->i32{send A.m(true) return 0}","type mismatch");
+    te_reject("actor A{message m(x:i32) on m(n){}} fn main()->i32{send A.m(n:1) return 0}","unknown named argument");
+    te_reject("actor A{message m(x:i32,y:i32) on m(a,b){}} fn main()->i32{send A.m(x:1,x:2) return 0}","duplicate named argument");
+    te_reject("actor A{message m(x:i32,y:i32) on m(a,b){}} fn main()->i32{send A.m(1,y:2) return 0}","cannot mix named");
+    te_reject("actor A{message m on m{return 1}}","cannot return a value");
+    te_reject("actor A{message m()->bool on m{}}","handler must return on every path");
+    te_reject("actor A{message m()->bool on m{return 0}}","type mismatch");
+    te_reject("actor A{message m on m{}} fn main()->i32{return ask A.m()}","requires send");
+    te_reject("actor A{message m()->bool on m{return true}} fn main()->i32{send A.m() return 0}","requires ask");
+    te_reject("actor A{message m()->i32 on m{return ask self.m()}} fn main()->i32{return 0}","recursion");
+    te_reject("actor A{message m on m{deliver(self)}} fn main()->i32{return 0}","recursion");
+    return 0;
+}
 fn suite(compiler) {
     // Let the frontend's 60-second guest deadline report its own failure.
     h_timeout=120000;
@@ -449,13 +571,13 @@ fn suite(compiler) {
     te_reject("fn main()->i32{let n=5 for i in 0..n {} return 42}","bounds must be integer literals");
     te_reject("fn main()->i32{for i in 0..5 {i=4}return 42}","index is read-only");
     te_reject("fn main()->i32{repeat(1000001){}return 42}","bounds exceed");
-    te_reject("fn main()->f32{return 42}","only i32 and bool");
+    te_reject("fn main()->f32{return 42}","expected i32, bool or Handle<Actor>");
     te_reject("fn main()->i32{return 4.2}","floating point");
     te_reject("fn main()->i32{return syscall(60,0,0,0,0,0,0)}","host calls are not supported");
     te_reject("fn main()->i32{let x=1 let x=2 return x}","duplicate SetaScript local");
     te_reject("fn main()->i32{{let x=42}return x}","unknown SetaScript local");
     te_reject("fn main()->i32{if true {return 42}}","return on every path");
-    te_reject("actor Foo {} fn main()->i32{return 42}","only pure function");
+    te_actors();
     te_reject("fn main()->i32{return true ? 42 : false}","type mismatch");
     te_reject("fn main()->i32{return (1 and 2) ? 42 : 0}","type mismatch");
     te_reject("fn main()->i32{return 9223372036854775808}","out of range");

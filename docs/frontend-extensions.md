@@ -128,14 +128,16 @@ frontend works there without that transport.
 Guest application permissions still follow `flexscript run` options. Native and Wasm
 AOT output are not fuel-metered; the embedding host controls their execution.
 
-## Initial SetaScript subset
+## CPU SetaScript subset
 
 Supported:
 
 - One empty `plugin name[.name...] v1 {}` header in the entry file, followed
   by optional `import "path"` declarations.
-- `fn` and `cosmetic fn`, typed `i32`/`bool` parameters and return values,
+- `fn` and `cosmetic fn`, typed `i32`, `bool` and `Handle<T>` parameters and return values,
   forward calls and return-type checks. `main() -> i32` is required.
+- [Actors and messages](#actors-and-messages) with checked state, bounded
+  inboxes, explicit delivery and synchronous replies.
 - Inferred or annotated `let`, mutable locals, lexical scopes, assignment and
   `+=`, `-=`, `*=`, `/=`.
 - Integer arithmetic, comparisons, bitwise operations, `and`/`or`/`not`, and
@@ -152,16 +154,92 @@ This does not claim 32-bit arithmetic or full parity with the original checker.
 Decimal integer literals are supported; hexadecimal, floats and unit-bearing
 literals are not supported yet.
 
-Floats/fixed point, vectors, records, collections, replicated actors, handlers,
-assets, host calls and nonempty plugin configuration currently produce
-errors. Source files can be split with [imports](#setascript-imports). Typed floating-point/aggregate IR and host-service interfaces are the
-next steps before compiling the actual Setaworld engine and content. Supported
-syntax is parsed and type-checked, rather than silently skipping other features.
+The CPU frontend rejects floats, fixed point, vectors, records, general
+collections, replication annotations, assets and nonempty plugin configuration.
+Host calls require explicit `extern fn` declarations and a trusted `--platform`
+module. Source files can be split with [imports](#setascript-imports).
+
+## Actors and messages
+
+The compiler lowers actor storage, handlers and mailboxes to checked FIR
+arrays and functions. The resulting program runs without a separate actor
+runtime. The application chooses when to deliver each inbox.
+
+```seta
+plugin example.score v1 {}
+
+message award(points: i32)
+
+actor Score[2] inbox 1 {
+    state { pub total: i32 = 0 }
+
+    on award(value) { total += value }
+
+    message reached(goal: i32) -> bool
+    on reached(goal) { return total >= goal }
+}
+
+fn main() -> i32 {
+    let player: Handle<Score> = Score[1]
+    if not send player.award(points: 42) { return 1 }
+    if player.total != 0 or deliver(player) != 1 { return 2 }
+    return ask player.reached(40) ? player.total : 0
+}
+```
+
+The [runnable example](../examples/seta/actors.seta) also covers a full inbox
+and a handler sending to itself. It returns 42 on native, VM and Wasm targets.
+
+### Instances and state
+
+- `actor Door { ... }` declares one static instance named `Door`.
+  `actor Score[2] { ... }` declares a pool indexed from zero. Constructing
+  `Score[i]` evaluates `i` once and traps if it is out of bounds. A
+  `Handle<Score>` identifies a slot across resets. Applications that reuse
+  slots for different entities can attach a generation number to delayed work.
+- Each slot starts with its field defaults and an empty inbox. State fields
+  accept an `i32` or `bool` type, a literal default, or both. Omitted values
+  start at zero or false. Multiple state blocks merge. Inside a handler,
+  read and write fields by name or use `self.field` to disambiguate a local
+  with the same name. Other code can read fields marked `pub`.
+  The read-only names `id` and `self` denote the slot index and its typed handle.
+- `spawn(a)` restores defaults, clears mail and runs an optional `on spawned`
+  handler. `despawn(a)` runs `on despawning` before clearing mail and restoring
+  defaults. `reset(a)` clears the slot without calling either hook. These
+  operations return zero. The application determines when a slot is occupied.
+
+### Message delivery
+
+- A module-level `message` can be handled by several actor types. A declaration
+  inside an actor takes precedence for that type. Declarations may follow use.
+  An `on` handler binds arguments by position. Its parameter names can differ
+  from the declaration and optional type annotations must agree. Zero-argument
+  handlers may omit parentheses.
+- Use positional arguments or name every argument with the **message**
+  parameter names. Arguments are evaluated once in source order. The receiver
+  can be a singleton, an indexed pool, `self` or a local handle.
+- `send a.event(...)` appends to that slot's FIFO and returns a boolean. A full
+  inbox returns false and retains its current messages. One-way handlers can
+  fall through or use a bare `return`. `pending(a)` counts queued messages.
+- `deliver(a)` returns the number of handlers run. It snapshots the count and
+  removes each message before entering the handler. New mail to that inbox
+  waits for the next delivery. Resetting that slot cancels the remaining batch.
+- Declare a reply with `message name(...) -> T`. `ask a.name(...)` executes
+  immediately and requires a result on every path. Synchronous call cycles,
+  including cycles through delivery, are rejected. Queued self-sends are safe.
+
+Inbox capacity defaults to 16 per slot and accepts literals from 1 to 1,000,000.
+Only actors with one-way handlers allocate a queue. The largest payload sets
+the width of each entry. All pools share the FIR state budget of 16,777,216
+words. The frontend permits 16,384 actor declarations and members in total.
+Handlers and generated helpers count toward the [function limit](#bounded-seta-function-graphs).
+This subset provides local execution. Networking, replication and the game
+clock belong to the application.
 
 ## SetaScript imports
 
 A SetaScript program can span several files. Imports follow the entry file's
-plugin header and precede its `state` block and functions:
+plugin header and precede its `state` block, actors, messages and functions.
 
 ```seta
 plugin flex.imports v1 {}
@@ -215,7 +293,7 @@ build/stage2 --target wasm32 examples/seta/imports/game.seta -o build/game.wasm
   including type errors inside imported files. A missing import reports the
   importing file and the quoted path:
   `main.seta:4:8: error: cannot find SetaScript import "shapes/area"`.
-- **Limits.** The 4,096-function bound, 256 distinct files (including the entry
+- **Limits.** The 16,384-function bound, 256 distinct files (including the entry
   file) and the 64 MiB SetaScript source bound apply to the whole import graph.
   The source loader enforces them, and also prevents the output from replacing
   any loaded source file. Every function in every imported file is compiled;
@@ -386,7 +464,7 @@ of table capacity, including the actual JIT path.
 
 All numeric values still use signed i64 word semantics. Setaworld deliberately
 uses millimetres and millidegrees; this extension does not add floats, rich
-records, actor syntax or collections. The extension suite checks large tables,
+records or general collections. The extension suite checks large tables,
 explicit/broadcast initializers, type errors, index evaluation once, real JIT
 execution, all four bounds routes, module isolation, serialized-IR replay and
 malformed spans. The Wasm suite compiles FIR3 Seta source inside a byte-identical
@@ -400,7 +478,7 @@ Instruction code remains bounded to 1 MiB. FIR1, FIR2 and FIR3 retain their
 earlier state and artifact limits; an artifact that exceeds those limits must
 declare FIR4. The builder selects it automatically when necessary.
 
-The SetaScript frontend permits 1,024 nonrecursive functions. Its call graph,
+The SetaScript frontend permits 16,384 nonrecursive functions. Its call graph,
 state arrays, typed initializers and checked access rules remain bounded. An
 external frontend originally used a 64 MiB guest heap and a 30-second deadline;
 FIR5's larger transport now uses the bounded budgets below. Application `--memory` limits continue to apply independently: a module

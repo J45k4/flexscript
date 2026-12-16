@@ -185,6 +185,9 @@ def main():
         compile_arm(Path("examples/seta/policy.seta"))
         result_is(arm, 42)
         passed("SetaScript control flow")
+        compile_arm(Path("examples/seta/actors.seta"))
+        result_is(arm, 42)
+        passed("SetaScript actor inboxes, self-sends and replies")
         seta.write_text("plugin arm64.large v1 {} state {a:i32[1048576]=0} "
                         "fn main()->i32 {state.a[1048575]=42 return state.a[1048575]}")
         compile_arm(seta)

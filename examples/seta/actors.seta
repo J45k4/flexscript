@@ -1,0 +1,36 @@
+plugin examples.actors v1 {}
+
+// A send appends to one actor's bounded inbox. The scheduler chooses when
+// to deliver a round. A handler's own sends wait until the following round.
+message add(amount: i32, again: bool)
+
+actor Counter[2] inbox 2 {
+    state {
+        pub total: i32 = 1
+        locked = false
+    }
+
+    on add(value, repeatOnce) {
+        if not locked {
+            total += value
+            if repeatOnce { send self.add(value, false) }
+        }
+    }
+
+    message finish(scale: i32) -> i32
+    on finish(factor) {
+        locked = true
+        return total * factor
+    }
+}
+
+fn main() -> i32 {
+    let c: Handle<Counter> = Counter[1]
+    if not send c.add(again: true, amount: 10) { return 1 }
+    if not send c.add(0, false) { return 2 }
+    if send c.add(13, false) { return 3 }
+    if c.total != 1 or pending(c) != 2 or pending(Counter[0]) != 0 { return 4 }
+    if deliver(c) != 2 or pending(c) != 1 or c.total != 11 { return 5 }
+    if deliver(c) != 1 or pending(c) != 0 or c.total != 21 { return 6 }
+    return ask c.finish(2)
+}

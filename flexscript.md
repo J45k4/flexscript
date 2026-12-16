@@ -334,8 +334,9 @@ subsets with different device requirements and intrinsic coverage:
 [Turing SASS](docs/sass-sm75.md), [HIP/RDNA](docs/rdna.md).
 
 The bundled **SetaScript** frontend is selected by `.seta` or `--language seta`.
-Its CPU forms provide typed declarations and checked persistent state/table
-operations lowered to validated FIR. Its separate shader frontend provides
+Its CPU forms provide typed declarations, checked persistent state and
+[actors with typed messages](docs/frontend-extensions.md#actors-and-messages).
+They lower to validated FIR. Its separate shader frontend provides
 typed scalars, vectors, matrices, structs, textures and stage interfaces for
 GLSL, GLSL ES and WGSL. Shader types and syntax are not ordinary `.flex` syntax;
 shader targets require SetaScript input. See

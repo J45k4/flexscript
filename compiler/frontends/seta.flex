@@ -1,5 +1,6 @@
 import "../extension-sdk.flex";
-// Initial SetaScript frontend: pure i32/bool functions and literal-bounded loops.
+import "seta-actors.flex";
+// CPU SetaScript frontend: typed functions, actors and literal-bounded loops.
 // Integer words follow the existing SetaScript runtime's signed i64 IR.
 global s_pos=0;
 global s_token=0;
@@ -26,6 +27,7 @@ global s_state_count=0;
 // declaration offset, import list and import count; ir_source/ir_path follow
 // the file being parsed, so diagnostics name that file and line.
 global s_files=0;
+global s_file_index=0;
 global s_file_count=0;
 global s_order=0;
 global s_order_count=0;
@@ -92,7 +94,8 @@ fn s_keyword() {
 }
 fn s_name() {if s_token!=256 || s_keyword() {s_fail("expected SetaScript name");}return 0;}
 fn s_type() {
-    let ty=0;if s_is("i32") {ty=1;}else if s_is("bool") {ty=2;}else {s_fail("only i32 and bool are supported by this frontend yet");}
+    if s_is("Handle") {return sa_handle_type();}
+    let ty=0;if s_is("i32") {ty=1;}else if s_is("bool") {ty=2;}else {s_fail("expected i32, bool or Handle<Actor>");}
     s_next();return ty;
 }
 // Half-full open-addressed name index keeps large restricted frontends within
@@ -110,6 +113,7 @@ fn s_find_local(name,size) {
     let i=s_local_count-1;while i>=0 {let f=s_locals+i*32;if s_equal(name,size,load64(f),load64(f+8)) {return i;}i=i-1;}return -1;
 }
 fn s_declare(name,size,ty,readonly) {
+    if sa_actor && sa_identity(name,size) {s_fail("actor id and self are read-only");}
     if s_local_count>=4096 || s_slots>=4096 {s_fail("too many SetaScript locals");}
     let prior=s_find_local(name,size);if prior>=0 && load64(s_locals+prior*32+24)==s_depth {s_fail("duplicate SetaScript local");}
     let f=s_locals+s_local_count*32;store64(f,name);store64(f+8,size);store64(f+16,s_slots);store64(f+24,s_depth);
@@ -139,6 +143,9 @@ fn s_prefix() {
     if s_token==40 {s_next();let ty=s_expression(1);s_expect(41);return ty;}
     if s_token==256 {
         s_name();let name=ir_source+s_start;let size=s_size;s_next();
+        if sa_actors {
+            let ty=sa_prefix(name,size);if ty {return ty;}
+        }
         if s_token==40 {
             let target=s_find_function(name,size);if target<0 {s_fail("unknown SetaScript function (host calls are not supported yet)");}
             let f=s_functions+target*64;let args=load64(f+16);let count=0;s_next();
@@ -149,8 +156,14 @@ fn s_prefix() {
             }}
             s_expect(41);if count!=load64(f+24) {s_fail("wrong SetaScript argument count");}
             ir_emit(8,target);
-            // Trusted platform code returns raw words; keep SetaScript bools 0/1.
-            if load64(f+56) && load64(f+32)==2 {ir_emit(13,0);}return load64(f+32);
+            // Trusted platform code returns raw words. Normalize bools and
+            // validate handles at the boundary, before they can be forwarded.
+            let result=load64(f+32);
+            if load64(f+56) {
+                if result==2 {ir_emit(13,0);}
+                if result>2 {ir_emit(21,(load64(result+sa_span)<<32)|sa_indices);}
+            }
+            return result;
         }
         let local=s_find_local(name,size);if local<0 {s_fail("unknown SetaScript local");}
         let slot=load64(s_locals+local*32+16);ir_emit(3,slot);return load64(s_types+slot*8);
@@ -222,15 +235,30 @@ fn s_statement() {
         if s_token==58 {s_next();declared=s_type();}s_expect(61);let ty=s_expression(1);
         if declared {s_require(ty,declared);}let slot=s_declare(name,size,ty,0);ir_emit(4,slot);s_semicolon();return 0;
     }
-    if s_is("return") {s_next();s_require(s_expression(1),load64(s_functions+s_current*64+32));ir_emit(9,0);s_semicolon();return 1;}
+    if s_is("return") {
+        s_next();let ty=load64(s_functions+s_current*64+32);
+        if ty {s_require(s_expression(1),ty);}
+        else {
+            if s_token!=59 && s_token!=125 {s_fail("a one-way handler cannot return a value");}
+            ir_emit(1,0);
+        }
+        ir_emit(9,0);s_semicolon();return 1;
+    }
     if s_is("if") {return s_if();}if s_is("for") || s_is("repeat") {return s_loop();}
     if s_is("while") {s_fail("SetaScript does not allow unbounded while loops");}
     if s_token==123 {return s_block();}
     let start=s_start;
     if s_token==256 {
         let name=ir_source+s_start;let size=s_size;s_next();
+        // A handler parameter may shadow a field. Only self can write it.
+        if sa_actor && s_token==46 && s_equal(name,size,"self",4) {
+            s_next();s_name();name=ir_source+s_start;size=s_size;s_next();
+            if s_token==61 || (s_token>=272 && s_token<=275) {return sa_assign(name,size,s_token);}
+        }
         if s_token==61 || (s_token>=272 && s_token<=275) {
-            let op=s_token;let local=s_find_local(name,size);if local<0 {s_fail("unknown assignment local");}
+            let op=s_token;let local=s_find_local(name,size);
+            if local<0 && sa_actor {return sa_assign(name,size,op);}
+            if local<0 {s_fail("unknown assignment local");}
             let slot=load64(s_locals+local*32+16);let ty=load64(s_types+slot*8);
             if load64(s_readonly+slot*8) {s_fail("loop index is read-only");}
             s_assignment(slot,ty,op,4);return 0;
@@ -259,7 +287,7 @@ fn s_state_definition() {
         s_name();let name=ir_source+s_start;let size=s_size;let i=0;
         while i<s_state_count {let f=s_state_fields+i*40;if s_equal(load64(f),load64(f+8),name,size) {s_fail("duplicate engine state field");}i=i+1;}
         if s_state_count>=2048 {s_fail("too many engine state fields");}
-        s_next();s_expect(58);let ty=s_type();let span=0;
+        s_next();s_expect(58);let ty=s_type();if ty>2 {s_fail("engine state requires i32 or bool");}let span=0;
         if s_token==91 {s_next();span=s_literal();if span<1 || span>16777216 {s_fail("invalid state array span");}s_expect(93);if ir_profile<3 {ir_profile=3;}}
         s_expect(61);let base=ir_state_count;
         if span && s_token==91 {
@@ -279,7 +307,7 @@ fn s_block() {
     while s_token!=125 {if !s_token {s_fail("unterminated SetaScript block");}let r=s_statement();returns=returns || r;}
     s_expect(125);s_local_count=before;s_depth=s_depth-1;return returns;
 }
-fn s_file(index) {let f=s_files+index*48;ir_source=load64(f);ir_source_size=load64(f+8);ir_path=load64(f+16);return f;}
+fn s_file(index) {s_file_index=index;let f=s_files+index*48;ir_source=load64(f);ir_source_size=load64(f+8);ir_path=load64(f+16);return f;}
 fn seta_add_file(text,size,path) {
     if s_file_count>=256 {s_fail("too many SetaScript files (maximum 256 including entry)");}
     let f=s_files+s_file_count*48;store64(f,text);store64(f+8,size);store64(f+16,path);s_file_count=s_file_count+1;return s_file_count-1;
@@ -317,28 +345,80 @@ fn seta_scan(index) {
     }
     store64(f+24,s_start);store64(f+32,list);store64(f+40,count);return count;
 }
+fn s_skip_body() {
+    s_expect(123);let braces=1;
+    while braces {
+        if !s_token {s_fail("unterminated SetaScript function");}
+        if s_token==123 {braces=braces+1;if braces>128 {s_fail("SetaScript block nesting limit exceeded");}}
+        else if s_token==125 {braces=braces-1;}
+        s_next();
+    }return 0;
+}
 fn s_signatures(index) {
     s_file(index);s_pos=load64(s_files+index*48+24);s_next();
     if s_is("state") {s_state_definition();}
     while s_token {
         if s_is("import") {s_fail("SetaScript imports must precede state and functions");}
-        // `extern fn` declares a body supplied by a trusted --platform module.
-        let platform=0;if s_is("extern") {platform=1;s_next();}else if s_is("cosmetic") {s_next();}
-        if !s_is("fn") {s_fail("only pure function declarations are supported yet");}s_next();s_name();
-        if s_count>=ir_function_capacity {s_fail("too many SetaScript functions (maximum 16384)");}
-        let name=ir_source+s_start;let size=s_size;if s_find_function(name,size)>=0 {s_fail("duplicate SetaScript function");}
-        let f=s_functions+s_count*64;store64(f,name);store64(f+8,size);let args=s_locals;s_next();s_expect(40);
-        let count=0;if s_token!=41 {let more=1;while more {
-            s_name();if count>=4096 {s_fail("too many parameters");}store64(args+count*32,ir_source+s_start);store64(args+count*32+8,s_size);
-            s_next();s_expect(58);store64(args+count*32+16,s_type());count=count+1;
-            if s_token==44 {s_next();}else {more=0;}
-        }}
-        s_expect(41);let saved=alloc((count+1)*32);if saved<0 {s_fail("frontend allocation failed");}let at=0;while at<count*32 {store8(saved+at,load8(args+at));at=at+1;}store64(f+16,saved);store64(f+24,count);s_expect(270);store64(f+32,s_type());store64(f+40,s_start);store64(f+48,index);store64(f+56,platform);
-        if platform {if s_equal(name,size,"main",4) {s_fail("SetaScript main cannot be extern");}s_semicolon();}else {
-        s_expect(123);
-        let braces=1;while braces {if !s_token {s_fail("unterminated SetaScript function");}if s_token==123 {braces=braces+1;if braces>128 {s_fail("SetaScript block nesting limit exceeded");}}else if s_token==125 {braces=braces-1;}s_next();}
-        }store64(s_function_names+s_function_name_slot(name,size)*8,s_count+1);s_count=s_count+1;
+        if s_is("actor") {sa_definition();}
+        else if s_is("message") {sa_message(0);}
+        else {s_function_signature(index);}
     }return 0;
+}
+// A signature stores a parameter vector and count in two adjacent words.
+// kind 0 = function, 1 = message, 2 = handler. The receiver and the enqueue
+// helper's temporary slot count toward the same 4096-slot frame limit.
+fn s_parameters(out,kind) {
+    if kind && s_token!=40 {return 0;}
+    s_expect(40);let count=0;
+    while s_token!=41 {
+        s_name();
+        if count>=4096 || (kind && count>=4094) {s_fail("too many parameters");}
+        if kind==2 && sa_identity(ir_source+s_start,s_size) {s_fail("actor id and self are read-only");}
+        if kind {
+            let i=0;while i<count {
+                let prior=s_locals+i*32;
+                if s_equal(load64(prior),load64(prior+8),ir_source+s_start,s_size) {s_fail("duplicate message parameter");}
+                i=i+1;
+            }
+        }
+        let p=s_locals+count*32;store64(p,ir_source+s_start);store64(p+8,s_size);s_next();
+        let ty=0;if kind!=2 || s_token==58 {s_expect(58);ty=s_type();}
+        store64(p+16,ty);count=count+1;
+        if s_token!=41 {
+            s_expect(44);if !kind && s_token==41 {s_fail("expected SetaScript name");}
+        }
+    }
+    s_next();let args=0;
+    if count {
+        args=alloc(count*32);if args<0 {s_fail("frontend allocation failed");}
+        let at=0;while at<count*32 {store64(args+at,load64(s_locals+at));at=at+8;}
+    }
+    store64(out,args);store64(out+8,count);return 0;
+}
+fn s_function_signature(index) {
+    // `extern fn` declares a body supplied by a trusted --platform module.
+    let platform=0;if s_is("extern") {platform=1;s_next();}else if s_is("cosmetic") {s_next();}
+    if !s_is("fn") {s_fail("expected SetaScript fn, actor or message declaration");}
+    s_next();s_name();
+    if s_count>=ir_function_capacity {s_fail("too many SetaScript functions (maximum 16384)");}
+    let name=ir_source+s_start;let size=s_size;
+    if s_find_function(name,size)>=0 {s_fail("duplicate SetaScript function");}
+    let f=s_functions+s_count*64;store64(f,name);store64(f+8,size);s_next();
+    s_parameters(f+16,0);s_expect(270);store64(f+32,s_type());
+    store64(f+40,s_start);store64(f+48,index);store64(f+56,platform);
+    if platform {
+        if s_equal(name,size,"main",4) {s_fail("SetaScript main cannot be extern");}
+        s_semicolon();
+    }else {s_skip_body();}
+    store64(s_function_names+s_function_name_slot(name,size)*8,s_count+1);
+    s_count=s_count+1;return 0;
+}
+fn s_bind_parameters(args,count,first_slot) {
+    s_local_count=0;s_slots=first_slot;s_depth=1;let i=0;
+    while i<count {
+        let p=args+i*32;s_declare(load64(p),load64(p+8),load64(p+16),0);i=i+1;
+    }
+    s_depth=0;return 0;
 }
 // Kahn's algorithm over emitted calls uses O(functions) scratch space and
 // O(functions + instructions) time.
@@ -367,20 +447,25 @@ fn seta_begin(text,size,version,path) {
     s_functions=alloc(ir_function_capacity*64);s_function_names=alloc(32768*8);s_locals=alloc(4096*32);s_types=alloc(4096*8);s_readonly=alloc(4096*8);
     s_state_fields=alloc(2048*40);s_files=alloc(256*48);s_order=alloc(256*8);s_file_count=0;s_order_count=0;
     if s_functions<0 || s_function_names<0 || s_locals<0 || s_types<0 || s_readonly<0 || s_state_fields<0 || s_files<0 || s_order<0 {s_fail("frontend allocation failed");}
-    seta_add_file(text,size,path);return 0;
+    sa_begin();seta_add_file(text,size,path);return 0;
 }
 // Files are compiled in include order: each import's files precede the importer.
 fn seta_finish() {
-    let k=0;while k<s_order_count {s_signatures(load64(s_order+k*8));k=k+1;}s_current=0;
-    while s_current<s_count {
-        let f=s_functions+s_current*64;s_file(load64(f+48));s_local_count=0;s_slots=0;s_depth=1;
-        ir_begin(load64(f),load64(f+8),load64(f+24));let args=load64(f+16);let i=0;
-        while i<load64(f+24) {let a=args+i*32;s_declare(load64(a),load64(a+8),load64(a+16),0);i=i+1;}
-        if load64(f+56) {ir_import();ir_emit(9,0);}else {
-        s_pos=load64(f+40);s_next();s_depth=0;
-        if !s_block() {s_fail("SetaScript function must return on every path");}
-        ir_emit(1,0);ir_emit(9,0);}ir_end(s_slots);s_current=s_current+1;
+    let k=0;while k<s_order_count {s_signatures(load64(s_order+k*8));k=k+1;}
+    sa_bind();s_current=0;
+    while s_current<sa_first {
+        let f=s_functions+s_current*64;s_file(load64(f+48));s_start=load64(f+40);
+        ir_begin(load64(f),load64(f+8),load64(f+24));
+        s_bind_parameters(load64(f+16),load64(f+24),0);
+        if load64(f+56) {ir_import();ir_emit(9,0);}
+        else {
+            s_pos=load64(f+40);s_next();
+            if !s_block() {s_fail("SetaScript function must return on every path");}
+            ir_emit(1,0);ir_emit(9,0);
+        }
+        ir_end(s_slots);s_current=s_current+1;
     }
+    while s_current<s_count {sa_emit();s_current=s_current+1;}
     if ir_source!=load64(s_files) {s_file(0);s_start=ir_source_size;}
     s_no_recursion();let main=s_find_function("main",4);
     if main<0 {s_fail("missing main function");}let m=s_functions+main*64;
