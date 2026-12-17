@@ -1,0 +1,43 @@
+plugin tests.ragdoll v1 {}
+
+import "../../libs/game/ragdoll.seta"
+
+fn main() -> i32 {
+    if ragdoll_live(0) or ragdoll_launch(0, 1, 2, 3) or ragdoll_step(0, 0) { return 1 }
+    if ragdoll_world(0, 1) or ragdoll_world(4097, 1) or ragdoll_world(1, 65537) { return 2 }
+    if ragdoll_world_props(1, 1, 1025) or not ragdoll_world_props(2, 2, 2) or ragdoll_world(1, 1) { return 3 }
+    if ragdoll_limits(0, 1000) or not ragdoll_limits(12, 15000) { return 4 }
+    if not ragdoll_box(-20000, -10, -20000, 20000, 0, 20000) { return 5 }
+    if not ragdoll_box(800, 0, -5000, 810, 5000, 5000) or ragdoll_box(0, 0, 0, 1, 1, 1) { return 6 }
+    if ragdoll_spawn(-1, 0, 0, 0, 0, 1000) or ragdoll_spawn(2, 0, 0, 0, 0, 1000) { return 7 }
+    if not ragdoll_spawn(0, 0, 0, 0, 0, 1000) or not ragdoll_spawn(1, -5000, 0, 0, 90000, 1200) { return 8 }
+    if not ragdoll_live(0) or ragdoll_yaw(1) != 90000 or ragdoll_step(1, 0) { return 9 }
+    if ragdoll_y(0, -1) != 0 or ragdoll_x(1, 11) != 0 or ragdoll_y(2, 0) != 0 { return 10 }
+    if ragdoll_rest_joint(0, 11, 0, 0, 0) or ragdoll_rest_joint(0, 0, 5000, 0, 0) { return 11 }
+    if not ragdoll_rest_joint(0, ragdoll_hand(false), -500, 1770, 15) or not ragdoll_pose(0) { return 12 }
+    if ragdoll_y(0, ragdoll_hand(false)) != 1770 or ragdoll_x(0, ragdoll_hand(false)) != -500 { return 13 }
+    if not ragdoll_limbs(1, 215, 305, 578, 145, 310, 540) or not ragdoll_face(1, 45000) { return 14 }
+    if ragdoll_launch(0, 10001, 0, 0) or not ragdoll_launch(0, 300, 144, -100) { return 15 }
+    if ragdoll_vy(0) != 144 or ragdoll_step(0, 1001) or ragdoll_step(-1, 0) { return 16 }
+    repeat(2) { if not ragdoll_step(0, 0) { return 17 } }
+    if ragdoll_x(0, ragdoll_pelvis()) != 480 or ragdoll_x(0, ragdoll_head()) > 618 { return 18 }
+    if ragdoll_x(1, ragdoll_pelvis()) != -5000 or ragdoll_yaw(1) != 45000 { return 19 }
+    let wrist = ragdoll_y(0, ragdoll_hand(true))
+    if not ragdoll_launch(0, -100, 160, -75) or ragdoll_y(0, ragdoll_hand(true)) != wrist { return 20 }
+    repeat(36) { if not ragdoll_step(0, 0) { return 21 } }
+    if not ragdoll_grounded(0) or ragdoll_y(0, ragdoll_foot(true)) < 90 { return 22 }
+    if not ragdoll_clear_boxes() or not ragdoll_step(0, 0) or ragdoll_grounded(0) { return 23 }
+    if not ragdoll_release(0) or ragdoll_release(0) or ragdoll_live(0) or ragdoll_step(0, 0) { return 24 }
+    if ragdoll_y(0, ragdoll_head()) != 0 or ragdoll_pose(0) or not ragdoll_live(1) { return 25 }
+    if not ragdoll_spawn(0, 0, 0, 0, 180000, 1000) or ragdoll_launch_spin(0, 0, 182, -231, 3001) { return 26 }
+    if not ragdoll_launch_spin(0, 0, 182, -231, 1000) { return 27 }
+    if ragdoll_prop(0, 1400, -500, 130, 260, 0, 0, 0, 0) >= 0 { return 28 }
+    let near = ragdoll_prop(0, 1400, -500, 130, 260, 1, 0, 0, 0)
+    let far = ragdoll_prop(2500, 1400, -500, 130, 260, 7, 23, -15, 42)
+    if near != 0 or far != 1 or ragdoll_prop(0, 0, 0, 1, 1, 1, 0, 0, 0) >= 0 { return 29 }
+    if ragdoll_prop_vz(far) != 0 or not ragdoll_step(0, 0) { return 30 }
+    if ragdoll_prop_vz(near) >= -200 or ragdoll_prop_vy(near) <= 0 { return 31 }
+    if ragdoll_prop_vx(far) != 23 or ragdoll_prop_vy(far) != -15 or ragdoll_prop_vz(far) != 42 { return 32 }
+    if not ragdoll_step(0, 0) or ragdoll_prop_vz(near) != 0 or ragdoll_prop_vz(-1) != 0 { return 33 }
+    return 0
+}

@@ -1,0 +1,42 @@
+// Link game/ragdoll-platform.flex. IDs are zero-based, Y is up, positions
+// are in millimetres, velocities in mm/tick and angles in millidegrees.
+// A host can supply an existing world instead of these setup operations.
+extern fn ragdoll_world(count: i32, boxes: i32) -> bool
+// Optional movable boxes. Queue before step and read solved velocities
+// afterwards. Box Y is the bottom. A negative return means staging failed.
+extern fn ragdoll_world_props(count: i32, boxes: i32, props: i32) -> bool
+extern fn ragdoll_prop(x: i32, y: i32, z: i32, radius: i32, height: i32, kg: i32, vx: i32, vy: i32, vz: i32) -> i32
+extern fn ragdoll_prop_vx(id: i32) -> i32
+extern fn ragdoll_prop_vy(id: i32) -> i32
+extern fn ragdoll_prop_vz(id: i32) -> i32
+
+extern fn ragdoll_limits(gravity: i32, ceiling: i32) -> bool
+extern fn ragdoll_box(x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) -> bool
+extern fn ragdoll_clear_boxes() -> bool
+extern fn ragdoll_spawn(id: i32, x: i32, y: i32, z: i32, yaw: i32, scale: i32) -> bool
+
+extern fn ragdoll_live(id: i32) -> bool
+extern fn ragdoll_release(id: i32) -> bool
+extern fn ragdoll_limbs(id: i32, shoulder: i32, upper: i32, forearm: i32, hip: i32, thigh: i32, shank: i32) -> bool
+extern fn ragdoll_rest_joint(id: i32, joint: i32, x: i32, y: i32, z: i32) -> bool
+extern fn ragdoll_pose(id: i32) -> bool
+extern fn ragdoll_face(id: i32, yaw: i32) -> bool
+extern fn ragdoll_launch(id: i32, vx: i32, vy: i32, vz: i32) -> bool
+// Spin is the horizontal impulse difference between limbs in thousandths (0..3000).
+extern fn ragdoll_launch_spin(id: i32, vx: i32, vy: i32, vz: i32, spin: i32) -> bool
+extern fn ragdoll_step(id: i32, recover: i32) -> bool
+
+extern fn ragdoll_grounded(id: i32) -> bool
+extern fn ragdoll_vy(id: i32) -> i32
+extern fn ragdoll_yaw(id: i32) -> i32
+extern fn ragdoll_x(id: i32, joint: i32) -> i32
+extern fn ragdoll_y(id: i32, joint: i32) -> i32
+extern fn ragdoll_z(id: i32, joint: i32) -> i32
+
+fn ragdoll_pelvis() -> i32 { return 0 }
+fn ragdoll_chest() -> i32 { return 1 }
+fn ragdoll_head() -> i32 { return 2 }
+fn ragdoll_elbow(right: bool) -> i32 { return right ? 7 : 3 }
+fn ragdoll_hand(right: bool) -> i32 { return right ? 8 : 4 }
+fn ragdoll_knee(right: bool) -> i32 { return right ? 9 : 5 }
+fn ragdoll_foot(right: bool) -> i32 { return right ? 10 : 6 }

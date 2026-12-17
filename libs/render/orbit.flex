@@ -1,3 +1,4 @@
+import "../math/fixed3.flex";
 import "../../lib/f64.flex";
 // Interactive orbit basis, screen-to-world ray unprojection, and ray picking.
 // Coordinates use millimetres for camera eye/target and nanometres for world hits.
@@ -6,24 +7,8 @@ import "../../lib/f64.flex";
 fn render__abs(n) {if n<0 {return -n;}return n;}
 fn render__limit(v,low,high) {if v<low {return low;}if v>high {return high;}return v;}
 
-fn render__sin(angle) {
-    if angle%180000==0 {return 0;}
-    if angle%360000==90000 || angle%360000==-270000 {return 1000000;}
-    if angle%360000==-90000 || angle%360000==270000 {return -1000000;}
-    while angle>180000 {angle=angle-360000;}
-    while angle<-180000 {angle=angle+360000;}
-    if angle>90000 {angle=180000-angle;}
-    if angle<-90000 {angle=-180000-angle;}
-    let x=angle*3141593/180000;
-    let sq=x*x/1000000;
-    let term=x;let sum=x;let i=1;
-    while i<8 {
-        term=-term*sq/(1000000*(i*2)*(i*2+1));
-        sum=sum+term;i=i+1;
-    }
-    return sum;
-}
-fn render__cos(angle) {return render__sin(angle+90000);}
+fn render__sin(angle) {return fixed3_sin(angle);}
+fn render__cos(angle) {return fixed3_cos(angle);}
 
 fn render__dot_1e9(a,b) {
     return (load64(a)*load64(b)+load64(a+8)*load64(b+8)+load64(a+16)*load64(b+16))/1000000000;

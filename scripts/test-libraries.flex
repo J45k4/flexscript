@@ -51,6 +51,10 @@ fn suite(compiler) {
     h_save(source,"import \"game\"; import \"render/geometry.flex\"; fn main(){return game_backlog(1,3,gp_limit(1));}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,4);
     t_assert(h_exists(h_join(second,"share/flexscript/docs/game.md")),"game documentation bundled");
+    let ragdoll=h_join(second,"share/flexscript/examples/seta/ragdoll.seta");
+    let adapter=h_join(second,"share/flexscript/libs/game/ragdoll-platform.flex");
+    h_ok(h_args(h_join(second,"bin/flexscript"),"--platform",adapter,ragdoll,"-o",t_binary));
+    h_ok(h_args(t_binary,0,0,0,0,0));t_checks=t_checks+1;
     h_save(source,"import \"game/fracture.flex\"; fn main(){return !fracture_grid(3,2,1);}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,0);
     h_save(source,"import \"game/native.flex\"; fn main(){return !game_view();}");

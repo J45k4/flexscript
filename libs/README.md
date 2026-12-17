@@ -26,9 +26,12 @@ low-level adapters in `lib/` remain available and can be imported directly.
   Unicode extended grapheme segmentation/default line-break opportunities in
   Flexscript, with pinned property data and conformance tests.
 - [`physics`](physics/README.md): a portable rigid-body engine with shared native,
-  WebAssembly, HIP and direct AMD RDNA solver source.
+  WebAssembly, HIP and direct AMD RDNA solver source. Its [articulated links](physics/README.md#articulated-links) are shared by games and robotics.
 - [`robotics`](robotics/README.md) provides contact-driven tool travel and sampled
   tool pose queries over a physics world.
+- [`game`](../docs/game.md) provides fixed-step gameplay, character sweeps,
+  [humanoid ragdolls](../docs/game.md#humanoid-ragdolls) for Flexscript and
+  SetaScript, input, audio, multiplayer helpers and scene batches.
 - [`render`](render/README.md): native meshes, cameras, custom shader materials,
   depth passes, textures and shared SetaScript water/atmosphere shaders.
 - [`monolith`](monolith/README.md): native web apps with keyed HTML/SSE updates,

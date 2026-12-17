@@ -23,6 +23,20 @@ fn pt_geometry(w) {
     ph_vset(ph_body(w,b)+8,0,0,0);
     pt_contacts(w);
     h_assert(load64(w+24)==1 && pt_near(load64(c+64),pt_float(11,100),pt_float(1,100000)),"sphere contained in box");
+    // A fast pad crosses both faces of the same slab between samples.
+    // Entering from the rear and ending inside must also use the entry face.
+    let from=ph_vset(alloc(24),pt_float(-250,1000),0,0);
+    let to=ph_vset(alloc(24),pt_float(250,1000),0,0);
+    let query=alloc(248);let sphere=pt_float(10,1000);let box=ph_shape(w,0);
+    h_assert(ph_box_sphere_path(box,from,to,sphere,query) && ph_lt(load64(query),0) &&
+        pt_near(load64(query+96),pt_float(360,1000),pt_float(1,100000)),"through-box path repair");
+    store64(from,pt_float(-80,1000));
+    h_assert(ph_box_sphere_path(box,to,from,sphere,query) && ph_lt(0,load64(query)) &&
+        pt_near(load64(query+96),pt_float(190,1000),pt_float(1,100000)),"entry face reversed inside box");
+    ph_vset(from,pt_float(-250,1000),pt_float(108,1000),pt_float(108,1000));
+    ph_vset(to,pt_float(250,1000),pt_float(108,1000),pt_float(108,1000));
+    h_assert(!ph_box_sphere_path(box,from,to,sphere,query),"false hit outside rounded corner");
+    h_assert(load64(w+24)==1 && load64(c+64)!=0,"query changed the contact manifold");
     ph_world_init(w,16,24,256,4);
     a=pt_box(w,1,0,0,20,105,12,2);
     b=pt_box(w,1,50,-50,20,105,12,2);

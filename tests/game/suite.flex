@@ -17,6 +17,11 @@ fn game_test_snapshot(compiler) {
     let source=h_join(dest,"standalone.flex");let binary=h_join(dest,"standalone");
     h_save(source,"import \"render.flex\"; import \"game/loop.flex\"; import \"render/geometry/residency.flex\"; fn main(){let m=alloc(64);return render_identity(m)!=m || game_ticks_due(1000000,60)!=60 || gp_limit(0)!=2048;}");
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
+    // Both imports in the example must work from the exported tree.
+    let example=h_join(dest,"example.seta");
+    h_save(example,h_read("examples/seta/ragdoll.seta"));
+    h_ok(h_args(compiler,"--platform",h_join(dest,"game/ragdoll-platform.flex"),example,"-o",binary));
+    h_ok(h_args(binary,0,0,0,0,0));
     h_remove(dest);return 0;
 }
 fn game_test_pair(compiler,name) {
@@ -25,6 +30,19 @@ fn game_test_pair(compiler,name) {
     h_compile(compiler,source,out);
     h_ok(h_args(out,0,0,0,0,0));
     h_ok(h_args(compiler,"--target","wasm32",source,"-o",h_cat(out,".wasm")));
+    return 0;
+}
+fn game_test_seta(compiler) {
+    let platform="libs/game/ragdoll-platform.flex";let source="tests/game/ragdoll.seta";
+    let out="build/game/ragdoll-actor";
+    h_ok(h_args(compiler,"--platform",platform,source,"-o",out));
+    h_ok(h_args(out,0,0,0,0,0));
+    // The restricted VM uses software floating point for the solver.
+    let vm=h_args(compiler,"run","--restricted","--jit","--fuel=8000000000","--timeout-ms=120000");
+    h_add(vm,"--platform");h_add(vm,platform);h_add(vm,source);
+    let timeout=h_timeout;h_timeout=130000;h_ok(vm);h_timeout=timeout;
+    let wasm=h_args(compiler,"--platform",platform,"--target","wasm32",source);
+    h_add(wasm,"-o");h_add(wasm,h_cat(out,".wasm"));h_ok(wasm);
     return 0;
 }
 fn main(argc,argv) {
@@ -41,7 +59,9 @@ fn main(argc,argv) {
     }
     game_test_snapshot(compiler);
     game_test_pair(compiler,"core");
+    game_test_pair(compiler,"ragdoll");
+    game_test_seta(compiler);
     h_ok(h_args("bun","tests/game/wasm.js",0,0,0,0));
-    h_print(1,"Standalone snapshots, weather shaders and game engine native and Wasm checks passed.\n");
+    h_print(1,"Standalone snapshots, weather shaders, game engine and SetaScript ragdolls passed on native and Wasm.\n");
     return 0;
 }

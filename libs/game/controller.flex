@@ -1,3 +1,4 @@
+import "vector.flex";
 // Kinematic, Y-up character against static axis-aligned solids. Integers
 // are millimetres and millimetres/tick. This controller is independent of
 // the optional rigid body solver. Positions refer to the centre of the feet.
@@ -22,9 +23,6 @@ fn game_character(x,y,z,radius,height) {
     let p=alloc(56);store64(p+24,radius);store64(p+32,height);
     return game_place(p,x,y,z);
 }
-fn game_x(p) {return load64(p);}
-fn game_y(p) {return load64(p+8);}
-fn game_z(p) {return load64(p+16);}
 fn game_grounded(p) {return load64(p+48);}
 fn game_overlap(low,high,b,axis) {
     return high>load64(b+axis) && low<load64(b+axis+24);

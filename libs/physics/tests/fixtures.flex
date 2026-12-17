@@ -28,6 +28,23 @@ fn pt_band(w,x,y,z) {
     ph_cylinder(w,body,0,0,pad_z,r,h);
     return body;
 }
+// A 25 cm hinged lever under a kinematic tool, initially 7.8125 mm apart.
+// Shared by the robotics controller and the CPU/device parity test.
+fn pt_link_tool(w) {
+    let anchor=ph_body_add(w,0,0,0,0x3f000000,0,0,0,0);
+    ph_body_quaternion(w,anchor,0,0x3f3504f3,0,0x3f3504f3);
+    let start=ph_vset(alloc(24),0,0,0x3f000000);
+    let end=ph_vset(alloc(24),0x3e800000,0,0x3f000000);
+    let axis=ph_vset(alloc(24),0,0x3f800000,0);
+    let zero=ph_vset(alloc(24),0,0,0);
+    h_assert(ph_link_add_raw(w,anchor,end,end,0x3d800000,0x3f800000)== -1,"zero length link accepted");
+    let link=ph_link_add_raw(w,anchor,start,end,0x3d800000,0x3f800000);
+    h_assert(link==1 && load64(w+16)==1 && load64(w+32)==1,"link construction was not atomic");
+    h_assert(!ph_link_hinge_raw(w,0,zero,0,0x3f000000),"zero axis accepted");
+    h_assert(ph_link_hinge_raw(w,0,axis,0,0x3f000000),"link hinge rejected");
+    let tool=ph_box_body(w,2,0x3e800000,0,0x3f220000,0,0x3d800000,0x3d800000,0x3d800000);
+    return tool;
+}
 fn pt_scene(w,scene) {
     ph_world_init(w,16,24,256,4);
     // No application dependencies: SI units, Z up, table and tray in the scene.

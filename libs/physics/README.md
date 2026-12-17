@@ -60,6 +60,40 @@ rounding. Native/Wasm currently use the software arithmetic reference, while
 the GPU compiler lowers the same operations to device arithmetic. Bounded normal
 inputs are required; this is not a replacement for a general IEEE math library.
 
+## Articulated links
+
+[articulation.flex](articulation.flex) builds a link directly in the same world
+as a [robotics tool](../robotics/README.md) or [game character](../../docs/game.md#humanoid-ragdolls).
+The checked host API imports this module. Portable callers can import it directly.
+Reserve one body, one shape and one joint per link. The world owns the scratch
+space, so supply endpoint and velocity vectors in separate storage.
+
+- `ph_link_add_raw(w,parent,start,end,radius,mass)` returns a body index or
+  `-1` on failure. Supply two world points in metres, a radius in metres and
+  mass in kilograms. Vector components occupy three 8-byte binary32 word slots.
+  The link has cylindrical inertia, local +Z toward the end, a ball joint at the
+  start and a spherical contact pad at the end. Add shapes for other surfaces.
+- `ph_link_velocity_raw(w,body,start,end,vstart,vend)` initializes centre and
+  angular velocities from endpoint velocities in metres per second. It omits
+  axial spin and removes stretching along the link.
+- `ph_link_hinge_raw(w,joint,axis,lo,hi)` converts the new joint to a limited
+  hinge. Save the joint count at `w+32` before adding the link to obtain its joint
+  index. Supply a nonzero world axis and signed limits in radians. The coordinate
+  measures bend between the two local +Z axes projected onto the hinge plane.
+  Use `ph_joint_set_motor_raw` to add a drive or damping.
+
+The [tool fixture](tests/fixtures.flex) and [manipulation test](tests/manipulation.flex)
+exercise a hinged link in contact with an axial mount. The [GPU suite](tests/gpu.flex)
+compares its first impact with the CPU result on both device backends.
+
+For position queries, call `ph_box_sphere_query(box,center,radius,t)` on a
+cached box. `ph_box_sphere_path(box,from,to,radius,t)` also detects centre paths
+that cross an entry face between samples. These functions return one on
+contact and leave the manifold untouched. Supply 248 bytes of private scratch
+for either call. The outward normal starts at `t`, the box witness at `t+24`
+and correction depth at `t+96`. The path helper corrects final positions and
+does not compute a full continuous impact trajectory.
+
 ## Example
 
 ```flexscript

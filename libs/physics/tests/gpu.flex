@@ -105,6 +105,26 @@ fn main(argc,argv) {
     ph_hip_check(ph_device_read(device,worlds));
     h_assert(load64(worlds+192)==2 && !load64(worlds+176),"GPU nonfinite fault");
     ph_device_close(device);
+    // Run the same hinged tool contact as the robotics controller. Load
+    // the joint frames and mass properties once, then solve on the device.
+    ph_world_init(worlds,16,24,256,4);
+    let tool=pt_link_tool(worlds);
+    ph_vset(ph_body(worlds,tool)+64,0,0,0xbf800000);
+    h_copy(reference,worlds,stride);
+    let impact=0;
+    while impact<16 && !load64(reference+24) {
+        h_assert(ph_step(reference),"hinged CPU oracle fault");impact=impact+1;
+    }
+    h_assert(load64(reference+24)==1 && ph_lt(0,load64(ph_contact(reference,0)+72)),"CPU missed distal pad");
+    device=ph_device_create(module,worlds,1,stride);
+    ph_hip_check(ph_device_advance(device,impact));
+    ph_hip_check(ph_device_read(device,worlds));
+    h_assert(!load64(worlds+192) && load64(worlds+176)==impact,"hinged rollout fault");
+    h_assert(load64(worlds+24)==1 && ph_lt(0,load64(ph_contact(worlds,0)+72)) &&
+        pt_near(load64(ph_contact(worlds,0)+72),load64(ph_contact(reference,0)+72),pt_float(1,100000)),
+        "GPU distal pad impulse differs from the CPU");
+    pt_compare_world(worlds,reference,15);
+    ph_device_close(device);
     pt_pair_boundaries(module);
     ph_hip_check(hip_unload(module));
     ph_hip_check(hip_close(context));

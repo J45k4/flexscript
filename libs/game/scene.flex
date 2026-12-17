@@ -1,3 +1,4 @@
+import "vector.flex";
 // Small dynamic triangle batches. Vertex layout (16 bytes) is identical
 // for OpenGL and WebGL2: i16 xyz mm, snorm16 xyz normal, unorm8 RGBA.
 // Colour arguments are 0xAARRGGBB. The material owns the alpha channel.
@@ -19,8 +20,6 @@ fn game_vertex(p,x,y,z,nx,ny,nz,col) {
     store8(p+12,col>>16);store8(p+13,col>>8);store8(p+14,col);store8(p+15,col>>24);
     return 0;
 }
-fn game_abs(n) {if n<0 {return -n;}return n;}
-fn game_max(a,b) {if a>b {return a;}return b;}
 fn game_triangle(s,ax,ay,az,bx,by,bz,cx,cy,cz,col) {
     let n=game_count(s);
     if n+3>load64(s+8) || !game_coord(ax) || !game_coord(ay) || !game_coord(az) ||

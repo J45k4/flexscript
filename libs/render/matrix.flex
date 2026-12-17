@@ -1,21 +1,8 @@
+import "../math/fixed3.flex";
 // Camera basis and orthographic transforms shared by native and Wasm.
-fn render_root(n) {
-    if n<=0 {return 0;}let bit=4611686018427387904;let r=0;
-    while bit>n {bit=bit>>2;}
-    while bit {if n>=r+bit {n=n-r-bit;r=(r>>1)+bit;}else {r=r>>1;}bit=bit>>2;}return r;
-}
-fn render_normalize(v) {
-    let largest=0;let i=0;while i<3 {let x=load64(v+i*8);if x<0 {x=-x;}if x>largest {largest=x;}i=i+1;}
-    if !largest {return 0;}let scale=(largest+999999)/1000000;
-    i=0;let length=0;while i<3 {let x=load64(v+i*8)/scale;store64(v+i*8,x);length=length+x*x;i=i+1;}
-    length=render_root(length);if !length {return 0;}
-    i=0;while i<3 {store64(v+i*8,load64(v+i*8)*1000000/length);i=i+1;}return 1;
-}
-fn render_cross(out,a,b) {
-    store64(out,(load64(a+8)*load64(b+16)-load64(a+16)*load64(b+8))/1000000);
-    store64(out+8,(load64(a+16)*load64(b)-load64(a)*load64(b+16))/1000000);
-    store64(out+16,(load64(a)*load64(b+8)-load64(a+8)*load64(b))/1000000);return 0;
-}
+fn render_root(n) {return fixed3_root(n);}
+fn render_normalize(v) {return fixed3_normalize(v);}
+fn render_cross(out,a,b) {return fixed3_cross(out,a,b);}
 fn render_identity(out) {
     let i=0;while i<16 {render_float(out+i*4,i%5==0,1);i=i+1;}return out;
 }

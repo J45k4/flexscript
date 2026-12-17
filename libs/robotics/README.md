@@ -3,6 +3,11 @@
 Import `libs/robotics.flex` to use contact-driven axial travel and sampled tool
 pose queries with an existing physics world.
 
+Add [articulated links](../physics/README.md#articulated-links) to that world
+with `ph_link_add_raw`. A contact pad on a moving link can drive the same
+`rt_axial_update` as a fixed workpiece. The [tool test](../physics/tests/manipulation.flex)
+lowers a kinematic tool onto a hinged lever and checks the motion of both bodies.
+
 `rt_axial_tool(stroke, return_speed, contact_height, normal_limit, overlap_slack)`
 creates the state for a kinematic tool along its local +Z axis. Inputs are
 binary32 words. Update it with `rt_axial_update(world, body_id, mount, velocity)`

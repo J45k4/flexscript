@@ -1,0 +1,38 @@
+plugin examples.ragdoll v1 {}
+
+import "game/ragdoll.seta"
+
+// The actor chooses the impact and recovery timing. Its index selects
+// a body in the SDK world without exposing the underlying character.
+actor Dummy[1] inbox 1 {
+    state { pub ticks: i32 }
+
+    message hit(vx: i32, vy: i32, vz: i32) -> bool
+    on hit(vx, vy, vz) {
+        if not ragdoll_launch(id, vx, vy, vz) { return false }
+        ticks = 45
+        return true
+    }
+
+    message advance() -> bool
+    on advance {
+        if ticks == 0 { return false }
+        ticks -= 1
+        let recovery = ticks < 10 ? (10 - ticks) * 100 : 0
+        return ragdoll_step(id, recovery)
+    }
+}
+
+fn main() -> i32 {
+    if not ragdoll_world(1, 1) { return 1 }
+    if not ragdoll_box(-10000, -40, -10000, 10000, 0, 10000) { return 2 }
+    if not ragdoll_spawn(0, 0, 0, 0, 0, 1000) { return 3 }
+    let body = Dummy[0]
+    if not ask body.hit(0, 182, -231) { return 4 }
+    repeat(15) { if not ask body.advance() { return 5 } }
+    if ragdoll_grounded(0) or ragdoll_y(0, ragdoll_pelvis()) < 1200 { return 6 }
+    if ragdoll_z(0, ragdoll_head()) >= ragdoll_z(0, ragdoll_foot(false)) { return 7 }
+    repeat(30) { if not ask body.advance() { return 8 } }
+    if not ragdoll_grounded(0) or ragdoll_y(0, ragdoll_head()) < 1500 { return 9 }
+    return ragdoll_release(0) ? 0 : 10
+}

@@ -1,3 +1,4 @@
+import "fixtures.flex";
 import "../support.flex";
 import "../snapshot.flex";
 import "../pose-query.flex";
@@ -57,6 +58,26 @@ fn test_axial() {
     rt_axial_close(mount); ph_world_close(world);
 }
 
+// A descending tool meets the distal pad of a hinged link. Exercise the
+// actual contact manifold and impulse, with no synthetic contact records.
+fn test_axial_link() {
+    let w=ph_world(3,2,4,1);
+    let tool=pt_link_tool(w);let link=1;
+    let velocity=ph_vset(alloc(24),0,0,0xbf800000);
+    let mount=rt_axial_tool(0x3c449ba6,0x3c03126f,0x3b03126f,0x3f000000,0);
+    let i=0;
+    while i<16 && !load64(w+24) {
+        h_assert(!rt_axial_update(w,tool,mount,velocity),"tool yielded before contact");
+        h_assert(ph_step(w),"hinged contact step failed");
+        i=i+1;
+    }
+    h_assert(i>1 && load64(w+24)==1 && ph_lt(0,load64(ph_contact(w,0)+72)),"missing solved pad impulse");
+    h_assert(rt_axial_update(w,tool,mount,velocity) && ph_lt(0,rt_axial_travel(mount)),"tool ignored link contact");
+    h_assert(ph_lt(0xbf800000,load64(ph_body(w,tool)+80)) && ph_lt(load64(ph_body(w,link)+80),0),
+        "axial pad and articulated link did not react together");
+    rt_axial_close(mount);ph_world_close(w);
+}
+
 fn test_snapshot_and_overlap() {
     let world=ph_world(8,8,64,1);
     let replay=ph_world(8,8,64,1);
@@ -95,7 +116,7 @@ fn test_snapshot_and_overlap() {
 }
 
 fn main() {
-    test_support(); test_axial(); test_snapshot_and_overlap();
+    test_support(); test_axial(); test_axial_link(); test_snapshot_and_overlap();
     let a=alloc(40); let b=alloc(40);
     h_zero(a,40); h_zero(b,40);
     store64(a+24,f64_from_i64(2)); store64(a+32,f64_from_i64(1));

@@ -270,18 +270,23 @@ fn ph_spheres(w,a,b,t) {
     ph_mad(t+24,a+96,t,ph_sub(load64(a+72),ph_mul(depth,1056964608)));
     return ph_emit(w,load64(a),load64(b),t+24,t,depth);
 }
-fn ph_box_sphere(w,box,sphere,t) {
-    ph_vsub(t,sphere+96,box+96);
-    ph_unrotate(t+24,box+120,t);
+fn ph_box_closest_local(box,point,out) {
     let i=0;
     while i<3 {
         let h=load64(box+72+i*8);
-        store64(t+48+i*8,ph_clamp(load64(t+24+i*8),ph_neg(h),h));
+        store64(out+i*8,ph_clamp(load64(point+i*8),ph_neg(h),h));
         i=i+1;
     }
+    return out;
+}
+// Stateless query against a cached box. On hit, t holds the outward
+// world normal, t+24 the witness on the box, and t+96 the penetration.
+fn ph_box_sphere_query(box,center,radius,t) {
+    ph_vsub(t,center,box+96);
+    ph_unrotate(t+24,box+120,t);
+    ph_box_closest_local(box,t+24,t+48);
     ph_vsub(t+72,t+24,t+48);
     let dist=ph_sqrt(ph_vdot(t+72,t+72));
-    let radius=load64(sphere+72);
     if ph_lt(radius,dist) {
         return 0;
     }
@@ -292,7 +297,7 @@ fn ph_box_sphere(w,box,sphere,t) {
     else {
         let axis=0;
         let closest=0x7f7fffff;
-        i=0;
+        let i=0;
         while i<3 {
             let d=ph_sub(load64(box+72+i*8),ph_abs(load64(t+24+i*8)));
             if ph_lt(d,closest) {
@@ -313,7 +318,52 @@ fn ph_box_sphere(w,box,sphere,t) {
     ph_rotate(t,box+120,t+72);
     ph_rotate(t+24,box+120,t+48);
     ph_vadd(t+24,t+24,box+96);
-    return ph_emit(w,load64(box),load64(sphere),t+24,t,depth);
+    store64(t+96,depth);
+    return 1;
+}
+// Positional correction for a sphere travelling past a thin face between
+// samples. Prefer the first crossed entry plane to the nearest exit face.
+// The witness is clamped to the box so paths past a rounded corner can miss.
+// This is an end-pose repair, not a time-of-impact integrator. Same result
+// layout as ph_box_sphere_query. Requires 248 bytes of private scratch.
+fn ph_box_sphere_path(box,from,to,radius,t) {
+    ph_vsub(t+104,from,box+96);ph_unrotate(t+104,box+120,t+104);
+    ph_vsub(t+128,to,box+96);ph_unrotate(t+128,box+120,t+128);
+    ph_vsub(t+152,t+128,t+104);
+    let first=0x40000000;
+    let i=0;
+    while i<3 {
+        let start=load64(t+104+i*8);let end=load64(t+128+i*8);
+        let half=load64(box+72+i*8);
+        let sign=0;
+        if ph_lt(half,start) && !ph_lt(half,end) {sign=0x3f800000;}
+        else if ph_lt(start,ph_neg(half)) && !ph_lt(end,ph_neg(half)) {sign=0xbf800000;}
+        if sign {
+            let face=ph_mul(sign,half);
+            let time=ph_div(ph_sub(face,start),load64(t+152+i*8));
+            if ph_lt(time,first) {
+                ph_mad(t+176,t+104,t+152,time);
+                store64(t+176+i*8,face);
+                ph_box_closest_local(box,t+176,t+200);
+                ph_vsub(t+224,t+176,t+200);
+                let reach=ph_sub(ph_mul(radius,radius),ph_vdot(t+224,t+224));
+                if ph_lt(0,reach) {
+                    first=time;
+                    ph_scale(t,box+120+i*24,sign);
+                    ph_rotate(t+24,box+120,t+200);
+                    ph_vadd(t+24,t+24,box+96);
+                    store64(t+96,ph_add(ph_sqrt(reach),ph_mul(sign,ph_sub(face,end))));
+                }
+            }
+        }
+        i=i+1;
+    }
+    if first!=0x40000000 {return 1;}
+    return ph_box_sphere_query(box,to,radius,t);
+}
+fn ph_box_sphere(w,box,sphere,t) {
+    if !ph_box_sphere_query(box,sphere+96,load64(sphere+72),t) {return 0;}
+    return ph_emit(w,load64(box),load64(sphere),t+24,t,load64(t+96));
 }
 // The convex query supplies the separating feature. Expand parallel cap/face
 // and side/face contacts into a support polygon or segment, so a resting pad
@@ -595,6 +645,7 @@ fn ph_collide_pair(w,a,b,t) {
     if (ga || gb) && (!(ga&mb) || !(gb&ma)) {
         skip=1;
     }
+    if skip {return 0;}
     let k=0;
     while k<3 {
         if ph_lt(load64(a+216+k*8),load64(b+192+k*8)) || ph_lt(load64(b+216+k*8),load64(a+192+k*8)) {
@@ -602,6 +653,9 @@ fn ph_collide_pair(w,a,b,t) {
         }
         k=k+1;
     }
+    // A separated pair cannot need a joint exclusion. Compound
+    // environments can contain many more shapes than moving links.
+    if skip {return 0;}
     k=0;
     while k<load64(w+32) {
         let joint=ph_joint(w,k);

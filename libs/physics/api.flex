@@ -117,6 +117,17 @@ fn ph_box_inertia_raw(mass,hx,hy,hz,axis) {
     }
     return ph_mul(ph_mul(mass,0x3eaaaaab),ph_add(ph_mul(a,a),ph_mul(b,b)));
 }
+fn ph_box_body_raw(w,kind,x,y,z,mass,hx,hy,hz) {
+    if load64(w+16)>=load64(w+48) {return -1;}
+    let body=ph_body_add_raw(w,kind,x,y,z,mass,ph_box_inertia_raw(mass,hx,hy,hz,0),
+        ph_box_inertia_raw(mass,hx,hy,hz,1),ph_box_inertia_raw(mass,hx,hy,hz,2));
+    if body<0 {return -1;}
+    ph_shape_add_raw(w,body,1,0,0,0,hx,hy,hz);
+    return body;
+}
+fn ph_sphere_inertia_raw(mass,radius) {
+    return ph_mul(ph_mul(mass,0x3ecccccd),ph_mul(radius,radius));
+}
 fn ph_cylinder_inertia_raw(mass,radius,halfheight,is_axial) {
     let r2=ph_mul(radius,radius);
     if is_axial {

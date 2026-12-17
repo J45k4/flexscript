@@ -1,6 +1,6 @@
 # Flexscript game engine
 
-The installed `game` library provides fixed-step simulation, player input, kinematic collision, triangle batches, audio processing and authority packet helpers. It has no graphics, filesystem, network or game asset dependency. Native and browser applications can use the same Flexscript world and SetaScript materials.
+The installed `game` library provides fixed-step simulation, player input, kinematic collision, humanoid ragdolls, triangle batches, audio processing and authority packet helpers. It has no graphics, filesystem, network or game asset dependency. Native and browser applications can use the same Flexscript world, SetaScript actors and materials.
 
 ## Start a game
 
@@ -27,9 +27,83 @@ Each world owns its clock, input records, character records and collision set. A
 
 - Send monotonic microseconds to `game_advance`. The first sample sets the time origin. A delay returns at most the configured catch-up limit and preserves the fractional tick. `game_clock_alpha` gives that fraction in millionths. Reset the clock after suspension.
 - Send action bitmasks through `game_input_sample` on input changes. Read `game_input_held` and consume `game_input_pressed` once per simulation tick. Rapid taps survive frames with zero ticks. Clear the input on focus loss. `game_move_key` translates USB HID W, S, A, D and forward/back arrows to bits 1, 2, 4, 8. Games select additional bindings.
-- Place the character outside the solids. `game_walk` sweeps X, Z and Y against static boxes, with sliding and a grounded jump impulse. Use positive gravity. The controller handles thin walls and ceilings. The separate `physics` library supports rigid bodies.
+- Place the character outside the solids. `game_walk` sweeps X, Z and Y against static boxes, with sliding and a grounded jump impulse. Use positive gravity. The controller handles thin walls and ceilings. The optional ragdoll module uses the `physics` rigid-body library.
 - `game_authority_batch` admits a bounded number of ticks when the previous job has completed. `game_snapshot_bytes` and `game_snapshot_payload` check a marker/value pair per tick, opaque payload words, and a final marker/revision pair. Check received byte counts against owned buffer capacity first. The game validates the snapshot contents before copying an accepted baseline with `game_copy_snapshot`. Transport, tick ordering and gameplay validation belong to the application.
 - Call `as_audio_init(rate)` before using the Q15 oscillators, envelopes and filters. `as_mix_channel` mixes three buses with gain in thousandths and applies a soft limiter. `as_stereo_s16` writes four little-endian bytes. Synthesizer rate, oscillator table and noise seed are module-wide.
+
+## Humanoid ragdolls
+
+The [game adapter](../libs/game/ragdoll.flex) and [robotics tools](../libs/robotics/README.md) use the same [rigid-body solver](../libs/physics/README.md). A swept character drives a kinematic pelvis, reserving room to stand up. Ten dynamic links have cylindrical inertia and spherical contact pads. The spine, hips and shoulders have ball joints. The neck, elbows and knees have limited hinges.
+
+Each 60 Hz tick rebuilds the links from the last two integer pose samples, then runs two 120 Hz physics steps. The [coordinate adapter](../libs/game/physics.flex) maps game millimetres to solver metres as `(x, -z, y)`, relative to the hip. The solved link rotations drive the mesh. A final contact check handles thin walls, rounding and the blend back to the animated pose. Each character has an independent solve against the current terrain and any submitted boxes. Two ragdolls do not collide directly.
+
+### SetaScript actors
+
+Import `"game/ragdoll"` in SetaScript and link the [platform adapter](../libs/game/ragdoll-platform.flex) with `--platform`. Run the [complete actor example](../examples/seta/ragdoll.seta) from a Flexscript checkout with a current compiler.
+
+```sh
+export FLEXSCRIPT_LIB="$PWD/libs"
+flexscript --platform libs/game/ragdoll-platform.flex examples/seta/ragdoll.seta -o /tmp/fall
+/tmp/fall
+```
+
+In the example, `Dummy[0]` controls body 0. It launches, checks the airborne pose and blends back to standing. A script can also drive the [same API](../libs/game/ragdoll.seta) directly.
+
+```seta
+plugin demo.fall v1 {}
+import "game/ragdoll"
+
+fn main() -> i32 {
+    if not ragdoll_world(1, 1) { return 1 }
+    if not ragdoll_box(-10000, -100, -10000, 10000, 0, 10000) { return 2 }
+    if not ragdoll_spawn(0, 0, 0, 0, 0, 1000) { return 3 }
+    if not ragdoll_launch(0, 0, 182, -231) { return 4 }
+    repeat(15) { if not ragdoll_step(0, 0) { return 5 } }
+    return ragdoll_y(0, ragdoll_head()) > 1000 ? 0 : 6
+}
+```
+
+- Allocate once per module. `ragdoll_world(count,boxes)` accepts 1–4096 bodies and 1–65536 solid boxes. IDs start at zero. Use `ragdoll_clear_boxes()` and `ragdoll_box(...)` to replace terrain between ticks. Positions and box corners are in millimetres, up to ±1,000,000,000 per axis. The low corner must be strictly below the high corner on all axes.
+- `ragdoll_spawn(id,x,y,z,yaw,scale)` places the feet outside the solids. Yaw uses millidegrees. Scale accepts 100–4000, with 1000 giving a 1.8 m character. At 60 Hz the default gravity is 12 mm/tick². `ragdoll_limits(gravity,ceiling)` sets positive gravity up to 1000 and the maximum height of the feet.
+- To customize a rig, set the shoulder and hip half-widths and limb lengths with `ragdoll_limbs`. Set individual local offsets with `ragdoll_rest_joint` in unscaled model millimetres relative to the feet, within ±4000. Call `ragdoll_pose(id)` to snap to this pose before a launch. Changing the rest pose alone changes the recovery target.
+- `ragdoll_launch(id,vx,vy,vz)` sets velocity in mm/tick, up to ±10000 per axis. Launching again retains the current pose. `ragdoll_launch_spin(id,vx,vy,vz,spin)` scales the horizontal speed differences between the torso and limbs from 0 to 3000, with 1000 giving the default throw. The pelvis travels at the supplied speed. Call `ragdoll_step(id,recover)` exactly once per simulation tick after launch. A recovery weight of 0 leaves the joints loose. Ramp toward 1000 to stand up. The script decides how long the fall lasts and can change the facing with `ragdoll_face`.
+- Use `ragdoll_x/y/z(id,joint)` with `ragdoll_pelvis()`, `ragdoll_chest()`, `ragdoll_head()`, or `ragdoll_elbow/hand/knee/foot(right)`. For example, `ragdoll_y(id,ragdoll_hand(false))` reads the left hand. Use `ragdoll_grounded` and `ragdoll_vy` to detect landings.
+- `ragdoll_release(id)` frees a slot for reuse. Release it when the owning actor despawns. Invalid operations return false, and invalid position queries return zero. Use `ragdoll_live(id)` to distinguish a released slot from a point at the origin.
+
+### Movable objects
+
+For a standalone script, use `ragdoll_world_props(count,boxes,props)` to reserve up to 1024 movable boxes alongside the static world. Before a step, call `ragdoll_prop(x,y,z,radius,height,kg,vx,vy,vz)` for each nearby object. Supply the bottom centre, horizontal half-width, full height, integer mass in kg and velocity in mm/tick. A negative result indicates failure. On success save the returned zero-based index.
+
+After a successful step read `ragdoll_prop_vx(index)`, `ragdoll_prop_vy(index)` and `ragdoll_prop_vz(index)` before staging more boxes. Apply the new velocities in the object's normal movement routine. This contact solve only exchanges momentum with the character. The object's controller handles gravity, terrain and translation. Resubmit objects for each step in a stable order and omit objects currently held by a player. A [SetaScript test](../tests/game/ragdoll.seta) demonstrates the full sequence.
+
+### Flexscript hosts
+
+Import `"game/ragdoll.flex"` for the native API. `game_ragdolls(count,solids)` borrows a `game_solids` set and preallocates body records and scratch space. Each world can be stepped independently. The simulation allocates nothing per tick. `game_ragdoll(world,id)` returns a slot pointer or zero for an invalid index.
+
+```flex
+import "game/ragdoll.flex";
+fn main() {
+    let s=game_solids(1);
+    game_solid(s,-10000,-100,-10000,10000,0,10000);
+    let w=game_ragdolls(1,s);let r=game_ragdoll(w,0);
+    if !game_ragdoll_spawn(r,0,0,0,0,1000) {return 1;}
+    if !game_ragdoll_launch(r,0,182,-231) {return 2;}
+    if !game_ragdoll_step(w,0,0) {return 3;}
+    return game_y(game_ragdoll_joint(r,2))<=0;
+}
+```
+
+For a game with existing controllers, call `game_ragdoll_attach(r,character,vx_address,vz_address,yaw,scale)` in place of spawn. These three borrowed addresses must stay valid through release. Use `game_ragdoll_rest(r)` to edit the local stance and `game_ragdoll_pose(r)` to apply it. Override individual current joint positions to match the character's animation before launching. The controller and velocity words receive the resulting movement directly.
+
+Use `game_ragdolls_with_props(count,solids,props)` and `game_ragdoll_prop(world,character,vx_address,vz_address,kg)` to borrow live objects until the next step finishes. The host can discard an unconsumed list with `game_ragdoll_clear_props(world)`. Bound scripts cannot create or edit the host's world or its box list.
+
+To let actors operate on a host world, import `"game/ragdoll-platform"` in the Flexscript host, call `game_ragdoll_bind(world)` once and link that host with `--platform`. SetaScript uses the same slot IDs. World creation, limits, box editing and spawning remain with the host. A module exposes one bound world at a time.
+
+The joint indices are pelvis, chest, head (0–2), left elbow, hand, knee, foot (3–6), then the corresponding right joints (7–10). `game_ragdoll_sample(out,r,t)` interpolates into a separate `game_ragdoll_pose_bytes()` buffer for drawing, from the previous sample at 0 to the current sample at 1000. `game_ragdoll_bounds(out,r)` writes two XYZ corners into 48 bytes for hit tests.
+
+For deterministic checksums, the first `game_ragdoll_motion_bytes()` bytes contain both samples, yaw and initial hip height. The longer `game_ragdoll_state_bytes()` prefix also covers the tick count, scale, limb dimensions, rest pose and launch spin. Both exclude pointers. Include the controller, horizontal velocities and world settings separately.
+
+The core `game` module runs without WebAssembly imports. The optional physics module declares the GPU library's host trap, so a Wasm host must supply a `flex.syscall` function. It can throw on every call, as in the [Wasm tests](../tests/game/wasm.js). A simulation never invokes it. The restricted VM uses software floating point. For complete falls use a native build or give the VM a larger fuel and time budget as in the [game suite](../tests/game/suite.flex).
 
 ## Draw a scene
 
@@ -60,6 +134,6 @@ Import `game/fracture.flex` separately. Create a fixed lattice with `fracture_gr
 
 ## Verification and provenance
 
-Run `flexscript scripts/test-game.flex` from the Flexscript repository with a current compiler, OpenSSL 3 and Bun. The suite verifies standalone snapshots, compiles the weather shader for GLSL, GLSL ES and WGSL, and runs the same engine tests on native and Wasm.
+Run `flexscript scripts/test-game.flex` from the Flexscript repository with a current compiler, OpenSSL 3 and Bun. The suite verifies standalone snapshots, compiles the weather shader for GLSL, GLSL ES and WGSL, and runs the engine and ragdoll tests on native and Wasm. It also runs the SetaScript binding tests in the restricted VM.
 
 The timing, movement key mapping, snapshot framing, audio DSP, retained geometry, atmosphere weather stage and camera-relative arithmetic were extracted from Setaworld at revision `38006b0e448028a51cbbd27ed345d69ffe90115c`. The character controller and compact scene API are independent of Setaworld. The engine sources live in Flexscript. Applications that pin the portable subset can run `flexscript scripts/sync-game.flex PLATFORM-DIRECTORY` and repeat with `--check` to verify exact source bytes and the SHA-256 manifest. This is a maintainer operation outside the game build.

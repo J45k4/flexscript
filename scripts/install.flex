@@ -21,6 +21,8 @@ fn main(argc,argv) {
     install_copy("examples/monolith",h_join(share,"examples/monolith"));
     h_mkdir(h_join(share,"examples/ui"));install_copy("examples/ui/counter.flex",h_join(share,"examples/ui/counter.flex"));install_copy("examples/ui/counter-view.flex",h_join(share,"examples/ui/counter-view.flex"));install_copy("examples/ui/desktop-counter.flex",h_join(share,"examples/ui/desktop-counter.flex"));
     install_copy("examples/render",h_join(share,"examples/render"));
+    h_mkdir(h_join(share,"examples/seta"));
+    install_copy("examples/seta/ragdoll.seta",h_join(share,"examples/seta/ragdoll.seta"));
     h_mkdir(h_join(share,"scripts/lib"));
     install_copy("scripts/lib/build.flex",h_join(share,"scripts/lib/build.flex"));
     install_copy("scripts/lib/json.flex",h_join(share,"scripts/lib/json.flex"));
