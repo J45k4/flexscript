@@ -1,14 +1,14 @@
-// Keep authority work outstanding until the previous transfer has finished.
-// Packet validation and the authoritative simulation remain application code.
+// Server and replica are device independent. The application supplies its
+// simulation step. Socket and window adapters are separate imports.
+import "loop.flex";
+import "net/authority.flex";
+import "net/replica.flex";
+
+// Legacy local worker framing. The payload belongs to the application.
 fn game_authority_batch(busy,pending,limit) {
     if busy || pending<1 || limit<1 {return 0;}
     if pending>limit {return limit;}
     return pending;
-}
-fn game_copy_snapshot(dst,src,words) {
-    let i=0;
-    while i<words {store64(dst+i*8,load64(src+i*8));i=i+1;}
-    return words;
 }
 // Framed authority reply: a marker/value pair per tick, an opaque snapshot,
 // and a final marker/revision pair. Check the entire envelope before handing

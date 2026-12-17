@@ -6,6 +6,8 @@ fn lp_bundle(dist,version) {
     h_add(args,"-czf");h_add(args,h_join(dist,name));
     h_add(args,"VERSION");h_add(args,"libs");h_add(args,"lib");h_add(args,"examples/monolith");h_add(args,"docs/monolith.md");
     h_add(args,"examples/ui/counter.flex");h_add(args,"examples/ui/counter-view.flex");h_add(args,"examples/ui/desktop-counter.flex");h_add(args,"docs/ui.md");
+    h_add(args,"examples/online");h_add(args,"scripts/play-online.flex");
+    h_add(args,"examples/relay");h_add(args,"docs/game-multiplayer.md");
     h_add(args,"examples/render");h_add(args,"docs/render.md");
     h_add(args,"docs/game.md");h_add(args,"examples/seta/ragdoll.seta");
     h_add(args,"examples/thread");

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect x='3' y='3' width='30' height='30' rx='8' fill='%230a1324' stroke='%234ce8ff' stroke-width='2.5'/%3E%3Ccircle cx='18' cy='18' r='6' fill='%23ffc947'/%3E%3C/svg%3E">
+<title>Online Arena · Flexscript</title>
+<style>
+*{box-sizing:border-box}
+:root{
+ color-scheme:dark;
+ font:15px/1.4 system-ui,-apple-system,sans-serif;
+ background:#060b16;
+ color:#eef5ff;
+ --panel:#0b1526cc;
+ --line:#273e5c;
+ --muted:#97afc9;
+ --cyan:#4ce8ff;
+ --gold:#ffc947;
+ --ok:#5bf2b8;
+ --warn:#ffcb6b;
+ --err:#ff7b89;
+}
+body{
+ margin:0;
+ min-height:100dvh;
+ display:grid;
+ place-items:center;
+ user-select:none;
+ -webkit-user-select:none;
+ background:
+  radial-gradient(ellipse 68% 54% at 18% 12%,#14335466,transparent 68%),
+  radial-gradient(ellipse 60% 52% at 86% 88%,#281f545c,transparent 68%),
+  #060b16;
+}
+main{
+ width:min(1220px,95vw,calc((100dvh - 136px)*1.875));
+ min-width:min(95vw,300px);
+ padding:12px 0;
+}
+header,footer,.group{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:14px}
+.brand{display:flex;align-items:center;gap:10px}
+.mark{width:28px;height:28px;flex:none}
+h1{
+ margin:0;
+ font-size:clamp(16px,2vw,21px);
+ font-weight:780;
+ letter-spacing:.2em;
+ line-height:1;
+ color:#f4f9ff;
+}
+.hud{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.metric,#status{
+ display:inline-flex;
+ align-items:center;
+ gap:7px;
+ padding:6px 11px;
+ border-radius:999px;
+ background:var(--panel);
+ border:1px solid var(--line);
+ font:600 12px/1.1 ui-monospace,SFMono-Regular,Menlo,monospace;
+ letter-spacing:.06em;
+ text-transform:uppercase;
+ color:var(--muted);
+ font-variant-numeric:tabular-nums;
+ backdrop-filter:blur(8px);
+}
+.metric strong{color:#f4f9ff;font-size:13px}
+.dot{
+ width:8px;
+ height:8px;
+ border-radius:50%;
+ background:#496280;
+ flex:none;
+}
+#you{color:var(--cyan)}
+#status{color:var(--warn)}
+#status[data-online="true"]{color:var(--ok);border-color:#2a6b58}
+#status[data-state="offline"]{color:var(--err);border-color:#693445}
+#status:before{
+ content:"";
+ width:7px;
+ height:7px;
+ border-radius:50%;
+ background:currentColor;
+ box-shadow:0 0 10px currentColor;
+}
+#status[data-state="connecting"]:before{animation:pulse 1.2s ease-in-out infinite}
+#board{
+ position:relative;
+ overflow:hidden;
+ border-radius:16px;
+ border:1px solid #2b4566;
+ box-shadow:0 18px 54px #020611b8,inset 0 1px 0 #8cc8ff1f;
+ background:
+  radial-gradient(ellipse 65% 60% at 50% 48%,#10203a,transparent 74%),
+  #081020;
+}
+canvas{
+ display:block;
+ width:100%;
+ aspect-ratio:1200/640;
+ touch-action:none;
+ cursor:crosshair;
+}
+#notice{
+ position:absolute;
+ left:50%;
+ top:50%;
+ transform:translate(-50%,-50%);
+ display:flex;
+ align-items:center;
+ gap:10px;
+ max-width:min(440px,88%);
+ padding:13px 22px;
+ border-radius:12px;
+ background:#071022eb;
+ border:1px solid #4484b088;
+ box-shadow:0 12px 44px #020611cc;
+ color:#eaf7ff;
+ font:600 14px/1.35 system-ui,-apple-system,sans-serif;
+ letter-spacing:.01em;
+ text-align:center;
+ pointer-events:none;
+ backdrop-filter:blur(10px);
+}
+#notice[hidden]{display:none}
+#notice[data-kind="reconnecting"]{border-color:#ffcb6b88}
+#notice[data-kind="error"]{border-color:#ff7b8999;color:#ffe6ea}
+.notice-dot{
+ width:8px;
+ height:8px;
+ border-radius:50%;
+ flex:none;
+ background:var(--cyan);
+ box-shadow:0 0 12px var(--cyan);
+ animation:pulse 1.1s ease-in-out infinite;
+}
+#notice[data-kind="reconnecting"] .notice-dot{background:var(--warn);box-shadow:0 0 12px var(--warn)}
+#notice[data-kind="error"] .notice-dot{background:var(--err);box-shadow:0 0 12px var(--err);animation:none}
+footer{
+ padding-top:12px;
+ font-size:13px;
+ color:var(--muted);
+}
+kbd{
+ display:inline-block;
+ padding:2px 6px;
+ border-radius:5px;
+ background:#132138;
+ border:1px solid #2b4260;
+ color:#e4f0ff;
+ font:600 11.5px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+.sep{opacity:.45;margin:0 4px}
+.legend{display:flex;align-items:center;gap:14px;font:600 11.5px/1 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.07em}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend [hidden]{display:none}
+.star-key{color:var(--gold);font-size:13px;line-height:1}
+.you-key{width:9px;height:9px;border-radius:50%;border:2px solid var(--cyan);display:inline-block}
+.touch{display:none}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+@media(pointer:coarse){
+ .keys{display:none}
+ .touch{display:inline}
+}
+@media(max-width:760px),(max-height:520px){
+ main{width:min(97vw,calc((100dvh - 88px)*1.875));padding:6px 0}
+ header{margin-bottom:8px;gap:8px}
+ .mark{width:22px;height:22px}
+ h1{font-size:15px;letter-spacing:.15em}
+ .metric,#status{padding:4px 8px;font-size:10.5px;gap:5px}
+ .metric strong{font-size:11.5px}
+ footer{padding-top:8px;font-size:11.5px}
+ .legend{display:none}
+ .keys{display:none}
+ .touch{display:inline}
+}
+@media(max-width:520px){
+ header{flex-wrap:wrap}
+ .hud{width:100%;justify-content:space-between}
+ #board{border-radius:10px}
+ #notice{padding:10px 16px;font-size:12.5px}
+}
+</style>
+<main>
+<header>
+ <div class="brand">
+  <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
+   <rect x="2.5" y="2.5" width="31" height="31" rx="8.5" fill="#0c182d" stroke="#365c87" stroke-width="2"/>
+   <circle cx="18" cy="18" r="9" fill="none" stroke="#4ce8ff" stroke-width="1.6" stroke-dasharray="9 5"/>
+   <polygon points="18,10.5 20.1,15.3 25.3,15.8 21.3,19.2 22.5,24.3 18,21.5 13.5,24.3 14.7,19.2 10.7,15.8 15.9,15.3" fill="#ffc947"/>
+  </svg>
+  <h1>ARENA</h1>
+ </div>
+ <div class="hud">
+  <div class="metric" title="Players currently in room"><strong id="players">0</strong> <span id="player-label">players</span></div>
+  <div class="metric"><span id="you-dot" class="dot" aria-hidden="true"></span><strong id="you">–</strong></div>
+  <div id="status" data-online="false" data-state="connecting" role="status" aria-live="polite">Connecting</div>
+ </div>
+</header>
+<div id="board">
+ <canvas width="1200" height="640" aria-label="Multiplayer arena. Move with WASD or the arrow keys, or hold the pointer to steer."></canvas>
+ <div id="notice" data-kind="connecting" role="status" aria-live="polite">
+  <span class="notice-dot" aria-hidden="true"></span>
+  <span id="notice-text">Connecting to room…</span>
+ </div>
+</div>
+<footer>
+ <span class="keys"><kbd>WASD</kbd> / <kbd>Arrows</kbd> move<span class="sep">·</span>Hold the pointer to steer</span>
+ <span class="touch">Hold anywhere on the arena to steer</span>
+ <div class="legend" aria-hidden="true">
+  <span><i class="you-key"></i>You</span>
+  <span id="target-key" hidden><i class="star-key">★</i>Target</span>
+ </div>
+</footer>
+</main>
+<script type="module" src="/browser.js"></script>
+</html>

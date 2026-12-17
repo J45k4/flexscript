@@ -15,7 +15,9 @@ fn game_test_snapshot(compiler) {
         h_ok(h_args(h_join(dest,h_at(names,i)),dest,"--check",0,0,0));i=i+1;
     }
     let source=h_join(dest,"standalone.flex");let binary=h_join(dest,"standalone");
-    h_save(source,"import \"render.flex\"; import \"game/loop.flex\"; import \"render/geometry/residency.flex\"; fn main(){let m=alloc(64);return render_identity(m)!=m || game_ticks_due(1000000,60)!=60 || gp_limit(0)!=2048;}");
+    h_save(source,"import \"render.flex\"; import \"game/loop.flex\"; import \"game/multiplayer.flex\"; import \"render/geometry/residency.flex\"; fn main(){let m=alloc(64);return render_identity(m)!=m || game_ticks_due(1000000,60)!=60 || gp_limit(0)!=2048 || !game_server(1,2,2,2,30,0);}");
+    h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
+    h_save(source,h_read("examples/online/chase.flex"));
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
     // Both imports in the example must work from the exported tree.
     let example=h_join(dest,"example.seta");
@@ -50,6 +52,19 @@ fn main(argc,argv) {
     let compiler=b_option(argc,argv,"--compiler",0);
     h_assert(compiler,"Use scripts/test-game.flex to select a compiler");
     h_mkdir("build/game");
+    game_test_pair(compiler,"multiplayer");
+    game_test_pair(compiler,"online");
+    h_compile(compiler,"tests/game/net-peer.flex","build/game/net-peer");
+    h_compile(compiler,"examples/relay/run.flex","build/game/run-relay");
+    h_ok(h_args("build/game/run-relay","--compiler",compiler,"--build-only",0,0));
+    h_print(1,h_out(h_ok(h_args("bun","tests/game/multiplayer.mjs",0,0,0,0))));
+    h_ok(h_args(compiler,"scripts/play-online.flex","examples/online/chase.flex","--compiler",compiler,"--build-only"));
+    h_print(1,h_out(h_ok(h_args("bun","tests/game/online.mjs",0,0,0,0))));
+    // The portable runtime and socket client do not need native GUI callbacks.
+    let opt=1;while opt<argc {
+        if h_equal(load64(argv+opt*8),"--multiplayer") {return 0;}
+        opt=opt+1;
+    }
     let stages=h_args("glsl","glsl-es","wgsl",0,0,0);
     let stage=0;
     while stage<3 {

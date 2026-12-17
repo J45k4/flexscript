@@ -1,6 +1,6 @@
 # Flexscript game engine
 
-The installed `game` library provides fixed-step simulation, player input, kinematic collision, humanoid ragdolls, triangle batches, audio processing and authority packet helpers. It has no graphics, filesystem, network or game asset dependency. Native and browser applications can use the same Flexscript world, SetaScript actors and materials.
+The installed `game` library provides fixed-step simulation, player input, kinematic collision, humanoid ragdolls, triangle batches, audio processing and [multiplayer](game-multiplayer.md). It has no graphics, filesystem, network or game asset dependency. Native and browser applications can use the same Flexscript world, SetaScript actors and materials.
 
 ## Start a game
 
@@ -28,7 +28,8 @@ Each world owns its clock, input records, character records and collision set. A
 - Send monotonic microseconds to `game_advance`. The first sample sets the time origin. A delay returns at most the configured catch-up limit and preserves the fractional tick. `game_clock_alpha` gives that fraction in millionths. Reset the clock after suspension.
 - Send action bitmasks through `game_input_sample` on input changes. Read `game_input_held` and consume `game_input_pressed` once per simulation tick. Rapid taps survive frames with zero ticks. Clear the input on focus loss. `game_move_key` translates USB HID W, S, A, D and forward/back arrows to bits 1, 2, 4, 8. Games select additional bindings.
 - Place the character outside the solids. `game_walk` sweeps X, Z and Y against static boxes, with sliding and a grounded jump impulse. Use positive gravity. The controller handles thin walls and ceilings. The optional ragdoll module uses the `physics` rigid-body library.
-- `game_authority_batch` admits a bounded number of ticks when the previous job has completed. `game_snapshot_bytes` and `game_snapshot_payload` check a marker/value pair per tick, opaque payload words, and a final marker/revision pair. Check received byte counts against owned buffer capacity first. The game validates the snapshot contents before copying an accepted baseline with `game_copy_snapshot`. Transport, tick ordering and gameplay validation belong to the application.
+- To add multiplayer, import `game/online.flex` and supply `game_open` and `game_play`. Try `flexscript scripts/play-online.flex examples/online/chase.flex` in two tabs. See the [quick start and lower-level API](game-multiplayer.md) for a custom renderer, server rules and world edits.
+- For local workers, `game_authority_batch` admits a bounded number of ticks when the previous job has completed. `game_snapshot_bytes` and `game_snapshot_payload` check a marker/value pair per tick, opaque payload words, and a final marker/revision pair. Check received byte counts against owned buffer capacity first. The game validates the snapshot contents before copying an accepted baseline with `game_copy_snapshot`. Transport, tick ordering and gameplay validation belong to the application.
 - Call `as_audio_init(rate)` before using the Q15 oscillators, envelopes and filters. `as_mix_channel` mixes three buses with gain in thousandths and applies a soft limiter. `as_stereo_s16` writes four little-endian bytes. Synthesizer rate, oscillator table and noise seed are module-wide.
 
 ## Humanoid ragdolls

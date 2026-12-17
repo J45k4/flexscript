@@ -50,6 +50,22 @@ fn suite(compiler) {
     h_compile(h_join(second,"bin/flexscript"),source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
     h_save(source,"import \"game\"; import \"render/geometry.flex\"; fn main(){return game_backlog(1,3,gp_limit(1));}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,4);
+    let share=h_join(second,"share/flexscript");
+    t_assert(h_exists(h_join(share,"docs/game-multiplayer.md")),"multiplayer guide bundled");
+    t_assert(h_exists(h_join(share,"libs/game/net/host.js")) && h_exists(h_join(share,"libs/game/net/client.js")),"game socket adapters bundled");
+    h_save(source,"import \"game\"; import \"game/socket.flex\"; fn main(){return !game_client(1,1,0) || !game_server(1,1,1,1,0,0);}");
+    tl_compile(h_join(second,"bin/flexscript"),source,t_binary,0);
+    h_compile(h_join(second,"bin/flexscript"),h_join(share,"examples/relay/run.flex"),t_binary);
+    h_check(h_wait(h_spawn(h_args(t_binary,"--compiler",h_join(second,"bin/flexscript"),"--build-only",0,0),"",share)),0,0);
+    t_assert(h_exists(h_join(share,"build/relay/relay.wasm")),"installed Relay builds outside the checkout");
+    // Run the installed launcher from a writable, unrelated project.
+    let project=h_join(t_work,"new game");h_mkdir(project);
+    h_save(h_join(project,"my game.flex"),h_read(h_join(share,"examples/online/chase.flex")));
+    let sdk=h_join(second,"bin/flexscript");
+    let online=h_args(sdk,h_join(share,"scripts/play-online.flex"),"my game.flex","--compiler",sdk,"--build-only");
+    h_check(h_wait(h_spawn(online,"",project)),0,0);
+    t_assert(h_exists(h_join(project,"build/online/game.wasm")),"installed one-file multiplayer game");
+    t_assert(h_exists(h_join(share,"libs/game/net/index.html")) && h_exists(h_join(share,"libs/game/net/play.js")),"default multiplayer view bundled");
     t_assert(h_exists(h_join(second,"share/flexscript/docs/game.md")),"game documentation bundled");
     let ragdoll=h_join(second,"share/flexscript/examples/seta/ragdoll.seta");
     let adapter=h_join(second,"share/flexscript/libs/game/ragdoll-platform.flex");
