@@ -36,3 +36,25 @@ fn fixed3_sin(angle) {
     return sum;
 }
 fn fixed3_cos(angle) {return fixed3_sin(angle+90000);}
+
+// Signed angle atan2(y, x) in millidegrees [-180000, +180000], pure integer.
+fn fixed3_atan2_mdeg(y,x) {
+    if !x && !y {return 0;}
+    let ax=x;if ax<0 {ax=-ax;}
+    let ay=y;if ay<0 {ay=-ay;}
+    while ax>1000000000 || ay>1000000000 {ax=ax/2;ay=ay/2;}
+    if !ax && !ay {return 0;}
+    let a=ax;let b=ay;let swap=0;
+    if ay>ax {a=ay;b=ax;swap=1;}
+    let lo=0;let hi=45000;
+    while lo<hi {
+        let mid=(lo+hi+1)/2;
+        if b*fixed3_cos(mid)>=a*fixed3_sin(mid) {lo=mid;}
+        else {hi=mid-1;}
+    }
+    let ang=lo;
+    if swap {ang=90000-ang;}
+    if x<0 {ang=180000-ang;}
+    if y<0 {ang=-ang;}
+    return ang;
+}

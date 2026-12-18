@@ -214,5 +214,24 @@ fn main() {
     if !game_ortho(v,0,0,0,0,0,-1000000,400,300,800) {return 54;}
     if game_ortho(v,0,0,0,0,0,0,400,300,800) {return 55;}
     n=check_replay();if n {return n;}
+    if !game_ortho(v,0,5000,0,0,-1000000,0,400,300,800) {return 89;}
+    let xyd=alloc(24);let ro=alloc(24);let rd=alloc(24);
+    if !game_perspective(v,0,1000,5000,0,0,0,801,601,1900000,50,50000) {return 90;}
+    if !game_project(v,200,100,-500,xyd) {return 91;}
+    if !game_unproject_ray(v,load64(xyd),load64(xyd+8),ro,rd) {return 92;}
+    if !render_view_in_frustum(v,0,0,0,100) || render_view_in_frustum(v,0,0,10000,100) {return 93;}
+    let orb=game_orbit();
+    if !orb || render_orbit_up_axis(orb)!=RENDER_UP_Y {return 94;}
+    render_orbit_standard_view(orb,0);
+    let snap=alloc(render_orbit_state_bytes());
+    render_orbit_save(orb,snap);
+    render_orbit_begin(orb,v,RENDER_DRAG_ORBIT,400,300,0,801,601);
+    if !render_orbit_move(orb,v,480,320,801,601) {return 95;}
+    render_orbit_end(orb);
+    if !render_orbit_zoom_wheel(orb,v,1,450,320,801,601,1) {return 96;}
+    render_orbit_load(orb,snap);
+    if render_orbit_zoom(orb)!=280 {return 97;}
+    let cf=alloc(48);
+    if render_view_cube_pick(render_orbit_basis(orb),RENDER_UP_Y,48,48,96,cf)!=0 {return 98;}
     return 0;
 }

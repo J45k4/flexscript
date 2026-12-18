@@ -1,23 +1,9 @@
-import "../math/fixed3.flex";
+import "view.flex";
 import "../../lib/f64.flex";
-// Interactive orbit basis, screen-to-world ray unprojection, and ray picking.
+// Screen-to-world ray picking and plane/segment hit tests over render/view.flex.
 // Coordinates use millimetres for camera eye/target and nanometres for world hits.
 // Basis vectors use millionths; normalized ray directions use thousandths of millionths (1e9).
 
-fn render__abs(n) {if n<0 {return -n;}return n;}
-fn render__limit(v,low,high) {if v<low {return low;}if v>high {return high;}return v;}
-
-fn render__sin(angle) {return fixed3_sin(angle);}
-fn render__cos(angle) {return fixed3_cos(angle);}
-
-fn render__dot_1e9(a,b) {
-    return (load64(a)*load64(b)+load64(a+8)*load64(b+8)+load64(a+16)*load64(b+16))/1000000000;
-}
-fn render__cross_raw(out,a,b) {
-    store64(out,load64(a+8)*load64(b+16)-load64(a+16)*load64(b+8));
-    store64(out+8,load64(a+16)*load64(b)-load64(a)*load64(b+16));
-    store64(out+16,load64(a)*load64(b+8)-load64(a+8)*load64(b));
-}
 fn render__along(out,a,d,n,scale) {
     store64(out,load64(a)+load64(d)*n/scale);
     store64(out+8,load64(a+8)+load64(d+8)*n/scale);
@@ -45,164 +31,12 @@ fn render__normalize_1e9(out,a) {
     return 1;
 }
 
-// Basis layout (72 bytes): right (+0), up (+24), forward (+48), each 3xi64 in 1e-6.
-fn render_basis_orthonormalize(basis) {
-    if !basis {return 0;}
-    let right=basis;let up=basis+24;let forward=basis+48;
-    if !render_normalize(forward) {return 0;}
-    render_cross(right,forward,up);if !render_normalize(right) {return 0;}
-    render_cross(up,right,forward);if !render_normalize(up) {return 0;}
-    return 1;
-}
-
-fn render_basis_roll(dst,src,angle_mdeg) {
-    if !dst || !src {return 0;}
-    let c=render__cos(angle_mdeg);let s=render__sin(angle_mdeg);let k=0;
-    while k<24 {
-        let r=load64(src+k);let u=load64(src+24+k);let f=load64(src+48+k);
-        store64(dst+k,(c*r-s*u)/1000000);
-        store64(dst+24+k,(c*u+s*r)/1000000);
-        store64(dst+48+k,f);
-        k=k+8;
-    }
-    return render_basis_orthonormalize(dst);
-}
-
-fn render_basis_angles(basis,yaw_mdeg,pitch_mdeg,roll_mdeg) {
-    if !basis {return 0;}
-    let right=basis;let up=basis+24;let forward=basis+48;
-    let cp=render__cos(pitch_mdeg);let sp=render__sin(pitch_mdeg);
-    let cy=render__cos(yaw_mdeg);let sy=render__sin(yaw_mdeg);
-    store64(forward,-cp*cy/1000000);store64(forward+8,cp*sy/1000000);store64(forward+16,-sp);
-    render_normalize(forward);
-    store64(up,0);store64(up+8,0);store64(up+16,1000000);
-    if !load64(forward) && !load64(forward+8) {
-        store64(up+8,1000000);store64(up+16,0);
-        if load64(forward+16)>0 {store64(up+8,-1000000);}
-    }
-    render_cross(right,forward,up);render_normalize(right);
-    render_cross(up,right,forward);render_normalize(up);
-    if roll_mdeg {return render_basis_roll(basis,basis,roll_mdeg);}
-    return 1;
-}
-
-fn render_basis_align_normal(basis,normal) {
-    if !basis || !normal {return 0;}
-    let right=basis;let up=basis+24;let forward=basis+48;
-    store64(forward,-load64(normal)/1000);
-    store64(forward+8,-load64(normal+8)/1000);
-    store64(forward+16,-load64(normal+16)/1000);
-    if !render_normalize(forward) {return 0;}
-    store64(up,0);store64(up+8,0);store64(up+16,1000000);
-    if render__abs(load64(forward+16))>990000 {
-        store64(up+8,1000000);store64(up+16,0);
-        if load64(forward+16)>0 {store64(up+8,-1000000);}
-    }
-    render_cross(right,forward,up);render_normalize(right);
-    render_cross(up,right,forward);render_normalize(up);
-    return 1;
-}
-
-fn render_basis_rotate(basis,yaw_delta_mdeg,pitch_delta_mdeg) {
-    if !basis {return 0;}
-    if !yaw_delta_mdeg && !pitch_delta_mdeg {return 1;}
-    let right=basis;let up=basis+24;let forward=basis+48;
-    if yaw_delta_mdeg {
-        let c=render__cos(yaw_delta_mdeg);let s=render__sin(yaw_delta_mdeg);let k=0;
-        while k<24 {
-            let f=load64(forward+k);let r=load64(right+k);
-            store64(forward+k,(c*f+s*r)/1000000);
-            store64(right+k,(c*r-s*f)/1000000);
-            k=k+8;
-        }
-    }
-    if pitch_delta_mdeg {
-        let c=render__cos(pitch_delta_mdeg);let s=render__sin(pitch_delta_mdeg);let k=0;
-        while k<24 {
-            let f=load64(forward+k);let u=load64(up+k);
-            store64(forward+k,(c*f-s*u)/1000000);
-            store64(up+k,(c*u+s*f)/1000000);
-            k=k+8;
-        }
-    }
-    return render_basis_orthonormalize(basis);
-}
-
-fn render_basis_standard_view(basis,face) {
-    let yaw=45000;let pitch=35264;
-    if face==0 {yaw=90000;pitch=0;}
-    else if face==1 {yaw=0;pitch=0;}
-    else if face==2 {yaw=90000;pitch=90000;}
-    else if face==3 {yaw=-90000;pitch=0;}
-    else if face==4 {yaw=180000;pitch=0;}
-    else if face==5 {yaw=90000;pitch=-90000;}
-    return render_basis_angles(basis,yaw,pitch,0);
-}
-
-fn render_orbit_eye(out_eye,target,basis,distance_mm) {
-    if !out_eye || !target || !basis {return 0;}
-    let forward=basis+48;let k=0;
-    while k<24 {
-        store64(out_eye+k,load64(target+k)-distance_mm*load64(forward+k)/1000000);
-        k=k+8;
-    }
-    return 1;
-}
-
 // Invert render_camera() into a world ray (origin in nm, direction unnormalized).
 fn render_unproject_ray(out_orig_nm,out_dir,eye_mm,target_mm,up_m,pan_nm,w,h,focal,distance_mm,ortho,x,y) {
-    if !out_orig_nm || !out_dir || !eye_mm || !target_mm || !up_m || w<1 || h<1 || focal<1000 {
-        return gui__fail("Invalid camera");
-    }
     let buf=alloc(192);
-    let forward=buf;let right=buf+24;let up=buf+48;
-    let u=buf+72;let v=buf+96;let f=buf+120;let scaled=buf+144;
-    let k=0;
-    while k<24 {
-        store64(forward+k,load64(target_mm+k)-load64(eye_mm+k));
-        store64(scaled+k,load64(eye_mm+k)*1000);
-        k=k+8;
-    }
-    let ok=render_normalize(forward);
-    if ok {render_cross(right,forward,up_m);ok=render_normalize(right);}
-    if !ok {syscall(11,buf,192,0,0,0,0);return gui__fail("Invalid camera");}
-    render_cross(up,right,forward);
-    render__cross_raw(u,up,forward);
-    render__cross_raw(v,forward,right);
-    render__cross_raw(f,right,up);
-    let determinant=render__dot_1e9(right,u);
-    let det_k=determinant/1000;
-    if !det_k {syscall(11,buf,192,0,0,0,0);return gui__fail("Invalid camera");}
-    let ox=render__dot_1e9(scaled,right);
-    let oy=render__dot_1e9(scaled,up);
-    let oz=render__dot_1e9(scaled,forward);
-    let sx=(2*x+1-w)*1000000000000/(focal*h);
-    let sy=(h-2*y-1)*1000000000000/(focal*h);
-    k=0;
-    while k<24 {
-        let pshift=0;if pan_nm {pshift=load64(pan_nm+k);}
-        let orig_v=pshift+(ox*load64(u+k)+oy*load64(v+k)+oz*load64(f+k))/det_k;
-        let dir_v=(load64(u+k)/1000000*sx+load64(v+k)/1000000*sy+load64(f+k))/det_k;
-        if ortho {
-            let axial=load64(f+k)/det_k;
-            orig_v=orig_v+(dir_v-axial)*distance_mm;
-            dir_v=axial;
-        }
-        store64(out_orig_nm+k,orig_v);
-        store64(out_dir+k,dir_v);
-        k=k+8;
-    }
+    let ok=render_unproject_ray_into(out_orig_nm,out_dir,eye_mm,target_mm,up_m,pan_nm,w,h,focal,distance_mm,ortho,x,y,buf);
     syscall(11,buf,192,0,0,0,0);
-    return 1;
-}
-
-fn render_ray_point(out_nm,orig_nm,dir,depth_um) {
-    if !out_nm || !orig_nm || !dir {return 0;}
-    let k=0;while k<24 {
-        store64(out_nm+k,load64(orig_nm+k)+load64(dir+k)*depth_um/1000);
-        k=k+8;
-    }
-    return 1;
+    return ok;
 }
 
 // Intersect a ray with an axis-aligned plane (axis 0=YZ, 1=XZ, 2=XY).

@@ -114,7 +114,7 @@ Each vertex contains three signed 16-bit local coordinates, three normalized sig
 
 - Import `game/native.flex` for the native adapter. Use `render_open` or `render_open_headless`, then `game_renderer` with the application's surface and depth shaders. Submit via `game_draw` and present with `render_finish`. Close the game renderer before the render device.
 - Import `game/web.flex` alongside `game` for Wasm camera math. The WebGL 2 adapter in `libs/game/web.js` accepts the same vertex bytes and uniform blocks. The game module instantiates without host imports.
-- A `game_view` has a 64-byte matrix at the front. `game_ortho` accepts the centre, forward direction in millionths, half-width, half-height and half-depth. Bind the view matrix at 0, the light matrix at 1 and the shadow depth texture at 2.
+- A `game_view` wraps the shared `render_view` struct (`libs/render/view.flex`) with a 64-byte view-projection matrix at the front. `game_ortho` configures a Y-up orthographic view from centre, forward direction in millionths, half-width, half-height and half-depth; `game_perspective` configures a perspective look-at view; `game_project` and `game_unproject_ray` project 3D points and unproject screen rays across both projection modes; and `game_orbit` creates a Y-up `render_orbit` camera controller. Bind the view matrix at 0, the light matrix at 1 and the shadow depth texture at 2.
 - `render/sun.flex` contains the cascade profiles. For sky rendering, `render/shaders/atmosphere-weather.seta` adds a 48-byte weather block at binding 3. The original clear-sky stage remains available without the extra binding.
 
 ## Stream larger scenes

@@ -2,6 +2,7 @@
 import "render/device.flex";
 import "render/numeric.flex";
 import "render/camera.flex";
+import "render/view.flex";
 import "render/scene.flex";
 import "render/orbit.flex";
 import "render/studio.flex";

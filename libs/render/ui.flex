@@ -81,3 +81,20 @@ fn render_atlas_draw(d,quad,texture,cx,cy,ax,ay,dx,dy,scale,band_y,band_h,band_s
     if !vao {vao=render_array(d);if !vao {return 0;}store64(d+48,vao);}
     return render_draw(d,vao,4,0,6);
 }
+
+fn render_view_cube_draw(d,quad,atlas,basis,up_axis,vx,vy,vw,vh,face_h,atlas_h) {
+    if !d || !quad || !atlas || !basis || vw<1 || vh<1 {return 0;}
+    if !render_viewport(d,vx,vy,vw,vh) {return 0;}
+    let face=alloc(48);
+    let ok=1;let i=0;
+    while i<6 && ok {
+        if render_view_cube_face(face,basis,i,up_axis) {
+            if !render_atlas_draw(d,quad,atlas,load64(face),load64(face+8),
+                load64(face+16),load64(face+24),load64(face+32),load64(face+40),
+                1800000,i*face_h,face_h,atlas_h) {ok=0;}
+        }
+        i=i+1;
+    }
+    syscall(11,face,48,0,0,0,0);
+    return ok;
+}

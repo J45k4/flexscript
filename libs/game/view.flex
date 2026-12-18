@@ -1,14 +1,18 @@
 import "vector.flex";
-// Uses render/matrix.flex on both devices. Fixed scratch for repeated
-// orthographic updates, with the same basis for drawing and picking.
-fn game_view() {return alloc(208);}
+import "../render/view.flex";
+// Shared 3D view & orbit wrappers for games (Y-up, millimetres) on native and Wasm.
+fn game_view() {return render_view();}
 fn game_ortho(view,x,y,z,dx,dy,dz,w,h,depth) {
-    let center=game_vector(view+64,x,y,z);
-    let basis=view+88;let forward=game_vector(basis+48,dx,dy,dz);
-    let up=game_vector(view+160,0,1000000,0);
-    if !render_normalize(forward) {return 0;}
-    render_cross(basis,forward,up);
-    if !render_normalize(basis) {return 0;}
-    render_cross(basis+24,basis,forward);
-    return render_orthographic_view(view,center,basis,w,h,depth);
+    if !render_view_ortho(view,x,y,z,dx,dy,dz,w,h,depth,w*2,h*2,RENDER_UP_Y) {return 0;}
+    return view;
 }
+fn game_perspective(view,x,y,z,tx,ty,tz,width,height,focal,near,far) {
+    return render_view_look_at_xyz(view,x,y,z,tx,ty,tz,0,1000000,0,width,height,focal,near,far);
+}
+fn game_project(view,x,y,z,out_xyd) {
+    return render_view_project_mm(view,x,y,z,out_xyd);
+}
+fn game_unproject_ray(view,x,y,out_orig_nm,out_dir) {
+    return render_view_unproject_ray(view,x,y,out_orig_nm,out_dir);
+}
+fn game_orbit() {return render_orbit(RENDER_UP_Y);}

@@ -115,17 +115,31 @@ values in millionths. The center and half-extents are in millimetres. The forwar
 vector points toward increasing clip Z. The application selects its light
 direction, shadow extents and any texel snapping.
 
-`libs/render/orbit.flex` provides orthonormal 72-byte camera bases
-(`render_basis_orthonormalize`, `render_basis_roll`, `render_basis_angles`,
-`render_basis_align_normal`, `render_basis_rotate`, `render_basis_standard_view`,
-and `render_orbit_eye`), `render_unproject_ray` / `render_ray_point` matching
-`render_camera` for both perspective and orthographic projections, and 3D picking
-helpers (`render_ray_plane_hit` and `render_ray_segment_hit`).
+`libs/render/view.flex` provides the unified device-free 3D view (`render_view`,
+`render_view_look_at`, `render_view_ortho`, `render_view_from_orbit`,
+`render_view_project_nm`, `render_view_project_mm`, `render_view_unproject_ray`,
+`render_view_in_frustum`), the interactive orbit/pan/roll/zoom camera
+controller (`render_orbit` with `RENDER_UP_Z` or `RENDER_UP_Y`,
+`render_orbit_begin`, `render_orbit_move`, `render_orbit_end`,
+`render_orbit_zoom_wheel`, `render_orbit_frame_bounds`, `render_orbit_fit`,
+`render_orbit_save`/`render_orbit_load`), view-cube projection/hit-testing
+(`render_view_cube_face`, `render_view_cube_pick`), and canonical 72-byte camera
+bases (`render_basis_orthonormalize`, `render_basis_roll`, `render_basis_angles`,
+`render_basis_angles_up`, `render_basis_align_normal`,
+`render_basis_align_normal_up`, `render_basis_rotate`,
+`render_basis_standard_view`, `render_basis_standard_view_up`, `render_orbit_eye`,
+`render_unproject_ray_into`, `render_ray_point`).
+
+`libs/render/orbit.flex` adds the convenience allocator `render_unproject_ray`
+and 3D picking helpers (`render_ray_plane_hit` and `render_ray_segment_hit`).
 
 `libs/render/studio.flex` supplies `render_studio_material(device)` (three-point
 studio lighting with material IDs, rigid-part motion uniforms, selection
 highlight, and depth-biased/point-sprite overlays `lineOverlay` `1..6`),
-`render_studio_bind_camera`, and `render_studio_draw_overlay`.
+`render_studio_bind_camera`, `render_studio_bind_view`, and
+`render_studio_draw_overlay`. `libs/render/ui.flex` includes
+`render_view_cube_draw` for rendering the six view-cube faces from a texture
+atlas.
 
 `libs/render/capture.flex` supplies `render_write_png_rgba`, `render_capture_png`,
 and `render_capture_ppm` for swap-free OpenGL framebuffer readback to uncompressed

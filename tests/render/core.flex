@@ -139,6 +139,11 @@ fn rt_device(directory) {
     rt(render_begin(sdev,0,128,96) && render_clear_color(sdev,20,29,33,255),"Clear color");
     rt(render_studio_bind_camera(smat,scam,seye,sbasis,0,100,25,0,0,0),"Studio camera uniforms");
     rt(render_mesh_draw_mode(smesh,smat,0,4,0,3),"Draw shaded triangle by mode");
+    let sv=render_view();let so=render_orbit(RENDER_UP_Z);
+    rt(render_orbit_standard_view(so,0) && render_orbit_sync_view(so,sv,128,96),"Orbit sync view for studio");
+    rt(render_studio_bind_view(smat,sv,render_orbit_radius(so),0,0),"Studio view uniforms");
+    rt(render_mesh_draw_mode(smesh,smat,0,4,0,3),"Draw shaded triangle via studio bind view");
+    syscall(11,sv,render_view_bytes(),0,0,0,0);syscall(11,so,render_orbit_bytes(),0,0,0,0);
     rt(render_studio_draw_overlay(sdev,smat,smesh,0,4,0,0),"Zero-count overlay draw succeeds");
     rt(render_finish(sdev,0),"Swap-free glFinish");
     let png_path=h_join(directory,"studio-capture.png");let dims=alloc(16);
@@ -200,6 +205,84 @@ fn main(argc,argv) {
     syscall(11,ortho_orig,24,0,0,0,0);syscall(11,ortho_dir,24,0,0,0,0);syscall(11,ndir,24,0,0,0,0);
     syscall(11,sa,24,0,0,0,0);syscall(11,sb,24,0,0,0,0);syscall(11,hit,40,0,0,0,0);
     syscall(11,p_u,8,0,0,0,0);syscall(11,p_v,8,0,0,0,0);syscall(11,p_t,8,0,0,0,0);
+
+    // fixed3_atan2_mdeg across octants and cardinals
+    rt(fixed3_atan2_mdeg(0,0)==0 && fixed3_atan2_mdeg(0,100)==0 && fixed3_atan2_mdeg(100,0)==90000,"atan2 cardinals 0/+90");
+    rt(fixed3_atan2_mdeg(0,-100)==180000 && fixed3_atan2_mdeg(-100,0)== -90000,"atan2 cardinals 180/-90");
+    rt(render__abs(fixed3_atan2_mdeg(100,100)-45000)<=1 && render__abs(fixed3_atan2_mdeg(100,-100)-135000)<=1,"atan2 diagonals +45/+135");
+    rt(render__abs(fixed3_atan2_mdeg(-100,-100)+135000)<=1 && render__abs(fixed3_atan2_mdeg(-100,100)+45000)<=1,"atan2 diagonals -135/-45");
+
+    // render_camera_from_basis matches render_camera_into
+    let tv=render_view();let cb_mat=alloc(64);let cb_basis=alloc(72);
+    render_basis_standard_view_up(cb_basis,0,RENDER_UP_Y);
+    let cb_eye=demo_vector(0,0,5000);
+    rt(render_camera_from_basis(cb_mat,cb_eye,cb_basis,800,600,1000000,100,10000),"render_camera_from_basis succeeds");
+    rt(gui__u32(cb_mat+48)==0 && gui__u32(cb_mat+52)==0 && gui__u32(cb_mat+60)==render_f32(5,1),"render_camera_from_basis matches render_camera");
+
+    // render_view_look_at, project <-> unproject round-trip in PERSPECTIVE, ORTHO_FOCAL, ORTHO_BOX
+    let xyd=alloc(24);let vo=alloc(24);let vd=alloc(24);let vp=alloc(24);
+    rt(render_view_look_at_xyz(tv,0,0,5000,0,0,0,0,1000000,0,801,601,1900000,50,50000),"render_view_look_at_xyz");
+    rt(render_view_project_mm(tv,400,-250,0,xyd),"Perspective project_mm");
+    rt(render_view_unproject_ray(tv,load64(xyd),load64(xyd+8),vo,vd),"Perspective unproject_ray");
+    let tx_um=400*1000;let ty_um=-250*1000;
+    rt(render_ray_point(vp,vo,vd,load64(xyd+16)) && render__abs(load64(vp)/1000-tx_um)<8000 && render__abs(load64(vp+8)/1000-ty_um)<8000,"Perspective project/unproject round-trip");
+
+    // ORTHO_BOX including vertical look pole
+    rt(render_view_ortho(tv,0,5000,0,0,-1000000,0,400,300,8000,800,600,RENDER_UP_Y),"render_view_ortho vertical pole");
+    rt(render_view_project_mm(tv,100,4000,-50,xyd),"Ortho-box project_mm");
+    rt(render_view_unproject_ray(tv,load64(xyd),load64(xyd+8),vo,vd),"Ortho-box unproject_ray");
+    rt(load64(vd+8)== -1000000 && render__abs(load64(vo)/1000000-100)<=1 && render__abs(load64(vo+16)/1000000+50)<=1,"Ortho-box project/unproject round-trip");
+
+    // render_view_in_frustum
+    rt(render_view_look_at_xyz(tv,0,0,5000,0,0,0,0,1000000,0,800,600,1900000,100,10000),"Frustum perspective setup");
+    rt(render_view_in_frustum(tv,0,0,0,50),"Origin inside frustum");
+    rt(!render_view_in_frustum(tv,0,0,4950,20),"Behind near plane culled");
+    rt(!render_view_in_frustum(tv,0,0,-6000,20),"Beyond far plane culled");
+    rt(!render_view_in_frustum(tv,5000,0,0,50),"Outside side plane culled");
+
+    // render_orbit lifecycle (Z-up and Y-up): frame_bounds, begin/move/end, pivot anchor, rim roll, zoom, save/load, view cube
+    let orb=render_orbit(RENDER_UP_Z);
+    let low_b=demo_vector(-100000000,-50000000,0);let high_b=demo_vector(100000000,50000000,40000000);
+    rt(render_orbit_frame_bounds(orb,low_b,high_b) && render_orbit_radius(orb)==200,"Orbit frame bounds radius");
+    rt(render_orbit_standard_view(orb,0) && render_orbit_sync_view(orb,tv,800,600),"Orbit Z-up sync");
+    let snap=alloc(render_orbit_state_bytes());let orb2=render_orbit(RENDER_UP_Z);
+    render_orbit_save(orb,snap);
+    let hit_pt=demo_vector(50000000,0,20000000);
+    rt(render_orbit_begin(orb,tv,RENDER_DRAG_ORBIT,480,300,hit_pt,800,600),"Orbit begin with anchor hit");
+    rt(!render_orbit_move(orb,tv,481,301,800,600) && !render_orbit_moved(orb),"Orbit move deadzone keeps moved=0");
+    rt(render_orbit_move(orb,tv,560,330,800,600) && render_orbit_moved(orb),"Orbit drag moves camera");
+    rt(render_view_project_nm(tv,50000000,0,20000000,xyd) && render__abs(load64(xyd)-480)<=2 && render__abs(load64(xyd+8)-300)<=2,"Orbit preserves anchored pivot point");
+    rt(render_orbit_end(orb) && !render_orbit_active(orb),"Orbit end clears active");
+    // Rim roll gesture near edge
+    rt(render_orbit_begin(orb,tv,RENDER_DRAG_ORBIT,790,300,0,800,600) && render_orbit_move(orb,tv,790,380,800,600) && render_orbit_end(orb),"Orbit rim roll drag");
+    // Ortho focal projection & zoom cursor anchor
+    render_orbit_set_ortho(orb,1);
+    rt(render_orbit_zoom_wheel(orb,tv,2,500,250,800,600,1) && render_orbit_zoom(orb)<280,"Orbit cursor zoom");
+    rt(render_view_project_nm(tv,0,0,0,xyd) && render_view_unproject_ray(tv,load64(xyd),load64(xyd+8),vo,vd),"Ortho-focal project/unproject");
+    // Save / load / copy restore
+    render_orbit_load(orb,snap);
+    render_orbit_copy(orb2,orb);
+    rt(render_orbit_zoom(orb2)==280 && render_orbit_ortho(orb2)==0,"Orbit save/load/copy restores state");
+
+    // View cube pick Z-up and Y-up
+    let cf=alloc(48);
+    render_orbit_standard_view(orb,0);
+    rt(render_view_cube_pick(render_orbit_basis(orb),RENDER_UP_Z,48,48,96,cf)==0,"View cube Z-up front pick");
+    render_orbit_standard_view(orb,2);
+    rt(render_view_cube_pick(render_orbit_basis(orb),RENDER_UP_Z,48,48,96,cf)==2,"View cube Z-up top pick");
+    let orby=render_orbit(RENDER_UP_Y);
+    render_orbit_standard_view(orby,0);
+    rt(render_view_cube_pick(render_orbit_basis(orby),RENDER_UP_Y,48,48,96,cf)==0,"View cube Y-up front pick");
+    render_orbit_standard_view(orby,1);
+    rt(render_view_cube_pick(render_orbit_basis(orby),RENDER_UP_Y,48,48,96,cf)==1,"View cube Y-up right pick");
+    render_orbit_standard_view(orby,2);
+    rt(render_view_cube_pick(render_orbit_basis(orby),RENDER_UP_Y,48,48,96,cf)==2,"View cube Y-up top pick");
+
+    syscall(11,tv,render_view_bytes(),0,0,0,0);syscall(11,cb_mat,64,0,0,0,0);syscall(11,cb_basis,72,0,0,0,0);
+    syscall(11,xyd,24,0,0,0,0);syscall(11,vo,24,0,0,0,0);syscall(11,vd,24,0,0,0,0);syscall(11,vp,24,0,0,0,0);
+    syscall(11,orb,render_orbit_bytes(),0,0,0,0);syscall(11,orb2,render_orbit_bytes(),0,0,0,0);
+    syscall(11,orby,render_orbit_bytes(),0,0,0,0);syscall(11,snap,render_orbit_state_bytes(),0,0,0,0);
+    syscall(11,cf,48,0,0,0,0);
     let gpu=0;let i=1;while i<argc {if h_equal(load64(argv+i*8),"--gpu") {gpu=1;}i=i+1;}
     if gpu {rt_device(b_option(argc,argv,"--shaders","build/render"));}
     h_print(1,h_cat(h_int(rt_checks)," renderer checks passed\n"));return 0;

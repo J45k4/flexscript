@@ -144,3 +144,23 @@ fn render_stereo_eye(out,eye_out,head_eye,head_basis,eye_index,ipd_mm,focus_mm,w
     else {tl=tl+shift;tr=tr+shift;}
     return render_frustum_into(out,eye_out,head_basis,tl,tr,-th,th,near,far);
 }
+
+// Build perspective view-projection from a canonical 72B [right, up, forward] basis.
+fn render_camera_from_basis(out,eye,basis,width,height,focal,near,far) {
+    if !out || !eye || !basis || width<1 || width>16384 || height<1 || height>16384 || width>height*64 || height>width*64 || focal<1 || focal>10000000 || near<1 || far<=near || far>1000000000 {
+        return gui__fail("Invalid renderer camera");
+    }
+    let right=basis;let vertical=basis+24;let forward=basis+48;
+    let sx=focal*height/width;let tx=0;let ty=0;let tz=0;let i=0;
+    while i<3 {
+        let e=load64(eye+i*8);
+        if e< -1000000000 || e>1000000000 {return gui__fail("Camera vector exceeds local frame");}
+        let r=load64(right+i*8);let u=load64(vertical+i*8);let f=load64(forward+i*8);
+        render_float(out+i*16,r*sx,1000000000000);render_float(out+i*16+4,u*focal,1000000000000);
+        render_float(out+i*16+8,f*(far+near),1000000*(far-near));render_float(out+i*16+12,f,1000000);
+        tx=tx+r*e;ty=ty+u*e;tz=tz+f*e;i=i+1;
+    }
+    render_float(out+48,-(tx/1000000)*sx,1000000000);render_float(out+52,-(ty/1000000)*focal,1000000000);
+    render_float(out+56,-((tz/1000000)*(far+near)+2*far*near),1000*(far-near));render_float(out+60,-tz,1000000000);
+    return 1;
+}

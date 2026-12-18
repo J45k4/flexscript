@@ -44,6 +44,13 @@ fn render_studio_bind_camera(m,camera_mat,eye_mm,basis,pan_nm,distance_mm,radius
     return render_studio_flush(m);
 }
 
+fn render_studio_bind_view(m,view,radius_mm,sel_first,sel_last) {
+    if !view {return 0;}
+    return render_studio_bind_camera(m,render_view_matrix(view),render_view_eye(view),
+        render_view_basis(view),render_view_pan(view),render_view_distance(view),
+        radius_mm,render_view_proj(view)!=0,sel_first,sel_last);
+}
+
 fn render_studio_set_selection(m,sel_first,sel_last) {
     if !m || !load64(m+64) {return 0;}
     let buf=load64(m+64);
