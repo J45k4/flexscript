@@ -128,6 +128,79 @@ fn check_fracture() {
     if fracture_solve(g)!=2 {return 53;}
     return 0;
 }
+fn check_replay() {
+    let c=game_clock(60,4);
+    if game_clock_set_alpha(c,1234567)!=999999 || game_clock_set_alpha(c,-5)!=0 {return 56;}
+    if game_advance_scaled(c,0,1000) || game_clock_alpha(c) {return 57;}
+    if game_advance_scaled(c,16667,250) || game_clock_alpha(c)!=249960 {return 58;}
+    if game_advance_scaled(c,33334,250) || game_clock_alpha(c)!=499920 {return 59;}
+    if game_advance_scaled(c,50001,0) || game_clock_alpha(c)!=499920 {return 60;}
+    if game_advance_scaled(c,66668,250) || game_clock_alpha(c)!=749880 {return 61;}
+    if game_advance_scaled(c,83335,250) || game_advance_scaled(c,100002,250)!=1 || game_clock_alpha(c)!=249800 {return 62;}
+    if game_advance_scaled(c,133336,4000)!=4 {return 63;}
+    let hdr=alloc(16);store64(hdr,777);store8(hdr+8,42);store8(hdr+9,99);store8(hdr+10,123);
+    let r=game_replay_recorder(0x12345,60,hdr,11,64);
+    if !r || !game_replay_ok(r) {return 64;}
+    let payload=alloc(128);
+    let i=0;
+    while i<24 {
+        let sz=100;
+        let fl=0;
+        let chk=0;
+        if i==0 {sz=0;fl=GAME_REPLAY_EVENT;}
+        else if i==5 {sz=11;fl=GAME_REPLAY_CHECK|GAME_REPLAY_EVENT;chk=9001;}
+        else if i%6==0 {fl=GAME_REPLAY_CHECK;chk=1000+i;}
+        store64(payload,i*13+7);
+        if sz>8 {store8(payload+sz-1,i+1);}
+        if game_replay_write(r,payload,sz,fl,chk)!=i+1 {return 65;}
+        i=i+1;
+    }
+    if game_replay_recorded(r)!=24 || !game_replay_ok(r) {return 66;}
+    let buf=game_replay_bytes(r);let len=game_replay_size(r);
+    if game_replay_open(buf,len,0x99999) {return 67;}
+    if game_replay_open(buf,len-4,0x12345) {return 68;}
+    let saved=load64(buf);store64(buf,0);
+    if game_replay_open(buf,len,0x12345) {store64(buf,saved);return 69;}
+    store64(buf,saved);
+    let p=game_replay_open(buf,len,0x12345);
+    if !p || game_replay_protocol(p)!=0x12345 || game_replay_hz(p)!=60 ||
+        game_replay_header_bytes(p)!=11 || game_replay_ticks(p)!=24 ||
+        game_replay_final_checksum(p)!=1018 {return 70;}
+    let hp=game_replay_header(p);
+    if load64(hp)!=777 || load8(hp+10)!=123 {return 71;}
+    if game_replay_tick_bytes(p,0)!=0 || game_replay_tick_data(p,0) ||
+        game_replay_tick_flags(p,0)!=GAME_REPLAY_EVENT {return 72;}
+    if game_replay_tick_bytes(p,5)!=11 || !game_replay_tick_has_check(p,5) ||
+        game_replay_tick_checksum(p,5)!=9001 || load64(game_replay_tick_data(p,5))!=72 ||
+        load8(game_replay_tick_data(p,5)+10)!=6 {return 73;}
+    if game_replay_tick_bytes(p,24)!= -1 || game_replay_tick_has_check(p,1) ||
+        load64(game_replay_tick_data(p,18))!=241 || game_replay_tick_checksum(p,18)!=1018 {return 74;}
+    if game_replay_speed_value(0)!=100 || game_replay_speed_value(3)!=1000 ||
+        game_replay_speed_value(6)!=8000 || game_replay_speed_value(99)!=8000 {return 75;}
+    game_replay_set_speed(p,2);
+    if game_replay_speed_milli(p)!=500 {return 76;}
+    if game_replay_advance(p,0) || game_replay_advance(p,40000)!=1 || game_replay_commit(p)!=1 {return 77;}
+    if game_replay_toggle_pause(p)!=1 || !game_replay_paused(p) {return 78;}
+    if game_replay_advance(p,200000) {return 79;}
+    if game_replay_step(p,2)!=2 || game_replay_advance(p,220000)!=2 {return 80;}
+    game_replay_commit(p);game_replay_commit(p);
+    if game_replay_cursor(p)!=3 || game_replay_alpha(p) {return 81;}
+    if game_replay_seek_plan(p,3)!=0 || game_replay_seek_plan(p,1)!=1 || game_replay_seek_plan(p,10)!=2 {return 82;}
+    game_replay_set_cursor(p,24);
+    game_replay_set_paused(p,0);
+    if game_replay_advance(p,300000) || game_replay_alpha(p) {return 83;}
+    let cam=game_freecam(0,1000,0,0,0,10000);
+    if !cam || game_freecam_fx(cam) || game_freecam_fy(cam) || game_freecam_fz(cam)!= -1000000 {return 84;}
+    game_freecam_look(cam,-90000,120000);
+    if game_freecam_yaw(cam)!=270000 || game_freecam_pitch(cam)!=85000 {return 85;}
+    game_freecam_set(cam,0,2000,0,0,0);
+    game_freecam_move(cam,0,1,0,1000);
+    if game_freecam_move(cam,100000,1|8,1,1000)!=1 {return 86;}
+    if game_x(cam)!=1000 || game_y(cam)!=3000 || game_z(cam)!= -1000 {return 87;}
+    let tgt=alloc(24);game_freecam_target(cam,tgt,5000);
+    if game_x(tgt)!=1000 || game_y(tgt)!=3000 || game_z(tgt)!= -6000 {return 88;}
+    return 0;
+}
 fn main() {
     let n=check_time();if n {return n;}
     n=check_character();if n {return n;}
@@ -140,5 +213,6 @@ fn main() {
     let v=game_view();
     if !game_ortho(v,0,0,0,0,0,-1000000,400,300,800) {return 54;}
     if game_ortho(v,0,0,0,0,0,0,400,300,800) {return 55;}
+    n=check_replay();if n {return n;}
     return 0;
 }

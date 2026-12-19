@@ -7,4 +7,5 @@ import "game/multiplayer.flex";
 import "game/audio.flex";
 import "game/controller.flex";
 import "game/scene.flex";
+import "game/replay.flex";
 import "game/world/origin.flex";

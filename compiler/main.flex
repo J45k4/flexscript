@@ -837,7 +837,7 @@ fn global_definition() {
 fn function_definition() {
     let definition_start=token_start;
     let limit=source_function_capacity;
-    if frontend_fir_functions {limit=2048+frontend_fir_functions;}
+    if frontend_fir_functions {limit=ir_function_capacity+2048;}
     if function_count >= limit { fail("too many functions"); }
     next();
     if token != 256 { fail("expected function name"); }

@@ -39,6 +39,12 @@ fn game_clock(hz,limit) {
 }
 fn game_clock_reset(c) {store64(c+16,-1);store64(c+24,0);return 0;}
 fn game_clock_alpha(c) {return load64(c+24);}
+fn game_clock_set_alpha(c,alpha) {
+    if alpha<0 {alpha=0;}
+    if alpha>999999 {alpha=999999;}
+    store64(c+24,alpha);
+    return alpha;
+}
 fn game_advance(c,now) {
     let last=load64(c+16);
     if now<0 {return 0;}
@@ -48,4 +54,19 @@ fn game_advance(c,now) {
     let scaled=(elapsed%1000000)*hz+load64(c+24);
     store64(c+24,scaled%1000000);
     return game_backlog(0,(elapsed/1000000)*hz+scaled/1000000,load64(c+8));
+}
+fn game_advance_scaled(c,now,scale_milli) {
+    if now<0 {return 0;}
+    let last=load64(c+16);
+    store64(c+16,now);
+    if last<0 || now<last {store64(c+24,0);return 0;}
+    if scale_milli<=0 {return 0;}
+    if scale_milli>64000 {scale_milli=64000;}
+    let elapsed=now-last;
+    if elapsed>10000000 {elapsed=10000000;}
+    let us=elapsed*scale_milli/1000;
+    let hz=load64(c);
+    let scaled=(us%1000000)*hz+load64(c+24);
+    store64(c+24,scaled%1000000);
+    return game_backlog(0,(us/1000000)*hz+scaled/1000000,load64(c+8));
 }

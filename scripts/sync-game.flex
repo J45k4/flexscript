@@ -7,6 +7,7 @@ fn main(argc,argv) {
     let target=load64(argv+8);let checking=argc==3;
     h_assert(h_isdir(target),"Platform directory must exist");
     let sources=h_args("game/loop.flex","game/input.flex","game/audio.flex","game/multiplayer.flex","game/world/origin.flex","render/sun.flex");
+    h_add(sources,"game/replay.flex");
     h_add(sources,"game/net/records.flex");h_add(sources,"game/net/authority.flex");
     h_add(sources,"game/net/replica.flex");h_add(sources,"game/online.flex");h_add(sources,"game/net/view.flex");
     h_add(sources,"math/fixed3.flex");h_add(sources,"game/vector.flex");h_add(sources,"game/controller.flex");
