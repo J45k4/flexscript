@@ -889,3 +889,49 @@ depth returns to a projection. On a detail sheet, edit its name or
 `magnification`. The result contains the updated `document` and its projected
 `scene`. An error returns zero and leaves the input unchanged. The edit
 also validates any detail views that reference the changed sheet.
+
+## Engineering Simulation & Optimization
+
+Portable IEEE binary64 solvers (native x86-64 hardware `f64` lowerings via
+`lib/gpu.flex`, VM and WASM compatible, zero external solver dependencies):
+
+- `cad/linalg.flex` (`cad_la_*`, `cad_sim_*`): heap buffer helpers, dense
+  Cholesky & LU solvers, sparse COO/CSR + Jacobi-PCG, and 3x3 symmetric Jacobi
+  eigensolver.
+- `cad/mass.flex` (`cad_mat_*`, `cad_mass_*`): 24-material engineering database,
+  exact closed-mesh surface area, volume, centroid, centroidal 3x3 inertia
+  tensor (Tonon tetrahedron covariance), and parallel-axis combiner.
+- `cad/section-props.flex` (`cad_sec_*`): exact 2D multi-loop Green's theorem
+  section properties (`A`, `cx`, `cy`, `Ixx`, `Iyy`, `Ixy`, principal `I1/I2`,
+  `Zx`, `Zy`, Bredt/Saint-Venant `J`) plus analytical hollow-rect, round-tube,
+  I-beam, C-channel, and solid profile evaluators.
+- `cad/profiles.flex` (`cad_prof_*`): parametric 3D hollow rectangle, round
+  tube, C-channel, I-beam, and rib-stiffened pocketed plate solid generators.
+- `cad/shell-audit.flex` (`cad_audit_part`): identifies un-hollowed solid-slab
+  CAD parts and estimates thin-wall shell / pocketing mass savings.
+- `cad/beam-fea.flex` (`cad_beam_*`): 3D 6-DOF Euler-Bernoulli / Timoshenko
+  spaceframe FEA (dense Cholesky or sparse CSR+PCG), nodal reactions, von Mises
+  stress, safety factor, Euler buckling, chassis torsional stiffness
+  (`N*m/deg`), and automatic bounding-box spaceframe extraction.
+- `cad/joint-margin.flex` (`cad_joint_*`): bolted (tension/shear/bearing),
+  welded (throat/bending), and adhesive (shear/peel) joint margin checks.
+- `cad/size-opt.flex` (`cad_sopt_run`): FSD + OC parametric wall-thickness
+  sizing optimizer subject to safety factor, buckling, displacement, torsional
+  stiffness, and `minWallMm` bounds.
+- `cad/voxel.flex` (`cad_vox_*`): isotropic Z-column raycast voxelizer, region
+  tagging, watertight surface mesh extraction, and binary STL writer.
+- `cad/solid-fea.flex` (`cad_sfea_*`): 3D 8-node hexahedral (H8) linear
+  elastic solid FEA with matrix-free Jacobi-PCG and element von Mises stress.
+- `cad/topo-opt.flex` (`cad_topo_run`): 3D SIMP topology optimization with cone
+  sensitivity filtering and OC bisection updates.
+- `cad/aero-metrics.flex` (`cad_aero_*`): exact orthographic projected frontal
+  area rasterizer and EV energy consumption (`Wh/km`) / range estimator.
+- `cad/lbm-cfd.flex` (`cad_lbm_*`): 3D D3Q19 Lattice-Boltzmann CFD with
+  Smagorinsky LES turbulence, specular free-slip tunnel walls, bounce-back
+  immersed boundaries, and momentum-exchange `Cd`/`Cl`/drag/lift.
+- `cad/explicit-fem.flex` (`cad_crash_*`): explicit central-difference dynamic
+  elastoplastic corotational shell FEM (`mm, ms, kg, kN, GPa`) with J2
+  plane-stress return mapping, plastic bending hinges, fracture, and rigid-wall
+  impact contact.
+
+Standalone regression suites live under `libs/cad/tests/sim_*.flex`.
