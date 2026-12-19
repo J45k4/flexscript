@@ -35,7 +35,7 @@ fn p_milli(label, val_f64) {
 }
 
 fn fill_cfg(cfg, nx, ny, nz, steps, avg, wall_mode, hsaco_dir) {
-    let i = 0; while i < 128 { store64(cfg + i, 0); i = i + 8; }
+    let i = 0; while i < 136 { store64(cfg + i, 0); i = i + 8; }
     store64(cfg + 0, nx);
     store64(cfg + 8, ny);
     store64(cfg + 16, nz);
@@ -106,7 +106,7 @@ fn main() {
     p_str("1. surface_fill OK\n");
 
     rdna_assert(cad_lbm_gpu_available(hsaco_dir), "RDNA4 GPU HSA available");
-    let cfg = cad_sim_alloc(128);
+    let cfg = cad_sim_alloc(136);
     let res = cad_sim_alloc(128);
 
     // 2. Empty tunnel freestream test (64x32x32, 200 steps).
@@ -218,7 +218,7 @@ fn main() {
     p_milli("teardrop Cd*1000=", cd_drop);
     p_milli("teardrop MLUPS*1000=", load64(res + 56));
     cad_sim_free(solid, sn + 8);
-    cad_sim_free(cfg, 128);
+    cad_sim_free(cfg, 136);
     cad_sim_free(res, 128);
 
     rdna_assert(f64_gt(cd_drop, 0), "Cd(teardrop) > 0");

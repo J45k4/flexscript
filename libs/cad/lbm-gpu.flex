@@ -5,7 +5,7 @@ import "voxel.flex";
 import "aero-metrics.flex";
 import "lbm-cfd.flex";
 
-// Config struct (128 bytes):
+// Config struct (136 bytes):
 //   +0   nx, +8 ny, +16 nz, +24 steps, +32 avg_window
 //   +40  speed_ms (f64), +48 rho_air (f64), +56 nu_air (f64)
 //   +64  dir_x (i64: 1 or -1), +72 wall_mode (i64: 0=slip, 1=channel, 2=moving_ground)
@@ -13,8 +13,9 @@ import "lbm-cfd.flex";
 //   +88  hsaco_dir (str ptr)
 //   +96  slice_out_path (str ptr or 0)
 //   +104 frontal_area_m2 (f64, optional; if 0 uses voxelized af)
-//   +112 nu_min_lb (f64, optional; default 0.0005)
-//   +120 cs_smag (f64, optional; default 0.16)
+//   +112 nu_min_lb (f64, optional; default 0.004)
+//   +120 cs_smag (f64, optional; default 0.18)
+//   +128 ground_clearance_mm (f64, optional; default 0 -> min 2*h clearance)
 //
 // Result struct (128 bytes):
 //   +0   cd (f64), +8 cl (f64), +16 drag_N (f64), +24 lift_N (f64)
@@ -167,8 +168,15 @@ fn cad_lbm_gpu_run_solid(nx, ny, nz, h_mm, solid, cfg, out_res) {
     let wall_mode = load64(cfg + 72);
     let slice_path = load64(cfg + 96);
     let af_m2_in = load64(cfg + 104);
-    let nu_min = load64(cfg + 112); if !f64_gt(nu_min, 0) { nu_min = cad_f64_frac(1, 1000); } // 0.001 (tau0=0.503)
-    let cs_smag = load64(cfg + 120); if !f64_gt(cs_smag, 0) { cs_smag = cad_f64_frac(16, 100); } // 0.16
+    let nu_min = load64(cfg + 112); if !f64_gt(nu_min, 0) { nu_min = cad_f64_frac(15, 10000); } // 0.0015 (tau0=0.5045)
+    let cs_smag = load64(cfg + 120); if !f64_gt(cs_smag, 0) { cs_smag = cad_f64_frac(18, 100); } // 0.18
+
+    // Guarantee iz=0 is strictly open moving-ground fluid so top/bottom atmospheric pressure balances.
+    if wall_mode == 2 {
+        let xy = nx * ny;
+        let p = 0;
+        while p < xy { store8(solid + p, 0); p = p + 1; }
+    }
 
     let n_cells = nx * ny * nz;
     let gx = (nx + 31) / 32;
@@ -207,7 +215,7 @@ fn cad_lbm_gpu_run_solid(nx, ny, nz, h_mm, solid, cfg, out_res) {
     let tau0 = f64_add(f64_mul(f64_from_i64(3), nu_lb), cad_f64_half());
     let Re_eff = f64_div(f64_mul(u_in, L_vox), nu_lb);
     let smag_coef = f64_mul(f64_mul(f64_from_i64(18), f64_sqrt(cad_f64_two())), f64_mul(cs_smag, cs_smag));
-    let lambda_trt = cad_f64_frac(1, 4); // 0.25 optimal TRT magic parameter
+    let lambda_trt = cad_f64_frac(3, 16); // 0.1875 exact bounce-back wall placement
 
     let d_fa = hsa_alloc_gpu(f_bytes);
     let d_fb = hsa_alloc_gpu(f_bytes);
@@ -446,8 +454,12 @@ fn cad_lbm_gpu_run_mesh(verts_f64, nverts, tris_i64, ntris, cfg, out_res) {
     }
     let ox = f64_sub(cx, f64_mul(f64_from_i64(nx), f64_mul(h, cad_f64_frac(40, 100))));
     let oy = f64_sub(cy, f64_mul(f64_from_i64(ny), f64_mul(h, cad_f64_half())));
-    // Keep 1 fluid cell beneath obstacle bottom for moving ground boundary layer.
-    let oz = f64_sub(load64(bb + 16), h);
+    // Keep at least 2 fluid cells (or explicit groundClearanceMm + h) beneath obstacle bottom.
+    let gc_mm = load64(cfg + 128);
+    let min_gap = f64_mul(h, cad_f64_two());
+    let gap = f64_add(gc_mm, h);
+    if f64_lt(gap, min_gap) { gap = min_gap; }
+    let oz = f64_sub(load64(bb + 16), gap);
     cad_sim_free(bb, 48);
 
     let n_cells = nx * ny * nz;

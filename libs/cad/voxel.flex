@@ -263,23 +263,54 @@ fn cad_vox_surface_fill_u8(nx, ny, nz, ox, oy, oz, h, occ, verts_f64, nverts, tr
         t = t + 1;
     }
 
+    // Build a 1-voxel 6-connected dilated mask `closed` so pinholes / cooling-vane slots
+    // / seams up to ~3*h cannot leak exterior air into hollow cabins or chassis cavities,
+    // while keeping the final exterior surface strictly equal to exact `occ`.
+    let closed = cad_sim_alloc(n + 8);
+    let xy = nx * ny;
+    if closed {
+        let iz = 0;
+        while iz < nz {
+            let iy = 0;
+            while iy < ny {
+                let row = iz * xy + iy * nx;
+                let ix = 0;
+                while ix < nx {
+                    let id = row + ix;
+                    let hit = load8(occ + id);
+                    if !hit && ix > 0 && load8(occ + id - 1) { hit = 1; }
+                    if !hit && ix + 1 < nx && load8(occ + id + 1) { hit = 1; }
+                    if !hit && iy > 0 && load8(occ + id - nx) { hit = 1; }
+                    if !hit && iy + 1 < ny && load8(occ + id + nx) { hit = 1; }
+                    if !hit && iz > 0 && load8(occ + id - xy) { hit = 1; }
+                    if !hit && iz + 1 < nz && load8(occ + id + xy) { hit = 1; }
+                    if hit { store8(closed + id, 1); }
+                    ix = ix + 1;
+                }
+                iy = iy + 1;
+            }
+            iz = iz + 1;
+        }
+    }
+    let mask = occ;
+    if closed { mask = closed; }
+
     // 3D 6-connected exterior BFS from all 6 outer domain faces.
     let visited = cad_sim_alloc(n + 8);
     let queue = cad_sim_alloc(n * 4 + 8);
     if visited && queue {
         let qhead = 0; let qtail = 0;
-        let xy = nx * ny;
         // Seed Z=0 and Z=nz-1 faces
         let iy = 0;
         while iy < ny {
             let ix = 0;
             while ix < nx {
                 let id0 = iy * nx + ix;
-                if !load8(occ + id0) && !load8(visited + id0) {
+                if !load8(mask + id0) && !load8(visited + id0) {
                     store8(visited + id0, 1); gpu_store_u32(queue + (qtail << 2), id0); qtail = qtail + 1;
                 }
                 let id1 = (nz - 1) * xy + id0;
-                if !load8(occ + id1) && !load8(visited + id1) {
+                if !load8(mask + id1) && !load8(visited + id1) {
                     store8(visited + id1, 1); gpu_store_u32(queue + (qtail << 2), id1); qtail = qtail + 1;
                 }
                 ix = ix + 1;
@@ -292,11 +323,11 @@ fn cad_vox_surface_fill_u8(nx, ny, nz, ox, oy, oz, h, occ, verts_f64, nverts, tr
             let ix = 0;
             while ix < nx {
                 let id0 = iz * xy + ix;
-                if !load8(occ + id0) && !load8(visited + id0) {
+                if !load8(mask + id0) && !load8(visited + id0) {
                     store8(visited + id0, 1); gpu_store_u32(queue + (qtail << 2), id0); qtail = qtail + 1;
                 }
                 let id1 = id0 + (ny - 1) * nx;
-                if !load8(occ + id1) && !load8(visited + id1) {
+                if !load8(mask + id1) && !load8(visited + id1) {
                     store8(visited + id1, 1); gpu_store_u32(queue + (qtail << 2), id1); qtail = qtail + 1;
                 }
                 ix = ix + 1;
@@ -309,11 +340,11 @@ fn cad_vox_surface_fill_u8(nx, ny, nz, ox, oy, oz, h, occ, verts_f64, nverts, tr
             iy = 1;
             while iy < ny - 1 {
                 let id0 = iz * xy + iy * nx;
-                if !load8(occ + id0) && !load8(visited + id0) {
+                if !load8(mask + id0) && !load8(visited + id0) {
                     store8(visited + id0, 1); gpu_store_u32(queue + (qtail << 2), id0); qtail = qtail + 1;
                 }
                 let id1 = id0 + (nx - 1);
-                if !load8(occ + id1) && !load8(visited + id1) {
+                if !load8(mask + id1) && !load8(visited + id1) {
                     store8(visited + id1, 1); gpu_store_u32(queue + (qtail << 2), id1); qtail = qtail + 1;
                 }
                 iy = iy + 1;
@@ -329,38 +360,52 @@ fn cad_vox_surface_fill_u8(nx, ny, nz, ox, oy, oz, h, occ, verts_f64, nverts, tr
             let cx = rem - cy * nx;
             if cx > 0 {
                 let nid = cur - 1;
-                if !load8(occ + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
+                if !load8(mask + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
             }
             if cx + 1 < nx {
                 let nid = cur + 1;
-                if !load8(occ + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
+                if !load8(mask + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
             }
             if cy > 0 {
                 let nid = cur - nx;
-                if !load8(occ + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
+                if !load8(mask + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
             }
             if cy + 1 < ny {
                 let nid = cur + nx;
-                if !load8(occ + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
+                if !load8(mask + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
             }
             if cz > 0 {
                 let nid = cur - xy;
-                if !load8(occ + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
+                if !load8(mask + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
             }
             if cz + 1 < nz {
                 let nid = cur + xy;
-                if !load8(occ + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
+                if !load8(mask + nid) && !load8(visited + nid) { store8(visited + nid, 1); gpu_store_u32(queue + (qtail << 2), nid); qtail = qtail + 1; }
             }
         }
+        // Seal every cell not reached from exterior on `closed` — wait: exclude the outer
+        // 1-voxel dilation halo around solid cells so exterior silhouette equals exact `occ`.
         let i = 0;
         while i < n {
             if !load8(occ + i) && !load8(visited + i) {
-                store8(occ + i, 1);
-                solid_count = solid_count + 1;
+                // Only fill if it wasn't just a 1-voxel halo adjacent to visited exterior air
+                let cz = i / xy; let rem = i - cz * xy; let cy = rem / nx; let cx = rem - cy * nx;
+                let adj_ext = 0;
+                if cx > 0 && load8(visited + i - 1) { adj_ext = 1; }
+                if cx + 1 < nx && load8(visited + i + 1) { adj_ext = 1; }
+                if cy > 0 && load8(visited + i - nx) { adj_ext = 1; }
+                if cy + 1 < ny && load8(visited + i + nx) { adj_ext = 1; }
+                if cz > 0 && load8(visited + i - xy) { adj_ext = 1; }
+                if cz + 1 < nz && load8(visited + i + xy) { adj_ext = 1; }
+                if !adj_ext {
+                    store8(occ + i, 1);
+                    solid_count = solid_count + 1;
+                }
             }
             i = i + 1;
         }
     }
+    cad_sim_free(closed, n + 8);
     cad_sim_free(visited, n + 8);
     cad_sim_free(queue, n * 4 + 8);
     return solid_count;

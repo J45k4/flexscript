@@ -388,34 +388,66 @@ fn kernel(index, input, output, count) {
                     tau_eff = gpu_f32_mul(0x3f000000, gpu_f32_add(tau0, sdisc));
                 }
                 tau_eff = lbm_clamp(tau_eff, 0x3f00624e, 0x41200000); // [0.5015, 10.0]
-                // Inlet/outlet anechoic absorbing sponge: damps acoustic waves & relaxes
-                // rho->1.0 at both ends (and u->(u_in,0,0) at inlet only so wakes exit cleanly).
+                // 5-face anechoic absorbing sponge (inlet, outlet, sides, ceiling; never floor iz=0).
+                // Relaxes rho->1.0 on all 5 faces, and u->(u_in,0,0) only inside the inlet X sponge.
                 if wall_mode != 1 {
                     let in_dist = ix;
                     let out_dist = nx - 1 - ix;
-                    let s_dist = in_dist;
-                    if out_dist < s_dist { s_dist = out_dist; }
+                    let sx_dist = in_dist;
+                    if out_dist < sx_dist { sx_dist = out_dist; }
+                    let sw_x = 4;
+                    if nx >= 128 { sw_x = 16; } else if nx >= 64 { sw_x = 8; }
                     let bump = 0;
                     let sigma = 0;
-                    if nx >= 64 {
-                        if s_dist == 1 { bump = 0x3e4ccccd; sigma = 0x3e23d70a; }      // 0.20, 0.16
-                        else if s_dist == 2 { bump = 0x3e0f5c29; sigma = 0x3de147ae; } // 0.14, 0.11
-                        else if s_dist == 3 { bump = 0x3dc28f5c; sigma = 0x3d99999a; } // 0.095, 0.075
-                        else if s_dist == 4 { bump = 0x3d75c28f; sigma = 0x3d449ba6; } // 0.06, 0.048
-                        else if s_dist == 5 { bump = 0x3d0f5c29; sigma = 0x3ce56042; } // 0.035, 0.028
-                        else if s_dist == 6 { bump = 0x3c8f5c29; sigma = 0x3c656042; } // 0.0175, 0.014
-                        else if s_dist == 7 { bump = 0x3be56042; sigma = 0x3bc49ba6; } // 0.007, 0.006
-                    } else {
-                        if s_dist == 1 { bump = 0x3e0f5c29; sigma = 0x3df5c28f; }      // 0.14, 0.12
-                        else if s_dist == 2 { bump = 0x3d75c28f; sigma = 0x3d75c28f; } // 0.06, 0.06
-                        else if s_dist == 3 { bump = 0x3ca3d70a; sigma = 0x3ca3d70a; } // 0.02, 0.02
+                    if sx_dist < sw_x {
+                        if nx >= 128 {
+                            let b = sx_dist >> 1;
+                            if b == 0 { bump = 0x3e800000; sigma = 0x3e3851ec; }      // 0.25, 0.18
+                            else if b == 1 { bump = 0x3e428f5c; sigma = 0x3e19999a; } // 0.19, 0.15
+                            else if b == 2 { bump = 0x3e0f5c29; sigma = 0x3de147ae; } // 0.14, 0.11
+                            else if b == 3 { bump = 0x3dc28f5c; sigma = 0x3d99999a; } // 0.095, 0.075
+                            else if b == 4 { bump = 0x3d75c28f; sigma = 0x3d3851ec; } // 0.06, 0.045
+                            else if b == 5 { bump = 0x3d0f5c29; sigma = 0x3ccccccd; } // 0.035, 0.025
+                            else if b == 6 { bump = 0x3c8f5c29; sigma = 0x3c656042; } // 0.0175, 0.014
+                            else if b == 7 { bump = 0x3c03126f; sigma = 0x3bc49ba6; } // 0.008, 0.006
+                        } else if nx >= 64 {
+                            if sx_dist == 1 { bump = 0x3e4ccccd; sigma = 0x3e23d70a; }      // 0.20, 0.16
+                            else if sx_dist == 2 { bump = 0x3e0f5c29; sigma = 0x3de147ae; } // 0.14, 0.11
+                            else if sx_dist == 3 { bump = 0x3dc28f5c; sigma = 0x3d99999a; } // 0.095, 0.075
+                            else if sx_dist == 4 { bump = 0x3d75c28f; sigma = 0x3d449ba6; } // 0.06, 0.048
+                            else if sx_dist == 5 { bump = 0x3d0f5c29; sigma = 0x3ce56042; } // 0.035, 0.028
+                            else if sx_dist == 6 { bump = 0x3c8f5c29; sigma = 0x3c656042; } // 0.0175, 0.014
+                            else if sx_dist == 7 { bump = 0x3be56042; sigma = 0x3bc49ba6; } // 0.007, 0.006
+                        } else {
+                            if sx_dist == 1 { bump = 0x3e0f5c29; sigma = 0x3df5c28f; }      // 0.14, 0.12
+                            else if sx_dist == 2 { bump = 0x3d75c28f; sigma = 0x3d75c28f; } // 0.06, 0.06
+                            else if sx_dist == 3 { bump = 0x3ca3d70a; sigma = 0x3ca3d70a; } // 0.02, 0.02
+                        }
+                    }
+                    if ny >= 80 && nz >= 80 {
+                        let yz_dist = iy;
+                        let yr = ny - 1 - iy; if yr < yz_dist { yz_dist = yr; }
+                        let zr = nz - 1 - iz; if zr < yz_dist { yz_dist = zr; }
+                        if yz_dist < 8 {
+                            let byz = 0; let syz = 0;
+                            if yz_dist == 0 { byz = 0x3e23d70a; syz = 0x3df5c28f; }      // 0.16, 0.12
+                            else if yz_dist == 1 { byz = 0x3e0f5c29; syz = 0x3dd70a3d; } // 0.14, 0.105
+                            else if yz_dist == 2 { byz = 0x3da3d70a; syz = 0x3da3d70a; } // 0.08, 0.08
+                            else if yz_dist == 3 { byz = 0x3d4ccccd; syz = 0x3d4ccccd; } // 0.05, 0.05
+                            else if yz_dist == 4 { byz = 0x3cf5c28f; syz = 0x3cf5c28f; } // 0.03, 0.03
+                            else if yz_dist == 5 { byz = 0x3c75c28f; syz = 0x3c75c28f; } // 0.015, 0.015
+                            else if yz_dist == 6 { byz = 0x3c03126f; syz = 0x3c03126f; } // 0.008, 0.008
+                            else if yz_dist == 7 { byz = 0x3ba3d70a; syz = 0x3bc49ba6; } // 0.005, 0.006
+                            bump = gpu_f32_max(bump, byz);
+                            sigma = gpu_f32_max(sigma, syz);
+                        }
                     }
                     if bump != 0 {
                         tau_eff = gpu_f32_add(tau_eff, bump);
                         rho = gpu_f32_fma(sigma, gpu_f32_sub(0x3f800000, rho), rho);
                         ws_rho = gpu_f32_mul(0x3d638e39, rho);
                         wd_rho = gpu_f32_mul(0x3ce38e39, rho);
-                        if in_dist < out_dist {
+                        if in_dist < sw_x {
                             let one_m_sig = gpu_f32_sub(0x3f800000, sigma);
                             ux = gpu_f32_fma(sigma, gpu_f32_sub(u_in, ux), ux);
                             uy = gpu_f32_mul(uy, one_m_sig);
@@ -425,12 +457,12 @@ fn kernel(index, input, output, count) {
                     }
                 }
                 let omega_p = lbm_rcp_nr(tau_eff);
-                // Keep odd-mode relaxation bounded (tau_m <= 1.25 => omega_m >= 0.8) so
-                // high-Re cells never stall antisymmetric modes into checkerboard ringing.
+                // Keep odd-mode relaxation bounded (tau_m <= 1.0 => omega_m >= 1.0) so
+                // sharp voxel corners never radiate 2-cell odd-even dispersive ripples.
                 let tau_m = lbm_clamp(
                     gpu_f32_fma(lambda_trt, lbm_rcp_nr(gpu_f32_sub(tau_eff, 0x3f000000)), 0x3f000000),
                     0x3f0ccccd, // 0.55
-                    0x3fa00000  // 1.25
+                    0x3f800000  // 1.00
                 );
                 let omega_m = lbm_rcp_nr(tau_m);
 
