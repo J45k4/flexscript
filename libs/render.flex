@@ -9,3 +9,4 @@ import "render/ui.flex";
 import "render/sketch.flex";
 import "render/capture.flex";
 import "render/mesh.flex";
+import "render/vr.flex";

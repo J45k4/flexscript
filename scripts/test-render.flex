@@ -14,5 +14,9 @@ fn main(argc,argv) {
     }
     h_ok(h_args(compiler,"tests/render/core.flex","-o","build/render/test-core",0,0));
     let args=h_args("build/render/test-core",0,0,0,0,0);i=1;while i<argc {if h_equal(load64(argv+i*8),"--gpu") {h_add(args,"--gpu");}i=i+1;}
-    h_print(1,h_out(h_ok(args)));h_ok(h_args(compiler,"examples/render/scene.flex","-o","build/render/demo",0,0));return 0;
+    h_print(1,h_out(h_ok(args)));
+    h_ok(h_args(compiler,"tests/render/vr.flex","-o","build/render/test-vr",0,0));
+    let vr_args=h_args("build/render/test-vr",0,0,0,0,0);i=1;while i<argc {if h_equal(load64(argv+i*8),"--gpu") {h_add(vr_args,"--gpu");}i=i+1;}
+    h_print(1,h_out(h_ok(vr_args)));
+    h_ok(h_args(compiler,"examples/render/scene.flex","-o","build/render/demo",0,0));return 0;
 }

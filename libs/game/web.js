@@ -90,3 +90,47 @@ function gameWebDevice(canvas, shaders, resolution, uniforms=[]) {
         gl.enable(gl.CULL_FACE)
     }
 }
+
+async function gameWebXR(canvas, gl, drawEye) {
+    if (!navigator.xr || !await navigator.xr.isSessionSupported("immersive-vr")) {
+        throw Error("WebXR immersive-vr is unavailable");
+    }
+    if (gl.makeXRCompatible) await gl.makeXRCompatible();
+    const session = await navigator.xr.requestSession("immersive-vr", {
+        optionalFeatures: ["local-floor", "hand-tracking"]
+    });
+    const layer = new XRWebGLLayer(session, gl);
+    session.updateRenderState({baseLayer: layer});
+    const space = await session.requestReferenceSpace("local");
+    function onFrame(time, frame) {
+        session.requestAnimationFrame(onFrame);
+        const pose = frame.getViewerPose(space);
+        if (!pose) return;
+        const hands = {};
+        if (typeof frame.getJointPose === "function") {
+            for (const src of frame.session.inputSources) {
+                if (!src.hand) continue;
+                const joints = [];
+                for (const jointSpace of src.hand.values()) {
+                    const jp = frame.getJointPose(jointSpace, space);
+                    joints.push(jp ? {
+                        position: jp.transform.position,
+                        orientation: jp.transform.orientation,
+                        radius: jp.radius ?? 0.01
+                    } : null);
+                }
+                hands[src.handedness] = joints;
+            }
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        for (let i = 0; i < pose.views.length; i++) {
+            const view = pose.views[i];
+            const vp = layer.getViewport(view);
+            gl.viewport(vp.x, vp.y, vp.width, vp.height);
+            drawEye(i, view, vp, frame.session.inputSources, hands);
+        }
+    }
+    session.requestAnimationFrame(onFrame);
+    return session;
+}

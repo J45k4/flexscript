@@ -97,3 +97,27 @@ fn render_float(p,n,d) {
     gui__put32(p,render_f32(n,d));
     return 0;
 }
+// Decode an IEEE-754 binary32 bit pattern into signed fixed-point (val * scale).
+// Zero, subnormal, infinity and NaN inputs decode to 0.
+fn render_f32_to_fixed(bits,scale) {
+    if scale<=0 || scale>100000000 {return 0;}
+    let exp=(bits>>23)&255;
+    if !exp || exp==255 {return 0;}
+    let sign=(bits>>31)&1;
+    let mant=(bits&8388607)|8388608;
+    let s=exp-150;
+    let val=0;
+    if s>=0 {
+        if s>12 {s=12;}
+        val=(mant*scale)<<s;
+    }else {
+        let r= -s;
+        if r<62 {val=((mant*scale)+(1<<(r-1)))>>r;}
+    }
+    if sign {return -val;}
+    return val;
+}
+fn render_load_f32(ptr,scale) {
+    let b=load8(ptr)|(load8(ptr+1)<<8)|(load8(ptr+2)<<16)|(load8(ptr+3)<<24);
+    return render_f32_to_fixed(b,scale);
+}

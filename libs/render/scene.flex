@@ -160,6 +160,97 @@ fn render_depth_target(d,width,height) {
     if !complete {render_delete(d,5,fbo);render_delete(d,4,texture);return gui__fail("Depth framebuffer is incomplete");}
     let t=alloc(40);store64(t,d);store64(t+8,texture);store64(t+16,fbo);store64(t+24,width);store64(t+32,height);return t;
 }
+// Color + 24-bit depth/stencil FBO target compatible with render_begin and render_target_texture.
+// Layout: device, texture, fbo, width, height, depth_rb, owns_texture.
+fn render__make_color_fbo(d,width,height,owns_tex) {
+    if width<1 || height<1 || width>8192 || height>8192 || !render_live(d) {return gui__fail("Invalid color target dimensions");}
+    let p=load64(d+24);let tex=0;
+    if owns_tex {
+        gui__put32(p,0);render_gl(d,"glGenTextures",1,p,0,0,0,0);
+        tex=render_track(d,4,gui__u32(p));if !tex {return 0;}
+        render_gl(d,"glGetIntegerv",0x8069,p,0,0,0,0);let prev=gui__u32(p);
+        render_gl(d,"glBindTexture",0x0de1,tex,0,0,0,0);
+        render_gl(d,"glTexStorage2D",0x0de1,1,0x8058,width,height,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x2801,0x2601,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x2800,0x2601,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x2802,0x812f,0,0,0);
+        render_gl(d,"glTexParameteri",0x0de1,0x2803,0x812f,0,0,0);
+        render_gl(d,"glBindTexture",0x0de1,prev,0,0,0,0);
+    }
+    gui__put32(p,0);render_gl(d,"glGenRenderbuffers",1,p,0,0,0,0);
+    let drb=render_track(d,6,gui__u32(p));
+    render_gl(d,"glBindRenderbuffer",0x8d41,drb,0,0,0,0);
+    render_gl(d,"glRenderbufferStorage",0x8d41,0x88f0,width,height,0,0);
+    render_gl(d,"glBindRenderbuffer",0x8d41,0,0,0,0,0);
+    gui__put32(p,0);render_gl(d,"glGenFramebuffers",1,p,0,0,0,0);
+    let fbo=render_track(d,5,gui__u32(p));
+    render_gl(d,"glBindFramebuffer",0x8d40,fbo,0,0,0,0);
+    render_gl(d,"glFramebufferRenderbuffer",0x8d40,0x821a,0x8d41,drb,0,0);
+    if owns_tex {
+        render_gl(d,"glFramebufferTexture2D",0x8d40,0x8ce0,0x0de1,tex,0,0);
+        if render_gl(d,"glCheckFramebufferStatus",0x8d40,0,0,0,0,0)!=0x8cd5 {
+            render_gl(d,"glBindFramebuffer",0x8d40,0,0,0,0,0);
+            render_delete(d,5,fbo);render_delete(d,6,drb);render_delete(d,4,tex);
+            return gui__fail("Color framebuffer is incomplete");
+        }
+    }
+    render_gl(d,"glBindFramebuffer",0x8d40,0,0,0,0,0);
+    let t=alloc(56);
+    store64(t,d);store64(t+8,tex);store64(t+16,fbo);store64(t+24,width);store64(t+32,height);
+    store64(t+40,drb);store64(t+48,owns_tex!=0);
+    return t;
+}
+fn render_color_target(d,width,height) {
+    return render__make_color_fbo(d,width,height,1);
+}
+fn render_external_fbo(d,width,height) {
+    return render__make_color_fbo(d,width,height,0);
+}
+fn render_external_attach(t,gl_texture) {
+    if !t || !load64(t+16) || !gl_texture {return 0;}
+    let d=load64(t);if !render_live(d) {return 0;}
+    render_gl(d,"glBindFramebuffer",0x8d40,load64(t+16),0,0,0,0);
+    render_gl(d,"glFramebufferTexture2D",0x8d40,0x8ce0,0x0de1,gl_texture,0,0);
+    let complete=render_gl(d,"glCheckFramebufferStatus",0x8d40,0,0,0,0,0)==0x8cd5;
+    render_gl(d,"glBindFramebuffer",0x8d40,0,0,0,0,0);
+    if !complete {return gui__fail("External texture framebuffer is incomplete");}
+    store64(t+8,gl_texture);return 1;
+}
+fn render_color_target_close(t) {
+    if !t || !load64(t+16) {return 1;}
+    let d=load64(t);
+    render_delete(d,5,load64(t+16));
+    if load64(t+40) {render_delete(d,6,load64(t+40));}
+    if load64(t+48) && load64(t+8) {render_delete(d,4,load64(t+8));}
+    store64(t+8,0);store64(t+16,0);store64(t+40,0);return 1;
+}
+fn render_blit_target(d,src_target,sx,sy,sw,sh,dst_target,dx,dy,dw,dh) {
+    if !render_live(d) || sw<1 || sh<1 || dw<1 || dh<1 {return 0;}
+    if render_is_webgpu(d) {return 1;}
+    let blit=gui_gl_cached_proc(load64(d),"glBlitFramebuffer");
+    if !blit {return gui__fail("glBlitFramebuffer unavailable");}
+    let src_fbo=0;let dst_fbo=0;
+    if src_target {
+        if load64(src_target)!=d || !load64(src_target+16) {return gui__fail("Invalid blit source target");}
+        src_fbo=load64(src_target+16);
+    }else {
+        render__msaa_resolve(d);
+    }
+    if dst_target {
+        if load64(dst_target)!=d || !load64(dst_target+16) {return gui__fail("Invalid blit destination target");}
+        dst_fbo=load64(dst_target+16);
+    }
+    render_gl(d,"glBindFramebuffer",0x8ca8,src_fbo,0,0,0,0);
+    render_gl(d,"glBindFramebuffer",0x8ca9,dst_fbo,0,0,0,0);
+    let args=gui__zero(alloc(88),88);
+    store64(args,sx);store64(args+8,sy);store64(args+16,sx+sw);store64(args+24,sy+sh);
+    store64(args+32,dx);store64(args+40,dy);store64(args+48,dx+dw);store64(args+56,dy+dh);
+    store64(args+64,0x4000);store64(args+72,0x2601);
+    let res=ffi_call_words(blit,args);
+    syscall(11,args,88,0,0,0,0);
+    render_gl(d,"glBindFramebuffer",0x8d40,0,0,0,0,0);
+    return res!= -10001 && res!= -10002 && res!= -10003;
+}
 fn render__msaa_ensure(d,width,height) {
     let samples=load64(d+72);
     if samples<=1 || render_is_webgpu(d) || load64(d+64) {return 0;}

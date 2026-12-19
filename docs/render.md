@@ -149,6 +149,19 @@ uses the shared device for shader programs, retained/dynamic mesh allocation and
 uploads, attribute layouts and scene draws; its existing shadows/reflections
 continue through that device.
 
+## Stereo and OpenXR VR
+
+`libs/render/vr.flex` provides `VR_AUTO`, `VR_OPENXR` (dynamic FFI binding to `libopenxr_loader.so.1` using `XR_KHR_opengl_enable` / `XR_MNDX_egl_enable`, `LOCAL` tracking, left/right swapchains, and Touch / KHR Simple Controller hand inputs) and `VR_SBS` (Side-by-Side desktop stereo with configurable `IPD` and convergence distance). `render_quat_basis`, `render_frustum_into`, `render_stereo_eye`, `render_color_target`, `render_external_fbo`, `render_blit_target`, `render_f32_to_fixed`, and `render_tan_millionths` supply the underlying transforms and FBO targets.
+
+`libs/render/vr.flex` also supports bare-hand skeletal tracking via `XR_EXT_hand_tracking` (and WebXR `"hand-tracking"` in `gameWebXR`):
+
+- Constants: `VR_HAND_JOINTS` (`26`), joint indices (`VR_JOINT_PALM`, `VR_JOINT_WRIST`, `VR_JOINT_THUMB_TIP`, `VR_JOINT_INDEX_MCP`, `VR_JOINT_INDEX_TIP`, `VR_JOINT_MIDDLE_TIP`, `VR_JOINT_RING_TIP`, `VR_JOINT_LITTLE_TIP`), and gesture flags (`VR_GESTURE_PINCH_INDEX`, `VR_GESTURE_PINCH_MIDDLE`, `VR_GESTURE_PINCH_RING`, `VR_GESTURE_PINCH_LITTLE`, `VR_GESTURE_GRAB`, `VR_GESTURE_OPEN`).
+- `render_vr_hand_tracking_supported(vr)` returns `1` when `XR_EXT_hand_tracking` is active on the current headset/session.
+- `render_vr_hand_joints(vr, hand, out_joints)` fills 26×32-byte records (`x_mm`, `y_mm`, `z_mm`, `radius_mm`) and returns `1` when tracked.
+- `render_vr_hand_gesture(vr, hand, out_32)` writes `flags`, `pinch_x1000`, `grab_x1000`, `active`.
+- `render_vr_hand_pose(vr, hand, pos_out, basis_out)` returns `1` for an active controller aim pose or falls back to `2` for the tracked bare-hand palm pose.
+- `render_vr_decode_hand_joints(...)` and `render_vr_analyze_hand(...)` expose offline decoding and gesture classification from raw 40-byte `XrHandJointLocationEXT` arrays.
+
 ## Standalone integration and verification
 
 Standalone consumers can vendor a pinned snapshot without depending on a

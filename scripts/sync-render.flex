@@ -7,6 +7,7 @@ fn main(argc,argv) {
     h_add(sources,"libs/render/orbit.flex");h_add(sources,"libs/render/studio.flex");h_add(sources,"libs/render/capture.flex");h_add(sources,"lib/f64.flex");
     h_add(sources,"libs/render/shaders/water-vertex.seta");h_add(sources,"libs/render/shaders/water-fragment.seta");h_add(sources,"libs/render/shaders/atmosphere-vertex.seta");h_add(sources,"libs/render/shaders/atmosphere-fragment.seta");
     h_add(sources,"libs/render/mesh.flex");h_add(sources,"libs/render/matrix.flex");
+    h_add(sources,"libs/render/vr.flex");
     h_add(sources,"libs/render/ui.flex");h_add(sources,"libs/render/sketch.flex");
     h_add(sources,"libs/render/webgpu.flex");h_add(sources,"libs/render/shaders-compiled.flex");
     h_add(sources,"lib/native.flex");h_add(sources,"libs/math/fixed3.flex");
