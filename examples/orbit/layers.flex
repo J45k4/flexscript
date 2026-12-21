@@ -1,5 +1,5 @@
-// Export the film's centre samples directly from Flexscript. The editor,
-// a display server and external DCC libraries are all optional.
+// Export the film's centre samples directly from Flexscript. This runs
+// without a display server or external DCC libraries.
 import "options.flex";
 import "layer-cache.flex";
 import "layer-stage.flex";

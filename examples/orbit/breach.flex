@@ -1,5 +1,5 @@
 // A second camera on the archived service module. No simulation kernels,
-// editor, live world or display server are needed for random access.
+// live world or display server are needed for random access.
 import "breach-clip.flex";
 import "options.flex";
 import "../../libs/render/rdna.flex";

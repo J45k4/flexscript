@@ -125,32 +125,30 @@ build/orbit/orbit --asset build/orbit/tide/Tidekeeper.glb --time 347 \
     --capture build/orbit/tide/turntable.png
 ```
 
-### Optional portable project
+### Export the camera and build a Blender project
 
-The centre cache also works as the root of a portable project. Use
-`--case-glb` to separate static hardware from the moving globe, spray,
-grains and silk. The [project writer](project.flex) adds the room, three
-lights and 125 camera poses. Keep the GLBs and centre Alembic files
-beside the project. The two outer shutter directories are only needed
-for the native three-pose exposure.
+Use `--case-glb` to separate static hardware from the moving globe, spray,
+grains and silk. The [CPU exporter](export.flex) writes the observatory
+mesh and 125 camera poses. Request either output on its own or both
+together. With no `--edit`, the camera follows the [default rail](motion.flex).
 
 ```sh
-examples/orbit/build.sh build/orbit tidekeeper tide-project tide-score
+examples/orbit/build.sh build/orbit tidekeeper tide-export tide-score
 p=build/orbit/tide/motion
 build/orbit/tidekeeper --cache "$p" --frame 116 --raster --shot glide \
     --capture "$p/Preview.png" --case-glb "$p/Case.glb" --glb "$p/Meridian.glb" \
     --save-edit "$p/Glide.cine"
-build/orbit/tide-project --output "$p/Tidekeeper.studio" --edit "$p/Glide.cine" \
+build/orbit/tide-export --edit "$p/Glide.cine" \
     --hall-glb "$p/Observatory.glb" --camera "$p/Glide.tsv"
 build/orbit/tide-score --output "$p/Escapement.wav"
 ```
 
-Open the document with [Studio](../../libs/studio/README.md) or render it
-with `build/orbit/orbit --scene "$p/Tidekeeper.studio"`. The optional
-[Blender assembly script](blender.py) packs the GLB textures, points to
-relative caches and adds the camera and soundtrack. It has been checked
-with Blender 5.2.2. Emitter powers and the procedural environment are
-approximations in that application.
+Keep the GLBs, camera table, score and three centre Alembic files together.
+Only the native three-pose shutter needs the two outer cache directories.
+The [Blender assembly script](blender.py) packs the GLB textures, uses
+relative paths for the caches and adds the lights, camera and soundtrack.
+It has been checked with Blender 5.2.2. Emitter powers and the procedural
+environment are approximations in Blender.
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 --python examples/tide/blender.py -- "$p"

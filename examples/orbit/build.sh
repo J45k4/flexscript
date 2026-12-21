@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 dir=${1:-build/orbit}
 if (( $# )); then shift; fi
 if (( !$# )) || [[ "$*" == all ]]; then
-    set -- minimal orbit game editor export layers breach pack-impact grade score titles flight-score tidekeeper tide-bake tide-score tide-project farm
+    set -- minimal orbit game export layers breach pack-impact grade score titles flight-score tidekeeper tide-bake tide-score tide-export farm
 fi
 declare -A programs=()
 render=0
@@ -15,12 +15,12 @@ for target in "$@"; do
     case "$target" in
         kernels) render=1; continue ;;
         orbit) source=orbit/main; render=1; gas=1 ;;
-        game|editor|export) source=orbit/$target; render=1; gas=1 ;;
+        game|export) source=orbit/$target; render=1; gas=1 ;;
         layers) source=orbit/layers; gas=1 ;;
         minimal|breach) source=orbit/$target; render=1 ;;
         grade|score|titles|flight-score|pack-impact) source=orbit/$target ;;
         tidekeeper) source=tide/main; render=1 ;;
-        tide-bake|tide-score|tide-project) source=tide/${target#tide-} ;;
+        tide-bake|tide-score|tide-export) source=tide/${target#tide-} ;;
         farm) source=farm/main ;;
         *) echo "Unknown Orbit build target: $target" >&2; exit 2 ;;
     esac

@@ -24,7 +24,7 @@ fn orbital_camera(w,t) {
 }
 
 // Persistent geometry, animation and simulation. The same constructor
-// serves the film, interactive viewport and flight controller.
+// serves the film and flight controller.
 fn orbit_world() {return scene_new(131072,65535,128);}
 fn orbit_new(dir,quality,grid) {
     h_assert(quality>=0 && quality<=2 && grid>=16 && grid<=192,"invalid scene quality");
@@ -48,12 +48,10 @@ fn orbit_damage(s,time) {
     if !d {d=damage_new(load64(s+24),load64(s+40));store64(s+16,d);}
     h_assert(damage_advance(d,time),"impact integration");return d;
 }
-fn orbit_layer(s,w,us,old,includeHero) {
+fn orbit_scene(s,w,us,old) {
     let q=load64(s);let quality=load64(s+32);
     orbital_at(w,us/1000,quality,old/1000);
-    let o=0;
-    if includeHero {
-    o=scene_instance(w,load64(s+8),0,0,0,0,mm(ORB_COURIER_MM));
+    let o=scene_instance(w,load64(s+8),0,0,0,0,mm(ORB_COURIER_MM));
     h_assert(scene_id(o,65536) && scene_names(w,s+224,5) && cine_pose_us(o+40,q,ORB_ACTOR,us),"courier pose");
     if us!=old {
         let prev=s+128;
@@ -61,7 +59,6 @@ fn orbit_layer(s,w,us,old,includeHero) {
     }
     ship_exhaust(w,o,cine_value_us(cine_channel(q,ORB_DRIVE),us));
     if quality {orb_traffic(s,w,us,old);}
-    }
     let time=cine_value_us(cine_channel(q,ORB_DAMAGE),us);
     let now=gas_max(0,gas_min(time,3600));
     let d=orbit_damage(s,now);
@@ -73,5 +70,3 @@ fn orbit_camera(s,w,cut,us,old) {
     h_assert(cine_rig_us(w,load64(s),cine_shot(cut),us),"camera sample");
     h_assert(cine_rig_us(w+128,load64(s),cine_shot(cut),old),"previous camera");return 0;
 }
-
-fn orbit_scene(s,w,us,old) {return orbit_layer(s,w,us,old,1);}

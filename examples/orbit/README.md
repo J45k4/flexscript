@@ -1,9 +1,8 @@
 # Periapsis
 
 Periapsis follows the courier Peregrine through a rotating station as a
-service module ruptures. The project includes a 25-second short, an
-editable inbound shot and an eight-gate flight game. All three share
-the [world](../../libs/scene/world.flex), [device](../../libs/render/rdna.flex),
+service module ruptures. The 25-second short and the eight-gate flight
+game share the [world](../../libs/scene/world.flex), [device](../../libs/render/rdna.flex),
 geometry, lights and materials. The CPU programs, compute kernels, film
 titles and stereo score are ordinary Flexscript.
 
@@ -13,7 +12,7 @@ It combines water, brass grains and silk with generated glTF materials.
 ## First frame
 
 Run these commands from the repository root. They build only the film
-program and its kernels. No editor, project file or window is needed.
+program and its kernels. The scene runs headlessly from source.
 
 ```sh
 examples/orbit/build.sh build/orbit orbit
@@ -30,7 +29,7 @@ For a fast framing pass add `--raster` and omit the EXR options. For a
 new project start with [minimal.flex](minimal.flex) and the [renderer
 guide](../../libs/render/path/README.md). To follow the full shot from the
 command line through the GPU, start at [orb_picture](main.flex), then
-[orb_sample](project.flex), [orbit_layer](world.flex) and
+[orb_sample](project.flex), [orbit_scene](world.flex) and
 [path_sample](../../libs/render/path/renderer.flex).
 
 ### Choose what to build
@@ -48,18 +47,15 @@ set. Subsequent builds leave unrelated binaries in the directory alone.
 | `breach` | Replay the saved impact from another camera with just the shared rendering kernels |
 | `pack-impact` | Trim an exported shot for the game on the CPU |
 | `tidekeeper`, `tide-bake` | Second film and its CPU simulation baker |
+| `tide-export` | Export the observatory GLB and camera poses on the CPU |
 | `score`, `titles`, `flight-score`, `tide-score` | Offline audio and title generation |
-| `editor`, `tide-project` | Optional interactive editor and portable Tidekeeper project writer |
 | `farm` | Shared-filesystem worker and job controller |
 
 The [game](game.flex) imports the shared renderer and [flight model](flight.flex)
-directly. The `orbit` executable also reads saved `.studio` documents when
-given `--scene`. Its standard film comes from [world.flex](world.flex),
-[sequence.flex](sequence.flex) and the [simulation](damage.flex).
-The interactive viewport callback is isolated in [viewport.flex](viewport.flex).
-Neither playing the game nor rendering or exporting a shot requires opening
-Studio. Use it when you want to drag objects, adjust a lens or scrub a saved
-document interactively.
+directly. The film draws the [world](world.flex) at times set by the
+[cut list](sequence.flex) and the [simulation](damage.flex). To change a
+shot, edit the camera and actor keys in Flexscript or load a saved
+[`.cine` timeline](#direct-and-edit).
 
 ### Requirements
 
@@ -233,28 +229,6 @@ Use the [cinema API](../../libs/cinema/README.md) to edit the binary
 timeline. A film sample is evaluated inside its frame's shot. Changing a
 camera cut leaves the simulation clock and physical state independent.
 
-### Optional interactive version
-
-The Studio document is an editable interpretation of the first 12
-seconds. It is useful for playing with camera keys or adjusting lights
-while looking at an image.
-
-```sh
-examples/orbit/build.sh build/orbit editor
-build/orbit/editor --sample --scene build/orbit/Periapsis.studio \
-    --samples 12 --depth 3 --render-to build/orbit/Plate
-build/orbit/orbit --scene build/orbit/Periapsis.studio --time 1700 \
-    --width 1920 --height 804 --samples 16 --capture build/orbit/edited.png
-```
-
-The [editor](editor.flex) creates the sample if its path is unused. It
-has editable ship tracks, lights, a physical camera and the live orbital
-background. **P** starts progressive tracing. **D** focuses a selected
-object. **C** opens the camera. **K** sets a key. **Space** plays.
-**F12** renders a PNG and 25-channel EXR. **Ctrl+S** saves. See the
-[Studio guide](../../libs/studio/README.md) for all shortcuts, headless
-`--snapshot` and scene file limits.
-
 ## Import, export and grade
 
 ```sh
@@ -344,7 +318,7 @@ subframe motion and the display grade can differ in other renderers.
 
 The [cached player](breach.flex) needs three pieces from the layer export.
 Keep `Timeline.tsv`, `Breach.abc` and the `Gas` directory together. Build
-just the player to use the cache without the simulation kernels or editor.
+just the player to use the cache without the simulation kernels.
 
 ```sh
 examples/orbit/build.sh build/impact breach
@@ -395,7 +369,7 @@ lighting, gas and baked optical fields against a fresh simulation.
 The [grade command](grade.flex) uses the CPU and works on saved files.
 `--pass` accepts `beauty`, `albedo`, `normal`, `motion`, `depth`, `direct`,
 `indirect`, `alpha` or `matte`. Use `--name Peregrine` or `--object 65536`
-on the full sequence. The sample Studio file uses `T01.Peregrine`.
+to select the courier.
 Exposure, glare and display LUTs apply to the preview. Use
 `--display-lut` for an encoded display transform, or `--lut` for a
 scene-linear look. The [compositor guide](../../libs/compositor/README.md)
@@ -409,7 +383,7 @@ describes OCIO baking, the node graph and deep merging.
 | `--samples`, `--depth`, `--denoise` | Paths per pixel, secondary bounces and 0–5 split-light passes. `--learned` selects the optional spatial model. |
 | `--width`, `--height` | 1–8192 each and at most 16,777,216 pixels. Actual capacity depends on memory. |
 | `--quality`, `--grid` | Scene geometry 0–2 and gas resolution 16–192 on each axis. |
-| `--shutter`, `--exposure` | 0–360 degrees and Q12 gain, 4096 for unity. Studio uses keyed shutter unless overridden. |
+| `--shutter`, `--exposure` | 0–360 degrees and Q12 gain, 4096 for unity. The default shutter angle is zero. |
 | `--spectral` | Stratified 16-band paths. Set `--samples` to a multiple of 16. |
 | `--exr`, `--acescg`, `--compress-exr` | Linear passes for one frame. Rec.709 by default, optional ACEScg and lossless RLE. `--exr-only` skips PNG. |
 | `--deep FILE.exr` | Sorted first-surface points for RGB paths. Maximum 128 samples and 67,108,864 pixel-samples. |
@@ -474,8 +448,7 @@ denoising passes. The four stills use 128 samples, four bounces and a
 | 6. Thermal effects | [Gas](../../libs/physics/fluids/README.md), [coupling](../../libs/physics/coupled.flex), [module damage](damage.flex) |
 | 7. Animation | [Cinema](../../libs/cinema/README.md), [camera and actor channels](sequence.flex), [game recording](take.flex) |
 | 8. Compositing | [EXR, color and graph operations](../../libs/compositor/README.md), [offline regrade](grade.flex) |
-| 9. Interactive editing | [Studio](../../libs/studio/README.md), [GPU callback](viewport.flex) |
-| 10. Distribution | [Farm](../../libs/farm/README.md), [coupled checkpoints](cache.flex) |
+| 9. Distribution | [Farm](../../libs/farm/README.md), [coupled checkpoints](cache.flex) |
 
 ```sh
 tests/orbit/run.sh

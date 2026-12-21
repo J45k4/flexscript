@@ -21,7 +21,7 @@ It verifies the same object is under the centre pixel in both modes.
 The executable looks beside itself for the kernels and writes its results
 there. Pass a directory as its first argument to use another set. Build
 only the kernels with `examples/orbit/build.sh build/orbit kernels` for
-use in your own host. The game, editor and demonstration scenes are optional.
+use in your own host. The game and demonstration scenes are optional.
 The [game bridge](../../game/rdna.flex) accepts existing portable
 `game_scene` vertex batches and perspective `game_view` cameras. See
 [the bridge test](../../../tests/orbit/bridge.flex) for a marked static
@@ -88,8 +88,8 @@ preview and returns the number of samples displayed. Continue with
 view. `rdna_refine_next(d,nextWorld,width,height,rgba,ids)` continues the
 same exposure after an animation step. A zero return signals a failure or
 invalid request. Stop at the configured sample count. Use `rdna_cancel(d)`
-before changing modes or abandoning a preview. The [editor callback](../../../examples/orbit/project.flex)
-uses this to keep rendering interruptible.
+before changing modes or abandoning a preview. The [game bridge test](../../../tests/orbit/bridge.flex)
+compares progressive and single-call output, including object IDs.
 
 For offline motion blur, use the following loop with the configured
 sample count. The [Orbit renderer](../../../examples/orbit/main.flex)

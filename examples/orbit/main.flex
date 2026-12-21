@@ -20,11 +20,11 @@ fn orb_picture(c,width,height,center,fps,shutter,samples,bits,deep,rgba) {
         h_assert(rdna_sample(renderer,world),"camera sample");j=j+1;
     }
     let look=load64(c+184);let token=1;
-    if look && !load64(c+56) && !load64(c+64) && !load64(c+192) {token=cine_find_cut_us(load64(orb_show(c)),center);}
+    if look && !load64(c+56) && !load64(c+192) {token=cine_find_cut_us(load64(orb_show(c)),center);}
     h_assert(rdna_resolve(renderer,rgba,0,bits,look,token,gain),"film resolve");return 0;
 }
 fn main(argc,argv) {
-    h_environment(argc,argv);
+    h_environment(argc,argv);orb_check_source(argc,argv);
     let width=orb_arg(argc,argv,"--width","960");let height=orb_arg(argc,argv,"--height","400");
     let samples=orb_arg(argc,argv,"--samples","4");let bounces=orb_arg(argc,argv,"--depth","2");
     let denoise=orb_arg(argc,argv,"--denoise","1");let exposure=orb_arg(argc,argv,"--exposure","4096");
@@ -35,12 +35,11 @@ fn main(argc,argv) {
     let only=orb_flag(argc,argv,"--exr-only");
     let space=COMP_REC709;if orb_flag(argc,argv,"--acescg") {space=COMP_ACESCG;}
     let compress=COMP_EXR_NONE;if orb_flag(argc,argv,"--compress-exr") {compress=COMP_EXR_RLE;}
-    let asset=b_option(argc,argv,"--asset",0);let scene=b_option(argc,argv,"--scene",0);
+    let asset=b_option(argc,argv,"--asset",0);
     let wide=orb_flag(argc,argv,"--raw16");let raw=wide || orb_flag(argc,argv,"--raw");let raster=orb_flag(argc,argv,"--raster");
     let t=orb_arg(argc,argv,"--time","0");
-    if !orb_flag(argc,argv,"--time") && !raw && !asset && !scene &&
+    if !orb_flag(argc,argv,"--time") && !raw && !asset &&
         !orb_flag(argc,argv,"--flight") && !orb_flag(argc,argv,"--start") {t=1700;}
-    STU_MESH_ENABLED=1;STU_OPTICS_ENABLED=1;STU_LINK_ENABLED=1;
     h_assert(frames>=1 && frames<=1000000 && start<=1000000 && t<=1000000000 && fps>=1 && fps<=1000 && angle<=360,"invalid timing");
     h_assert(width>0 && height>0 && width<=8192 && height<=8192 && width*height<=16777216,"invalid image size");
     h_assert(samples>0 && samples<=4096 && bounces<=32 && denoise<=5 && exposure<=1048576,"invalid quality");
@@ -70,10 +69,6 @@ fn main(argc,argv) {
         h_assert(p,"invalid grade or LUT");store64(c+184,p);
     }
     orb_inputs(c,argc,argv);
-    if scene {
-        let state=studio_new();h_assert(studio_load(state,scene),"invalid studio project");
-        store64(c+64,state);if !orb_flag(argc,argv,"--time") && !raw {t=studio_time(state);}
-    }
     let save=b_option(argc,argv,"--save-edit",0);let edit=b_option(argc,argv,"--edit",0);
     if edit {
         let s=orb_show(c);let q=cine_load(edit);h_assert(q,"timeline load");
@@ -82,10 +77,9 @@ fn main(argc,argv) {
     }
     if save {h_assert(cine_save(load64(orb_show(c)),save),"timeline save");}
     let shutter=cine_shutter_us(fps,1,angle*1000);let f=0;
-    let useLens=scene && !orb_flag(argc,argv,"--shutter");
     let resume=b_option(argc,argv,"--resume",0);let bake=b_option(argc,argv,"--bake",0);
     if bake || resume {
-        h_assert(!asset && !scene && !load64(c+192),"physics cache requires the orbital sequence");
+        h_assert(!asset && !load64(c+192),"physics cache requires the orbital sequence");
         let s=orb_show(c);
         let at=orbit_cache_time(s,t*1000+cine_frame_us(start,fps,1),shutter,samples);
         if resume {
@@ -102,10 +96,6 @@ fn main(argc,argv) {
     let bytes=width*height*(4<<wide);let rgba=alloc(bytes);h_assert(rgba>0,"frame allocation");
     while f<frames {
         let center=t*1000+cine_frame_us(f+start,fps,1);
-        if useLens {
-            studio_seek(load64(c+64),center/1000);
-            shutter=cine_shutter_us(fps,1,studio_shutter(load64(c+64)));
-        }
         let mark=h_mark();
         orb_picture(c,width,height,center,fps,shutter,samples,8<<wide,deep,rgba);
         if raw {h_assert(h_write(1,rgba,bytes)==bytes,"RGBA pipe failed");}

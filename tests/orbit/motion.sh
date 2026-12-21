@@ -40,12 +40,27 @@ tail -c "$((181*103*8))" "$d/both.rgba" | cmp "$d/tail.rgba" -
 [[ $(stat --format=%s "$d/preview.rgba") == $((187*99*4*2)) ]]
 if "$app" "${cache[@]}" --frame 3 --capture "$d/bad.png" 2>/dev/null; then exit 1; fi
 if "$app" "${cache[@]}" --frame 2 --blur --samples 5 --capture "$d/bad.png" 2>/dev/null; then exit 1; fi
-# Use the same clip independently of Tidekeeper, in the two general-purpose applications.
-export SDL_VIDEO_DRIVER=dummy SDL_VIDEODRIVER=dummy
-asset=(--asset "$d/water.abc" --animation 0 --scene "$d/cache.studio")
-"$b/editor" "${asset[@]}" --time 83 --snapshot --variance --scale 1 --samples 2 --render-to "$d/baked"
-"$b/orbit" "${asset[@]}" --time 83 --variance --width 920 --height 574 --samples 2 --capture "$d/cli.png"
-cmp "$d/cli.png" "$d/baked-83.png"
-"$b/orbit" "${asset[@]}" --time 0 --variance --width 920 --height 574 --samples 2 --capture "$d/first.png"
-! cmp -s "$d/cli.png" "$d/first.png" || exit 1
-echo 'Live simulation, Alembic playback, three-pose shutter, range rendering and Studio passed.'
+# Inspect the actual exported meshes so turntable motion cannot hide a frozen pose.
+asset=(--asset "$d/water.abc" --animation 0)
+for ms in 0 1 83 1000; do
+    "$b/export" --world "${asset[@]}" --time "$ms" --glb "$d/water-$ms.glb"
+done
+cmp "$d/water-0.glb" "$d/water-1.glb"
+cmp "$d/water-83.glb" "$d/water-1000.glb"
+! cmp -s "$d/water-0.glb" "$d/water-83.glb" || exit 1
+"$b/orbit" "${asset[@]}" --time 83 --variance --width 241 --height 127 --samples 2 --capture "$d/clip.png"
+# Export the room and camera from the same rail used for the cached exposure.
+writer="$b/tide-export"
+"$writer" --edit "$d/Glide.cine" --camera "$d/Glide.tsv" --hall-glb "$d/Observatory.glb"
+"$writer" --camera "$d/default.tsv"
+cmp "$d/default.tsv" "$d/Glide.tsv"
+awk -F '\t' 'NF != 17 || (NR > 1 && ($1 != NR-2 || $2 != 2+4*$1 || $15 <= 0)) {exit 1}
+    END {if (NR != 126) exit 1}' "$d/Glide.tsv"
+"$b/orbit" --asset "$d/Observatory.glb" --raster --width 192 --height 108 --capture "$d/hall.png"
+if "$writer" 2>/dev/null; then exit 1; fi
+if "$writer" --camera "$d/Glide.tsv" --hall-glb "$d/Glide.tsv" 2>/dev/null; then exit 1; fi
+if "$writer" --edit "$d/Glide.cine" --hall-glb "$d/bad.glb" 2>/dev/null; then exit 1; fi
+if "$writer" --edit "$d/hall.png" --camera "$d/Glide.tsv" --hall-glb "$d/bad.glb" 2>/dev/null; then exit 1; fi
+cmp "$d/default.tsv" "$d/Glide.tsv"
+[[ ! -e "$d/bad.glb" ]]
+echo 'Live simulation, Alembic playback, three-pose shutter, range rendering and camera export passed.'

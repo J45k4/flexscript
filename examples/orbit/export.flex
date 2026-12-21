@@ -63,32 +63,32 @@ fn orbit_vdb(c,path,us) {
     syscall(11,cells,count*8,0,0,0,0);return ok;
 }
 fn main(argc,argv) {
-    h_environment(argc,argv);STU_MESH_ENABLED=1;STU_OPTICS_ENABLED=1;STU_LINK_ENABLED=1;
+    h_environment(argc,argv);orb_check_source(argc,argv);
     let ms=orb_arg(argc,argv,"--time","6400");h_assert(ms<=1000000,"invalid time");let us=ms*1000;
-    let world=orb_flag(argc,argv,"--world");let scene=b_option(argc,argv,"--scene",0);
+    let world=orb_flag(argc,argv,"--world");
     let glb=b_option(argc,argv,"--glb",0);let obj=b_option(argc,argv,"--obj",0);
     let usd=b_option(argc,argv,"--usda",0);let mx=b_option(argc,argv,"--mtlx",0);
     let shot=b_option(argc,argv,"--shot-usda",0);
     let abc=b_option(argc,argv,"--abc",0);let vdb=b_option(argc,argv,"--vdb",0);
     let count=orb_arg(argc,argv,"--frames","1");let fps=orb_arg(argc,argv,"--fps","24");
     h_assert(glb || usd || mx || abc || obj || vdb,"select an output path");
-    h_assert(!shot || (asset_shot_reference(shot,usd) && !scene && !world),"--shot-usda needs a distinct sibling --usda courier model");
+    h_assert(!shot || (asset_shot_reference(shot,usd) && !world),"--shot-usda needs a distinct sibling --usda courier model");
     let edit=b_option(argc,argv,"--edit",0);
     let flight=b_option(argc,argv,"--flight",0);let take=0;let rig= -1;
     h_assert(!pilot_impact_option(argc,argv) || (world && flight),"--impact requires --world and --flight");
     h_assert(!flight || !vdb,"--vdb exports the live orbital simulation");
     if flight && !world {
-        h_assert(!edit && !scene && !vdb && (shot || abc) && fps==24 && !orb_flag(argc,argv,"--time"),
+        h_assert(!edit && !vdb && (shot || abc) && fps==24 && !orb_flag(argc,argv,"--time"),
             "a 24 fps flight export starts at the first displayed tick");
         take=pilot_take_open(flight);h_assert(take,"invalid flight recording or simulation checksum mismatch");
         let pictures=(load64(take+8)+4)/5;if !orb_flag(argc,argv,"--frames") {count=pictures;}
         h_assert(count<=pictures,"flight export exceeds recording");
         if orb_flag(argc,argv,"--rig") {rig=pilot_rig(b_option(argc,argv,"--rig","chase"));}
     }
-    h_assert(count==1 || ((abc || shot) && !scene && !world),"motion export requires the courier");
+    h_assert(count==1 || ((abc || shot) && !world),"motion export requires the courier");
     h_assert(count>=1 && count<=AB_MAX_SAMPLES && fps>=1 && fps<=1000,"cache settings");
-    h_assert(!edit || (!scene && (world || vdb || shot || count>1)),"--edit needs an orbital scene or motion cache");
-    let device=scene || world || vdb;let c=0;let q=0;
+    h_assert(!edit || world || vdb || shot || count>1,"--edit needs an orbital scene or motion cache");
+    let device=world || vdb;let c=0;let q=0;
     if device {
         h_assert(hsa_open(),"HSA");
         c=orb_project(b_option(argc,argv,"--kernels","build/orbit/"),orb_arg(argc,argv,"--quality","1"),orb_arg(argc,argv,"--grid","96"),0);
@@ -101,9 +101,8 @@ fn main(argc,argv) {
         if device {q=load64(orb_show(c));}else {q=orb_edit();}
     }
     let a=0;
-    if world || scene {
+    if world {
         orb_inputs(c,argc,argv);
-        if scene {let doc=studio_new();h_assert(studio_load(doc,scene),"document");store64(c+64,doc);}
         orb_sample(c,us,us,0);let w=load64(c);a=path_snapshot(w,0,load64(w+512));
     }else if glb || usd || mx || abc || obj {a=ship_asset();}
     if glb || usd || mx || abc || obj {

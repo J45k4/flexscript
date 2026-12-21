@@ -12,7 +12,7 @@ trap 'rm -rf -- "$d"' EXIT
 app=$b/orbit
 grade=$b/grade
 tests/orbit/headless.sh
-for test in scene shot take flight-camera trace materials optics caustics room asset impact bridge viewport tide rail variance spectrum medium; do
+for test in scene shot take flight-camera trace materials optics caustics room asset impact bridge tide rail variance spectrum medium; do
     echo "Orbit test $test"
     "$FLEXSCRIPT" "tests/orbit/$test.flex" -o "$d/$test"
     case "$test" in
@@ -43,7 +43,6 @@ for name in Meridian Water Silk; do
     "$grade" --input "$d/tide.exr" --name "$name" --pass matte --capture "$d/$name.png"
 done
 tests/orbit/motion.sh "$d"
-tests/orbit/links.sh "$d"
 # Same recording, same instant, both physical presentation modes.
 flight="$d/take.fxrp"
 "$b/game" --replay --ticks 120 --record "$flight" --capture "$d/end.png"
@@ -66,26 +65,25 @@ export SDL_VIDEO_DRIVER=dummy SDL_VIDEODRIVER=dummy
 "$FLEXSCRIPT" tests/orbit/present.flex -o "$d/present"
 "$d/present" dummy
 if [[ ${WAYLAND_TEST:-0} == 1 ]]; then python3 tests/orbit/wayland.py "$d/present"; fi
-"$b/editor" --scene "$d/orbit.studio" --sample --capture "$d/editor.png"
-"$b/editor" --scene "$d/orbit.studio" --capture "$d/reload.png"
-cmp "$d/editor.png" "$d/reload.png"
-"$b/editor" --scene "$d/orbit.studio" --render-to "$d/still" --snapshot --scale 1 --samples 3
-"$app" --scene "$d/orbit.studio" --width 920 --height 574 --grid 48 --samples 3 --capture "$d/cli.png" \
-    --exr "$d/cli.exr" --compress-exr
-cmp "$d/cli.png" "$d/still-1700.png"
-cmp "$d/cli.exr" "$d/still-1700.exr"
-"$app" --scene "$d/orbit.studio" --width 920 --height 574 --grid 48 --samples 3 --shutter 0 --capture "$d/sharp.png"
+# A saved timeline must reproduce the film and all of its linear passes.
+shot=(--time 1700 --width 920 --height 574 --grid 48 --samples 3 --compress-exr)
+"$app" "${shot[@]}" --shutter 165 --save-edit "$d/shot.cine" --capture "$d/cli.png" --exr "$d/cli.exr"
+"$app" "${shot[@]}" --shutter 165 --edit "$d/shot.cine" --capture "$d/reload.png" --exr "$d/reload.exr"
+cmp "$d/cli.png" "$d/reload.png"
+cmp "$d/cli.exr" "$d/reload.exr"
+"$app" "${shot[@]}" --shutter 0 --edit "$d/shot.cine" --capture "$d/sharp.png"
 ! cmp -s "$d/cli.png" "$d/sharp.png" || exit 1
-"$grade" --input "$d/still-1700.exr" --name T01.Peregrine --pass matte --capture "$d/ship.png"
+"$grade" --input "$d/cli.exr" --name Peregrine --pass matte --capture "$d/ship.png"
 if [[ ${OCIO_TEST:-0} == 1 ]]; then
     uv run --script scripts/ocio-bake.py "$d/aces.cube"
     "$grade" --input "$d/cli.exr" --display-lut "$d/aces.cube" --capture "$d/display.png"
     uv run --script tests/orbit/ocio.py "$d/cli.exr" "$d/display.png"
 fi
-"$app" --scene "$d/orbit.studio" --width 384 --height 160 --capture "$d/edited.png"
-"$b/editor" --asset tests/assets/fixtures/pose.gltf --scene "$d/pose.studio" --capture "$d/actor.png"
-"$app" --asset tests/assets/fixtures/pose.gltf --animation 0 --scene "$d/pose.studio" --time 570 \
-    --width 227 --height 116 --capture "$d/animated.png"
+# Compare the glTF clip with its bind pose at the same camera angle.
+actor=(--asset tests/assets/fixtures/pose.gltf --time 570 --width 227 --height 116)
+"$app" "${actor[@]}" --capture "$d/bind.png"
+"$app" "${actor[@]}" --animation 0 --capture "$d/animated.png"
+! cmp -s "$d/bind.png" "$d/animated.png" || exit 1
 for key in day ap1; do
     args=()
     if [[ $key == ap1 ]]; then args=(--acescg --edit "$d/edit.cine"); else args=(--save-edit "$d/edit.cine"); fi
@@ -177,7 +175,6 @@ if [[ ${FULL:-0} == 1 ]]; then
     tests/geometry/run.sh --examples
     tests/continuum/run.sh
     tests/particles/run.sh
-    tests/studio/test.sh
     tests/farm/run.sh
     tests/fluids/run.sh
     tests/raster/run.sh --path

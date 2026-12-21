@@ -1,4 +1,4 @@
-// One right-handed, Y-up world for game, editor and offline film.
+// One right-handed, Y-up world for games and offline film.
 // Signed Q16 metres and unit vectors, Q12 linear RGB, microradian Euler
 // angles. Host buffers live until scene_drop. Mesh handles are borrowed.
 import "../../lib/f64-math.flex";

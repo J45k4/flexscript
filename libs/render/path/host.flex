@@ -72,7 +72,7 @@ fn path_mesh_drop(m) {
     return syscall(11,m,96,0,0,0,0);
 }
 // Independent of resolution. Buffers grow with the number of submitted
-// objects and are reused on subsequent frames, including editor redraws.
+// objects and are reused on subsequent frames.
 fn path_upload(ctx,w) {
     let nodes=scene_build(w)/2;let materials=(load64(w+520)+1)*96;let objects=load64(w+512)*256;
     let lights=load64(w+256)*80;let jets=load64(w+488)*72;let prev=0;

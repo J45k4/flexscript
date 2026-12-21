@@ -1,6 +1,6 @@
 #!/bin/bash
 # One 5.2-second slow-motion shot. With BLUR=1 also bake both outer
-# shutter samples. The centre layer alone works with Blender and Studio.
+# shutter samples. Blender needs only the centre layer.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 d=${1:-build/orbit/tide/motion}
