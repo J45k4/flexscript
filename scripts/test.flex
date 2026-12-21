@@ -86,7 +86,8 @@ fn suite(compiler) {
     h_text(b,"fn beyond_limit(){}");
     h_add(limits,h_data(b));
     h_add(messages,"too many functions");
-    h_add(limits,h_cat3("fn main(){",h_repeat("f();",65537),"} fn f(){}"));
+    let call_limit=131072;if legacy_seed {call_limit=65536;}
+    h_add(limits,h_cat3("fn main(){",h_repeat("f();",call_limit+1),"} fn f(){}"));
     h_add(messages,"too many calls");
     i=0;
     while i<h_count(limits) {
