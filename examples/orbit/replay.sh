@@ -108,11 +108,14 @@ if ! flight_negative "$game" "$frames" bgr0; then
     flight_negative "$work/game.mkv" "$frames" bgr0
     mv "$work/game.mkv" "$game"
 fi
-filter="settb=1/24,setpts=N,scale=iw:ih:in_range=pc:out_range=tv:out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p,tpad=stop_mode=clone:stop=$hold"
+filter="settb=1/24,setpts=N,scale=iw:ih:in_range=pc:out_range=tv:out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int"
+# vstack creates new frames and can drop the color tags on the input views.
+tags="setparams=color_primaries=bt709:color_trc=bt709"
+filter+=",format=yuv420p,$tags,tpad=stop_mode=clone:stop=$hold"
 codec=(-map 2:a:0 -fps_mode passthrough -c:v libx264 -crf 15 -preset medium -threads 4 -g 48 -c:a aac -b:a 256k
     -color_range tv -colorspace bt709 -color_trc bt709 -color_primaries bt709 -movflags +faststart)
 ffmpeg -v error -xerror -nostdin -y -threads 3 -i "$game" -threads 4 -f concat -safe 0 -i "$work/reel.txt" -i "$work/Pursuit.wav" \
-    -filter_complex "[0:v]$filter,split[play][top];[1:v]$filter,split[movie][bottom];[top][bottom]vstack=shortest=1[both]" \
+    -filter_complex "[0:v]$filter,split[play][top];[1:v]$filter,split[movie][bottom];[top][bottom]vstack=shortest=1,$tags[both]" \
     -map '[play]' "${codec[@]}" "$work/Game.mp4" -map '[movie]' "${codec[@]}" "$work/Film.mp4" \
     -map '[both]' "${codec[@]}" "$work/Flight.mp4"
 for file in Game Film Flight; do

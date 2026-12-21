@@ -14,6 +14,9 @@ printf '1 26 chase\n27 4 orbit\n' | cmp - "$d/report/edit"
 for movie in Game Film Flight; do
     rate=$(ffprobe -v error -show_entries stream=duration -of csv=p=0 "$d/report/$movie.mp4")
     [[ $rate == $'2.000000\n2.000000' ]]
+    tags=$(ffprobe -v error -select_streams v:0 -of csv=p=0 \
+        -show_entries stream=color_range,color_space,color_transfer,color_primaries "$d/report/$movie.mp4")
+    [[ $tags == tv,bt709,bt709,bt709 ]] || { echo "Unexpected color tags in $movie ($tags)" >&2; exit 1; }
 done
 cp "$d/report/Flight.mp4" "$d/first.mp4"
 examples/orbit/replay.sh "$d/report" "$d/input.fxrp"

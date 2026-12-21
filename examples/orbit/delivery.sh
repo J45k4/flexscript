@@ -22,9 +22,12 @@ function film_read_sections {
 # publish a partial master or replace playback copies before validation.
 function film_write_master {
     local work=$1 width=$2 height=$3 name=$4 track=$5
+    # Raw frames carry no color description. Set it on the frames themselves
+    # so FFmpeg 9 also passes the primaries and transfer to both encoders.
     ffmpeg -nostdin -v error -xerror -y -f rawvideo -video_size "${width}x$height" \
         -framerate 24 -pixel_format rgba64le -i - -i "$work/$track.wav" \
         -map 0:v:0 -map 1:a:0 -fps_mode passthrough -c:v ffv1 -threads 6 -level 3 -coder 1 -slicecrc 1 \
+        -vf setparams=color_primaries=bt709:color_trc=bt709 \
         -pix_fmt gbrp16le -color_range pc -color_primaries bt709 -color_trc bt709 -colorspace rgb \
         -c:a pcm_s24le -metadata title="$name" "$work/$name-master.mkv"
 }
@@ -44,7 +47,7 @@ function film_deliver {
         -map 0:v:0 -vf "scale=${small}:${transform},format=yuv420p" -fps_mode passthrough -c:v libx264 -preset slow \
         -threads 4 -g 48 -crf 15 "${audio[@]}" "$work/$name.mp4"
     for file in "$work/$name-master.mkv" "$work/$name-10bit.mp4" "$work/$name.mp4"; do
-        info=$(ffprobe -v error -count_frames -select_streams v:0 \
+        info=$(ffprobe -v error -threads 4 -count_frames -select_streams v:0 \
             -show_entries stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_read_frames -of csv=p=0 "$file")
         codec=aac
         case "$file" in

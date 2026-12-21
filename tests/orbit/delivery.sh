@@ -18,6 +18,15 @@ if film_read_sections "$d/tide" 96 54 24 24 '%03d' 1 >/dev/null 2>&1; then exit 
 echo '96 54 24' > "$d/tide/settings"
 examples/tide/film.sh finish "$d/tide"
 examples/orbit/finish.sh "$d/orbit" 96 54
+for film in "$d/orbit/Periapsis" "$d/tide/Tidekeeper"; do
+    for file in "$film"{-master.mkv,-10bit.mp4,.mp4}; do
+        tags=$(ffprobe -v error -select_streams v:0 -of csv=p=0 \
+            -show_entries stream=color_range,color_space,color_transfer,color_primaries "$file")
+        expected=tv,bt709,bt709,bt709
+        if [[ $file == *.mkv ]]; then expected=pc,gbr,bt709,bt709; fi
+        [[ $tags == "$expected" ]] || { echo "Unexpected color tags in $file ($tags)" >&2; exit 1; }
+    done
+done
 ln "$d/orbit/Return-Vector.wav" "$d/"
 ln "$d/tide/Escapement.wav" "$d/"
 python3 tests/orbit/audio.py "$d"
