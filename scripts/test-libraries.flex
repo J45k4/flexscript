@@ -71,7 +71,7 @@ fn suite(compiler) {
     let adapter=h_join(second,"share/flexscript/libs/game/ragdoll-platform.flex");
     h_ok(h_args(h_join(second,"bin/flexscript"),"--platform",adapter,ragdoll,"-o",t_binary));
     h_ok(h_args(t_binary,0,0,0,0,0));t_checks=t_checks+1;
-    h_save(source,"import \"game/fracture.flex\"; fn main(){return !fracture_grid(3,2,1);}");
+    h_save(source,"import \"game/fracture-mesh.flex\"; import \"game/spatial.flex\"; fn main(){return !fracture_shapes(fracture_grid(3,2,1),2) || !fracture_mesher() || !game_spatial(game_solids(4),4,1000,4);}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,0);
     h_save(source,"import \"game/native.flex\"; fn main(){return !game_view();}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,0);

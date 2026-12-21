@@ -1,7 +1,8 @@
 // Device-free tests. Both the native program and its Wasm exports return
 // the number of the first failed group, or zero on success.
 import "../../libs/game.flex";
-import "../../libs/game/fracture.flex";
+import "../../libs/game/fracture-mesh.flex";
+import "../../libs/game/spatial.flex";
 import "../../libs/game/web.flex";
 import "../../libs/render/geometry.flex";
 import "../../libs/render/sun.flex";
@@ -126,6 +127,18 @@ fn check_fracture() {
     if !fracture_damage(p,75) || fracture_damage(p,1) || fracture_solve(g)!=4 {return 52;}
     fracture_set(p,1,35);fracture_set(fracture_at(g,1,1,0),3,255);
     if fracture_solve(g)!=2 {return 53;}
+    // Two stacked blocks share a reserve. Damage never counts twice
+    // just because a single explosion touched both halves of a post.
+    let m=fracture_member(2,120,18);
+    if fracture_member(0,1,0) || fracture_member(1,0,0) || fracture_member(1,1,-1) ||
+        fracture_weaken(m,90,0) || !fracture_attach(m,p) || fracture_attach(m,p) ||
+        !fracture_attach(m,fracture_at(g,0,1,0)) || fracture_attach(m,fracture_at(g,1,1,0)) {return 125;}
+    if fracture_weaken(m,50,5)!=50 || fracture_reserve_left(m)!=70 || fracture_deadline(m)!= -1 ||
+        fracture_weaken(m,100,10)!=70 || fracture_deadline(m)!=28 || fracture_weaken(m,10,26) ||
+        fracture_release(m,27) || fracture_solve(g)!=2 || !load8(p+3) {return 126;}
+    if fracture_release(m,28)!=2 || fracture_release(m,29) || fracture_solve(g)!=3 || load8(p+1) {return 127;}
+    fracture_rearm(m);
+    if fracture_member_site(m,0) || fracture_reserve_left(m)!=120 || fracture_deadline(m)!= -1 {return 128;}
     return 0;
 }
 fn check_replay() {
@@ -210,9 +223,127 @@ fn main() {
     n=check_geometry();if n {return n;}
     n=check_audio();if n {return n;}
     n=check_fracture();if n {return n;}
+    n=check_volume();if n {return n;}
+    n=check_spatial();if n {return n;}
     let v=game_view();
     if !game_ortho(v,0,0,0,0,0,-1000000,400,300,800) {return 54;}
     if game_ortho(v,0,0,0,0,0,0,400,300,800) {return 55;}
     n=check_replay();if n {return n;}
+    return 0;
+}
+
+// Compare every sample to the emitted collision boxes. No overlap, no
+// phantom walls. The same code runs on native CPUs and WebAssembly.
+fn check_volume() {
+    let g=fracture_grid(2,2,1);let f=fracture_shapes(g,1);
+    let c=fracture_at(g,0,0,0);let q=fracture_at(g,0,1,0);
+    fracture_set(c,1,10);fracture_set(q,2,20);
+    let b=fracture_brush();
+    if fracture_shapes(g,5) || fracture_stroke(b,0,0,0,0,0,0,-1,50,5,0) {return 100;}
+    fracture_stroke(b,-80,0,500,130,450,500,270,173,39,771239);
+    let n=fracture_cut(f,c,b,-500,0,0,500,450,1000);
+    let m=fracture_shape(f,c);
+    if n<50 || n>160 || !m || fracture_remaining(m)!=512-n {return 101;}
+    let impact=fracture_origin(b);
+    let px=game_x(impact);let py=game_y(impact);let pz=game_z(impact);
+    if fracture_cut(f,c,b,-500,0,0,500,450,1000) || fracture_solve_shapes(f) {return 102;}
+    if fracture_cut(f,q,b,-500,0,0,500,450,1000)!= -1 || fracture_shape(f,q) {return 103;}
+    if px!=game_x(impact) || py!=game_y(impact) || pz!=game_z(impact) ||
+        px< -500 || px>=500 || py<=0 || py>=450 || pz<=0 || pz>=1000 {return 124;}
+    let tmp=alloc(64);let s=game_solids(256);
+    if !fracture_solids(s,m,tmp,-500,0,0,500,450,1000) || load64(s)<4 || load64(s)>80 ||
+        fracture_box_count(m,tmp)!=load64(s) {return 104;}
+    let i=0;let holes=0;
+    while i<512 {
+        let x=i%8;let y=i/64;let z=i/8%8;
+        let a=x*125-438;let h=(2*y+1)*450/16;let d=z*125+62;
+        let count=0;let j=0;
+        while j<load64(s) {
+            let box=s+16+j*48;
+            if game_overlap(a,a,box,0) && game_overlap(h,h,box,8) && game_overlap(d,d,box,16) {count=count+1;}
+            j=j+1;
+        }
+        if count!=fracture_filled(m,x,y,z) || count==fracture_inside(b,a,h,d) {return 105;}
+        if !count {holes=holes+1;}
+        i=i+1;
+    }
+    let small=game_solids(2);
+    let scene=game_scene(3072);let work=fracture_mesher();
+    if !fracture_mesh(scene,work,m,-500,0,0,500,450,1000,1,1,2,3) || game_count(scene)<300 || game_count(scene)>fracture_triangles(m)*3 || fracture_triangles(m)>=768 {return 111;}
+    let over=game_scene(1);
+    if fracture_mesh(over,work,m,-500,0,0,500,450,1000,1,1,2,3) || game_scene_ok(over) {return 112;}
+    if holes!=n || fracture_solids(small,m,tmp,-500,0,0,500,450,1000) || load64(small) {return 106;}
+    if !fracture_forget(f,c) || fracture_shape(f,c) || fracture_forget(f,c) {return 107;}
+    // Shear the foot of a narrow, tall post. The cap falls off even
+    // though its coarse neighbour and most of its volume still exist.
+    fracture_stroke(b,0,1000,0,0,1000,0,160,160,0,0);
+    if fracture_cut(f,q,b,-50,1000,-50,50,2000,50)!=64 || fracture_solve_shapes(f)!=1 {return 108;}
+    fracture_reset(f);
+    if fracture_shape(f,q) || fracture_solve_shapes(f) || fracture_cut(f,c,b,-50,0,-50,50,1000,50)!=64 {return 109;}
+    if fracture_solve_shapes(f)!=1 {return 110;}
+    fracture_reset(f);
+    // A narrow post sliced through its middle cannot leave a hovering
+    // cap or continue to carry the block above it.
+    fracture_stroke(b,0,500,0,0,500,0,160,160,0,0);
+    if fracture_cut(f,c,b,-50,0,-50,50,1000,50)!=128 || fracture_prune(f,c,tmp)!=192 ||
+        fracture_remaining(fracture_shape(f,c))!=192 || fracture_solve_shapes(f)!=1 {return 123;}
+    fracture_reset(f);
+    // A ground scoop is open to the sky even for a buried impact.
+    fracture_stroke(b,0,-580,0,0,-580,0,260,260,0,1);
+    n=fracture_excavate(f,c,b,-500,-1000,-500,500,0,500);m=fracture_shape(f,c);
+    if !n || fracture_height(m,0,0)!=8 || fracture_height(m,4,4)!=1 ||
+        fracture_box_count(m,tmp)>64 || fracture_face(m,3)== -1 || fracture_face(m,2)!= -1 {return 113;}
+    let v=alloc(96);let clip=fracture_clipper();
+    game_vector(v,-15,2,0);game_vector(v+24,0,2,15);
+    game_vector(v+48,15,2,0);game_vector(v+72,0,2,-15);
+    store64(scene,0);
+    if !fracture_patch(scene,clip,v,v+24,v+48,v+72,8,-10,-10,10,10,13) || game_count(scene)!=18 {return 114;}
+    if !fracture_patch(scene,clip,v,v+24,v+48,v+72,8,18,18,30,30,15) || game_count(scene)!=18 {return 115;}
+    return 0;
+}
+
+fn check_spatial() {
+    let list=game_solids(201);
+    if game_spatial(list,0,100,10) || game_spatial(list,32,0,10) {return 116;}
+    let index=game_spatial(list,12,1001,200);
+    let tiny=game_spatial(list,12,1001,1);
+    game_solid(list,-8000,-500,-7500,8000,0,7500);
+    let i=1;
+    while i<200 {
+        let x=i*3191%15437-7500;let z=i*1921%14767-7000;
+        game_solid(list,x,0,z,x+100+i%7*150,1000,z+702);
+        i=i+1;
+    }
+    game_spatial_build(index);game_spatial_build(tiny);
+    let seen=alloc(1600);let q=0;
+    while q<140 {
+        let x=q*991%16251-8313;let z=q*971%13770-6800;
+        let region=game_region(index,x,z,x+862,z+638);
+        if region==list {return 117;}
+        i=0;
+        while i<200 {store64(seen+i*8,0);i=i+1;}
+        i=0;
+        while i<load64(region) {
+            let id=game_region_id(index,region,i);
+            if id<0 || id>=200 || load64(seen+id*8) {return 118;}
+            store64(seen+id*8,1);
+            let j=0;
+            while j<48 {
+                if load64(region+16+48*i+j)!=load64(list+16+48*id+j) {return 119;}
+                j=j+8;
+            }
+            i=i+1;
+        }
+        i=0;
+        while i<200 {
+            let p=list+16+48*i;
+            if (game_x(p)<=x+862 && game_z(p)<=z+638 && load64(p+24)>=x && load64(p+40)>=z)!=load64(seen+i*8) {return 120;}
+            i=i+1;
+        }
+        if load64(region)>1 && game_region(tiny,x,z,x+862,z+638)!=list {return 121;}
+        q=q+1;
+    }
+    game_solid(list,0,0,0,20,20,20);
+    if game_region(index,0,0,20,20)!=list {return 122;}
     return 0;
 }
