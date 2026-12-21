@@ -46,10 +46,12 @@ fn sg_emit_type(ty) {
     if sg_texture(ty) {
         if shader_target==2 {
             if ty==17 {return sg_text("texture_depth_2d");}
+            if ty==21 {return sg_text("texture_3d<f32>");}
             if ty==18 {return sg_text("texture_cube<f32>");}
             return sg_text("texture_2d<f32>");
         }
         if ty==17 {return sg_text("sampler2DShadow");}
+        if ty==21 {if shader_target==3 {sg_text("highp ");}return sg_text("sampler3D");}
         if ty==18 {return sg_text("samplerCube");}
         return sg_text("sampler2D");
     }
@@ -85,6 +87,7 @@ fn sg_builtin_word(id) {
     if id==34 {return "acos";}if id==35 {return "atan";}
     if id==36 {if shader_target==2 {return "atan2";}return "atan";}
     if id==37 {return "reflect";}if id==38 {return "distance";}if id==39 {return "transpose";}
+    if id==43 {return "log";}
     if id==40 {return "mod";}if id==41 {return "select";}
     s_fail("unknown shader builtin");return "";
 }
@@ -100,7 +103,7 @@ fn sg_sampler_type(ty) {
 fn sg_emit_sample(id,args,count) {
     let tex=load64(args);
     if shader_target==2 {
-        if id==25 {sg_text("vec2i(textureDimensions(");}
+        if id==25 {if load64(tex+8)==21 {sg_text("vec3i(textureDimensions(");}else {sg_text("vec2i(textureDimensions(");}}
         else if id==17 {sg_text("textureSample(");}
         else if id==18 {sg_text("textureSampleLevel(");}
         else if id==20 {sg_text("textureSampleCompare(");}

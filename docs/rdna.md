@@ -249,3 +249,26 @@ workload, rates and comparison limits.
 
 References: [HIPRTC](https://rocm.docs.amd.com/projects/HIP/en/latest/how-to/hip_rtc.html),
 [AMD RDNA4 WMMA guide](https://gpuopen.com/learn/wmma-guide-amd-rdna-4-gpus-part-1/).
+
+## Ray tracing example
+
+The [fleet lighting baker](../libs/render/rdna_bake/README.md) compiles
+Flexscript ray intersections, visibility, indirect lighting and filtering
+directly to gfx1201 code objects. Its Flexscript host uses the Linux HSA
+runtime to dispatch them. Run `libs/render/rdna_bake/bake.sh --check` to
+exercise the kernels and independent numerical checks on a supported GPU.
+
+## Hardware triangle intersections and native film rendering
+
+The [triangle module](../libs/render/rdna_mesh/README.md) builds a stackless
+BVH on the CPU and provides integer and hardware GPU queries. The gfx1201
+intrinsic `gpu_rdna_triangle_t(node,tmax,ox,oy,oz,dx,dy,dz)` takes an aligned
+GPU byte address and seven float32 bit patterns in the low words. It returns
+a float32 bit pattern. Accept only positive distances between the chosen
+epsilon and the upper bound. See [the layout](../lib/rdna.flex) for the
+immutable 64-byte leaf format. The compiler emits the image instruction and
+waits for its BVH result before the approximate reciprocal.
+
+The [Droplet film](../examples/droplet/README.md) uses this query in the
+probe camera pass and dispatches all image passes via HSA. Its GPU inputs,
+intermediate frames and final pixel output need no graphics API context.

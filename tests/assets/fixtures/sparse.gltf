@@ -1,0 +1,19 @@
+{
+  "asset":{"version":"2.0"},
+  "extensionsUsed":["KHR_mesh_quantization"],"extensionsRequired":["KHR_mesh_quantization"],
+  "buffers":[{"byteLength":64,"uri":"data:application/gltf-buffer;base64,AAECAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAfwAAAH8AAAB/AAAAAAABAAAAAgAAAA=="}],
+  "bufferViews":[
+    {"buffer":0,"byteLength":3},
+    {"buffer":0,"byteOffset":4,"byteLength":36},
+    {"buffer":0,"byteOffset":40,"byteLength":12,"byteStride":4},
+    {"buffer":0,"byteOffset":52,"byteLength":12}
+  ],
+  "accessors":[
+    {"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0],
+     "sparse":{"count":3,"indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":1}}},
+    {"bufferView":2,"componentType":5120,"normalized":true,"count":3,"type":"VEC3"},
+    {"bufferView":3,"componentType":5125,"count":3,"type":"SCALAR"}
+  ],
+  "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2}]}],
+  "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0
+}

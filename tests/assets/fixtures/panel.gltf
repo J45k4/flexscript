@@ -1,0 +1,38 @@
+{
+  "asset":{"version":"2.0","generator":"Flexscript asset fixtures"},
+  "extensionsUsed":["KHR_materials_emissive_strength","KHR_texture_transform"],
+  "buffers":[{"byteLength":140,"uri":"data:application/octet-stream;base64,QUJDRAAAAAAAAAAAAAAAAPMENT8AAAAA8wQ1PwAAAAAAAAAAAACAPwAAAAAAAAAA8wQ1PwAAAADzBDU///8AAAAAAAAAAAAAAACAPwAAAADzBDU/AAAAAPMENT8AAP//AAAAAAAAgD8AAIA/AAAAAPMENT8AAAAA8wQ1P/////8AAAAAAAABAAIAAwA="}],
+  "bufferViews":[
+    {"buffer":0,"byteOffset":4,"byteLength":128,"byteStride":32,"target":34962},
+    {"buffer":0,"byteOffset":132,"byteLength":8,"target":34963}
+  ],
+  "accessors":[
+    {"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+    {"bufferView":0,"byteOffset":12,"componentType":5126,"count":4,"type":"VEC3"},
+    {"bufferView":0,"byteOffset":24,"componentType":5123,"normalized":true,"count":4,"type":"VEC2"},
+    {"bufferView":1,"componentType":5123,"count":4,"type":"SCALAR"}
+  ],
+  "images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwaPj/HwAFggK/465+UQAAAABJRU5ErkJggg=="}],
+  "samplers":[{"magFilter":9728,"wrapS":33071,"wrapT":33648}],
+  "textures":[{"source":0,"sampler":0}],
+  "materials":[{
+    "name":"Lantern \u2603",
+    "pbrMetallicRoughness":{
+      "baseColorFactor":[0.25,0.5,1,0.75],"metallicFactor":0.125,"roughnessFactor":0.375,
+      "baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.25,0.5],"scale":[0.5,0.25],"rotation":1.57079632679}}}
+    },
+    "emissiveFactor":[1,0.5,0.25],"extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":2.5}},
+    "alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true
+  }],
+  "meshes":[
+    {"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0,"mode":5}]},
+    {"primitives":[{"attributes":{"POSITION":0},"mode":6}]}
+  ],
+  "nodes":[
+    {"name":"Assembly","translation":[1.25,2,3],"rotation":[0,0,0.707106781187,0.707106781187],"children":[1]},
+    {"name":"Scaled","translation":[1,0,0],"scale":[2,3,4],"mesh":0},
+    {"name":"Mirrored","matrix":[-1,0,0,0,0,1,0,0,0,0,1,0,-1,0,1,1],"mesh":0},
+    {"name":"Other","mesh":1}
+  ],
+  "scenes":[{"nodes":[0,2]},{"nodes":[3]}],"scene":0
+}

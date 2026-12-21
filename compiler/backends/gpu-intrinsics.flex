@@ -94,10 +94,12 @@ fn gpu_intrinsic(index) {
     if equal(name,size,"gpu_rdna_rope_f32",17) {return 97;}
     if equal(name,size,"gpu_rdna_element_f32",20) {return 96;}
     if equal(name,size,"gpu_rdna_attention_f32",22) {return 95;}
+    if equal(name,size,"gpu_rdna_triangle_t",19) {return 99;}
     if equal(name,size,"gpu_rdna_stage",14) {return 98;}
     return 0;
 }
 fn gpu_intrinsic_arity(kind) {
+    if kind==99 {return 8;}
     if kind==98 {return 1;}
     if kind==87 || kind==92 || kind==93 || kind==94 || kind==95 || kind==96 || kind==97 {return 2;}
     if kind==76 || kind==77 || kind==82 || kind==86 || kind==89 || kind==90 {return 0;}
@@ -143,7 +145,7 @@ fn p_intrinsic(kind,first) {
     if kind==79 {p_text("st.release.sys.global.u64 [");p_reg(first);p_text("],");p_reg(first+1);p_text(";\n");p_move(p_acc,first+1);return 0;}
     if kind==80 || kind==81 {p_text("atom.acq_rel.sys.global.");if kind==80 {p_text("exch.b64 ");}else {p_text("add.u64 ");}p_reg(p_acc);p_text(",[");p_reg(first);p_text("],");p_reg(first+1);p_text(";\n");return 0;}
 
-    if (kind>=72 && kind<=75) || kind==87 || kind==91 || kind==92 || kind==93 || kind==94 || kind==95 || kind==96 || kind==97 || kind==98 {fail("native RDNA intrinsics require rdna-gfx1201");}
+    if (kind>=72 && kind<=75) || kind==87 || kind==91 || kind==92 || kind==93 || kind==94 || kind==95 || kind==96 || kind==97 || kind==98 || kind==99 {fail("native RDNA intrinsics require rdna-gfx1201");}
 
     if kind==69 {
         p_text("cvt.u32.u64 %r0,");p_reg(first);p_text(";\nmov.b32 {%h0,%h1},%r0;\ncvt.f32.f16 %f0,%h0;\ncvt.f32.f16 %f1,%h1;\nmov.b32 %r0,%f0;\nmov.b32 %r1,%f1;\nmov.b64 ");p_reg(p_acc);p_text(",{%r0,%r1};\n");return 0;

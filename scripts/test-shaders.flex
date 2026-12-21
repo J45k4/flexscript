@@ -47,6 +47,9 @@ fn suite(compiler) {
     sh_positive("tests/shaders/types-fragment.seta","frag");
     sh_positive("tests/shaders/types-compute.seta","comp");
     sh_positive("tests/shaders/limits.seta","frag");
+    sh_positive("tests/shaders/volume-fragment.seta","frag");
+    sh_reject("plugin test v1 {} shader fragment { texture3d t binding(0) fn main() -> void { let v = sample(t, vec2f(0.0)) } }","shader type mismatch");
+    sh_bad("let v = log(1)","requires f32");
     sh_positive("tests/shaders/surface-fragment.seta","frag");
     sh_positive("tests/shaders/world-vertex.seta","vert");
     sh_positive("tests/shaders/world-fragment.seta","frag");

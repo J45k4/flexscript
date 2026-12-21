@@ -30,7 +30,7 @@ fn hp_binary(op,left) {
     else {if signed {p_text("(long long)");}hp_reg(p_acc);}p_text(";\n");return 0;
 }
 fn hp_intrinsic(kind,first) {
-    if kind==87 || kind==91 || kind==92 || kind==93 || kind==94 || kind==95 || kind==96 || kind==97 || kind==98 {fail("native RDNA intrinsics require rdna-gfx1201");}
+    if kind==87 || kind==91 || kind==92 || kind==93 || kind==94 || kind==95 || kind==96 || kind==97 || kind==98 || kind==99 {fail("native RDNA intrinsics require rdna-gfx1201");}
     hp_reg(p_acc);p_text("=");
     if kind>=1 && kind<=12 {
         if kind<=3 {p_text("threadIdx.");}else if kind<=6 {p_text("blockIdx.");}

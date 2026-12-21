@@ -1,0 +1,73 @@
+plugin fx.embers_compute v1 {}
+shader compute(128, 1, 1) {
+    struct Emitter {
+        center_radius: vec4i
+        speed_size_light_time: vec4i
+    }
+    struct Particle {
+        position_heat: vec4f
+        axis_size: vec4f
+        light: vec4f
+    }
+    input id: vec3u builtin(global_id)
+    uniform emitter: Emitter binding(0)
+    buffer particles: Particle binding(3) read_write
+
+    fn mix_bits(x: u32) -> u32 {
+        x = (x ^ (x >> 16)) * 2146121005u
+        x = (x ^ (x >> 15)) * 2221713035u
+        return x ^ (x >> 16)
+    }
+    fn random(seed: u32, step: u32) -> f32 {
+        return f32(mix_bits(seed + step * 2654435769u) >> 8) / 16777216.0
+    }
+    fn main() -> void {
+        let i = id.x
+        if i >= array_length(particles) { return }
+        let style = emitter.speed_size_light_time
+        let t = f32(style.w) * 0.001 * f32(style.x) * 0.001
+        let kind = random(i, 1u)
+        let cycle = t * mix(0.24, 0.62, random(i, 2u)) + random(i, 3u)
+        let age = fract(cycle)
+        let seed = i + mix_bits(u32(floor(cycle)))
+        let a = random(seed, 4u) * 6.2831853
+        let v = random(seed, 5u)
+        let h = random(seed, 6u)
+        let s = random(seed, 7u)
+        let power = smoothstep(0.0, 0.09, age) * (1.0 - smoothstep(0.48, 1.0, age))
+        power *= 0.76 + 0.24 * sin(t * 13.0 + a * 7.0)
+        let radius = f32(emitter.center_radius.w) * 0.001
+        let p = vec3f(0.0)
+        let axis = vec2f(0.0)
+        let width = 0.0
+        let stretch = 0.0
+        if kind < 0.67 {
+            // Winding filaments with a few fast particles peeling away.
+            a += age * (1.9 + 3.4 * v)
+            let radial = vec2f(cos(a), sin(a))
+            let tangent = vec2f(-radial.y, radial.x)
+            let drift = age * age * (0.12 + pow(s, 4.0) * 2.2)
+            let wave = sin(5.0 * a - 3.0 * t)
+            p = vec3f(radial * (radius + drift + 0.08 * wave + 0.24 * (v - 0.5)),
+                      0.18 + 0.55 * (h - 0.5) + 0.22 * wave + drift * 0.8)
+            axis = normalize(tangent + radial * (0.1 + 0.4 * drift))
+            width = 0.006 + 0.009 * h * h
+            stretch = 0.022 + 0.115 * v * v
+        } else {
+            let ash = kind > 0.79
+            let rise = select(4.0, 2.0, ash)
+            p = vec3f(cos(a) * radius * 1.95 + 0.32 * sin(4.0 * age + a),
+                      (v - 0.5) * radius * 2.9 + rise * (age - 0.5), mix(-1.5, 6.5, s))
+            axis = normalize(vec2f(1.28 * cos(4.0 * age + a), rise))
+            width = select(0.009 + 0.009 * h, 0.006, ash)
+            stretch = select(0.017 + 0.05 * v * v, 0.008, ash)
+            power *= select(0.73, 0.115, ash)
+        }
+        let color = mix(vec3f(1.0, 0.092, 0.007), vec3f(1.0, 0.49, 0.084), h * h)
+        if kind > 0.79 { color = vec3f(0.76, 0.64, 0.53) }
+        particles[i] = Particle(
+            vec4f(p + vec3f(emitter.center_radius.xyz) * 0.001, h),
+            vec4f(axis, vec2f(stretch, width) * f32(style.y) * 0.001),
+            vec4f(color, power * (1.5 + 5.0 * h * h) * f32(style.z) * 0.001))
+    }
+}

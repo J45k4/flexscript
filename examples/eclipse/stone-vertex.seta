@@ -1,0 +1,30 @@
+plugin eclipse.stone_vertex v1 {}
+
+shader vertex {
+    input position: vec3f location(0)
+    input uv: vec2f location(2)
+    input kind: u32 location(3)
+    uniform params: vec4i binding(0)
+    output world: vec3f location(0)
+    output style: u32 location(1)
+    output clip_position: vec4f builtin(position)
+
+    fn main() -> void {
+        world = position
+        style = kind
+        let t = f32(params.x) * 0.001
+        if kind == 4u {
+            let wind = pow(max(0.0, 0.75 - world.y), 2.0)
+            world.x += wind * (0.92 + 0.19 * sin(uv.x * 24.0 + t * 4.0) + 0.3 * sin(t * 3.0))
+            world.z += wind * (0.6 + 0.23 * cos(uv.x * 31.0 - t * 3.0))
+            world.y += wind * 0.12 * sin(uv.x * 33.0 + t)
+        }
+        if kind == 1u or (kind == 2u and abs(world.x) > 2.0) {
+            world.x += sign(world.x) * world.y * 0.14
+            world.y += world.z * 0.29 + 0.08 * world.x
+        }
+        let v = world - vec3f(0.0, 2.0, 10.0)
+        let scale = vec2f(0.46 * f32(params.y) / f32(params.z), 0.46)
+        clip_position = vec4f(v.xy / scale, 0.0, -v.z)
+    }
+}

@@ -11,3 +11,5 @@ import "render/sketch.flex";
 import "render/capture.flex";
 import "render/mesh.flex";
 import "render/vr.flex";
+import "render/targets.flex";
+import "render/pipeline.flex";

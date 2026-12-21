@@ -97,7 +97,7 @@ fn tint(value: vec3f, amount: f32) -> vec3f {
   the entry function, including conditionally assigned outputs.
 
 Math builtins include `sin`, `cos`, `acos`, `atan`, `atan2(y, x)`, `abs`, `sign`,
-`sqrt`, `inversesqrt`, `exp`, `floor`, `ceil`, `round`, `fract`, `mod`, `normalize`,
+`sqrt`, `inversesqrt`, `exp`, `log` (natural logarithm), `floor`, `ceil`, `round`, `fract`, `mod`, `normalize`,
 `length`, `distance`, `dot`, `cross`, `reflect`, `transpose`, `min`, `max`, `clamp`,
 `mix`, `step`, `smoothstep`, and `pow`. Floating-point `mod(x, y)` uses
 `x - y * floor(x / y)`. Integer remainder uses `%`.
@@ -111,9 +111,10 @@ as indexing an array with a potentially negative instance ID.
 - `sample(image, uv)` uses implicit LOD in fragment shaders.
   `sample_level(image, uv, lod)` takes an explicit f32 level in any stage.
   `sample_grad(image, uv, dx, dy)` takes explicit gradients. Use `vec2f`
-  coordinates and gradients for 2D textures and `vec3f` for cube maps.
+  coordinates and gradients for 2D textures and `vec3f` for cube maps and 3D textures.
 - `texture_size(image, level)` returns a `vec2i` width and height at the
-  given i32 mip level. Cube map dimensions describe one face.
+  given i32 mip level for 2D textures and cube faces. For a 3D texture the
+  result is a `vec3i` containing width, height and depth.
 - Fragment derivatives `dpdx`, `dpdy`, and `fwidth` accept floats and float
   vectors. Calculate gradients before divergent branches and before wrapping
   atlas coordinates with `fract`. WebGPU validates derivative uniformity.
@@ -122,7 +123,7 @@ as indexing an array with a potentially negative instance ID.
   always samples mip zero and works in divergent control flow and other stages.
   Configure the comparison function and filtering on the host. Linear
   filtering gives hardware 2×2 PCF.
-- Texture parameters in helpers use `texture2d`, `texture_cube`, or
+- Texture parameters in helpers use `texture2d`, `texture3d`, `texture_cube`, or
   `depth_texture`. WGSL receives the corresponding sampler as a second
   parameter. Texture handles cannot be copied to locals, stored in structs
   or returned from functions.
@@ -226,6 +227,7 @@ limits are checked when the host creates its pipeline.
 | `buffer data: TYPE binding(N) read` | Read-only std430 storage block at N | Read-only storage buffer at N |
 | `buffer data: TYPE binding(N) read_write` | Writable std430 storage block at N | Writable storage buffer at N |
 | `texture image binding(N)` | Combined `sampler2D` at texture unit N | `texture_2d<f32>` at N and sampler at N+1 |
+| `texture3d field binding(N)` | Combined `sampler3D` at texture unit N | `texture_3d<f32>` at N and sampler at N+1 |
 | `texture_cube env binding(N)` | Combined `samplerCube` at texture unit N | `texture_cube<f32>` at N and sampler at N+1 |
 | `depth_texture shadow binding(N)` | `sampler2DShadow` at texture unit N | `texture_depth_2d` at N and `sampler_comparison` at N+1 |
 
@@ -302,3 +304,9 @@ does not promise CPU word arithmetic, bit-exact floating point across APIs or
 identical handling of undefined operations. GLSL/WGSL target specifications:
 [GLSL 4.60](https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.4.60.pdf)
 and [WGSL](https://www.w3.org/TR/WGSL/).
+
+## Flexscript pipeline calls
+
+[GPU functions in Flexscript](flex-pipelines.md) describes how to select
+typed vertex, fragment and compute functions directly from a `.flex` program
+and bind their resources through the native renderer.

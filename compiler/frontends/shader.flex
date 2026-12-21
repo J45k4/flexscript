@@ -25,7 +25,7 @@ global sg_structs=0;
 global sg_struct_count=0;
 
 // Types: i32/bool/u32/f32=1..4; float/signed/unsigned vectors=5..13;
-// mat4f=14, void=15, textures=16..18, mat2f/3f=19..20, structs=100+index.
+// mat4f=14, void=15, textures=16..18/21, mat2f/3f=19..20, structs=100+index.
 // Fixed arrays encode count*256+element. Storage buffer references add 32
 // until indexed. Struct records (64 bytes): name, length, fields, count,
 // portable size (0 when it contains bool). Fields (32 bytes): name, length,
@@ -42,17 +42,17 @@ fn sg_type_word(ty) {
     if ty==8 {return "vec2i";}if ty==9 {return "vec3i";}if ty==10 {return "vec4i";}
     if ty==11 {return "vec2u";}if ty==12 {return "vec3u";}if ty==13 {return "vec4u";}
     if ty==14 {return "mat4f";}if ty==15 {return "void";}if ty==19 {return "mat2f";}if ty==20 {return "mat3f";}
-    if ty==16 {return "texture2d";}if ty==17 {return "depth_texture";}if ty==18 {return "texture_cube";}
+    if ty==16 {return "texture2d";}if ty==17 {return "depth_texture";}if ty==18 {return "texture_cube";}if ty==21 {return "texture3d";}
     s_fail("invalid shader type");return "";
 }
 fn sg_type_id() {
-    let i=1;while i<=20 {if s_is(sg_type_word(i)) {return i;}i=i+1;}
+    let i=1;while i<=21 {if s_is(sg_type_word(i)) {return i;}i=i+1;}
     i=sg_find(sg_structs,sg_struct_count,64,ir_source+s_start,s_size);if i>=0 {return 100+i;}return 0;
 }
 fn sg_is_struct(ty) {return ty>=100 && ty<132;}
 fn sg_struct(ty) {return sg_structs+(ty-100)*64;}
 fn sg_is_ref(ty) {return (ty>32 && ty<=48) || (ty>=132 && ty<164);}
-fn sg_texture(ty) {return ty>=16 && ty<=18;}
+fn sg_texture(ty) {return (ty>=16 && ty<=18) || ty==21;}
 fn sg_matrix(ty) {if ty==14 {return 4;}if ty==19 {return 2;}if ty==20 {return 3;}return 0;}
 fn sg_round(value,align) {return (value+align-1)/align*align;}
 fn sg_shareable(ty) {
@@ -88,8 +88,8 @@ fn sg_find(table,count,stride,name,size) {
 fn sg_name() {
     s_name();
     if sg_type_id() || s_is("array") || s_is("break") || s_is("continue") || s_is("discard") ||
-       s_is("shader") || s_is("input") || s_is("output") || s_is("uniform") || s_is("buffer") ||
-       s_is("texture") || s_is("struct") {s_fail("reserved shader name");}
+       s_is("shader") || (!sg_pipeline && (s_is("input") || s_is("output") || s_is("texture"))) ||
+       s_is("uniform") || s_is("buffer") || s_is("struct") {s_fail("reserved shader name");}
     return 0;
 }
 fn sg_node(kind,ty,a,b,c) {
@@ -137,6 +137,7 @@ fn sg_builtin(name,size) {
     if s_equal(name,size,"distance",8) {return 38;}if s_equal(name,size,"transpose",9) {return 39;}
     if s_equal(name,size,"mod",3) {return 40;}if s_equal(name,size,"select",6) {return 41;}
     if s_equal(name,size,"sample_compare_level",20) {return 42;}
+    if s_equal(name,size,"log",3) {return 43;}
     return 0;
 }
 fn sg_arg_type(args,i) {return load64(load64(args+i*8)+8);}
@@ -179,8 +180,8 @@ fn sg_call_type(id,args,count) {
     if count!=expected {s_fail("wrong shader builtin argument count");}
     let ty=sg_arg_type(args,0);let scalar=sg_scalar(ty);
     if id==17 || id==18 || id==24 {
-        if ty!=16 && ty!=18 {s_fail("sample requires a declared texture");}
-        let coord=5;if ty==18 {coord=6;}sg_require(sg_arg_type(args,1),coord);
+        if ty!=16 && ty!=18 && ty!=21 {s_fail("sample requires a declared texture");}
+        let coord=5;if ty==18 || ty==21 {coord=6;}sg_require(sg_arg_type(args,1),coord);
         if id==18 {sg_require(sg_arg_type(args,2),4);}
         else if id==24 {sg_require(sg_arg_type(args,2),coord);sg_require(sg_arg_type(args,3),coord);}
         else if sg_stage!=2 {s_fail("implicit texture sampling requires fragment stage; use sample_level");}
@@ -188,7 +189,7 @@ fn sg_call_type(id,args,count) {
     }
     if id==25 {
         if !sg_texture(ty) {s_fail("texture_size requires a texture");}
-        sg_require(sg_arg_type(args,1),1);return 8;
+        sg_require(sg_arg_type(args,1),1);if ty==21 {return 9;}return 8;
     }
     if id==20 || id==42 {
         if ty!=17 {s_fail("sample_compare requires a declared depth_texture");}
@@ -426,7 +427,7 @@ fn sg_builtin_valid(kind,ty,builtin) {
 fn sg_declaration(kind) {
     if sg_decl_count==128 {s_fail("too many shader interface declarations");}s_next();sg_name();let name=ir_source+s_start;let size=s_size;
     if sg_find(sg_decls,sg_decl_count,64,name,size)>=0 {s_fail("duplicate shader interface name");}
-    s_next();let ty=16;if kind==7 {ty=17;}if kind==8 {ty=18;}
+    s_next();let ty=16;if kind==7 {ty=17;}if kind==8 {ty=18;}if kind==9 {ty=21;}
     if kind<6 {s_expect(58);ty=sg_type();if sg_texture(ty) {s_fail("use a texture declaration");}if ty==15 {s_fail("void shader interface type");}}
     let builtin=0;let slot=0;let unit=0;
     if kind==1 || kind==2 {
@@ -485,7 +486,7 @@ fn sg_signatures() {
     s_expect(123);let functions_started=0;
     while s_token!=125 {
         let kind=0;if s_is("input") {kind=1;}if s_is("output") {kind=2;}if s_is("uniform") {kind=3;}if s_is("buffer") {kind=4;}
-        if s_is("texture") {kind=6;}if s_is("depth_texture") {kind=7;}if s_is("texture_cube") {kind=8;}
+        if s_is("texture") {kind=6;}if s_is("depth_texture") {kind=7;}if s_is("texture_cube") {kind=8;}if s_is("texture3d") {kind=9;}
         if s_is("struct") {if functions_started {s_fail("shader interface declarations must precede functions");}sg_struct_declaration();}
         else if kind {if functions_started {s_fail("shader interface declarations must precede functions");}sg_declaration(kind);}
         else {

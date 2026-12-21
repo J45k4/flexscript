@@ -1,0 +1,21 @@
+plugin fx.bloom v1 {}
+shader fragment {
+    input uv: vec2f location(0)
+    output color: vec4f location(0)
+    uniform level: vec4i binding(0)
+    texture source binding(2) unit(0)
+    fn main() -> void {
+        let dx = vec2f(1.0) / vec2f(texture_size(source, 0))
+        let sum = vec3f(0.0)
+        for j in 0..5 {
+            for i in 0..5 {
+                let x = i32(i) - 2
+                let y = i32(j) - 2
+                let c = sample_level(source, uv + vec2f(f32(x), f32(y)) * dx * 1.35, 0.0).rgb
+                if level.x == 0 { c *= smoothstep(0.45, 1.8, max(c.r, max(c.g, c.b))) }
+                sum += c * f32((3 - abs(x)) * (3 - abs(y))) / 81.0
+            }
+        }
+        color = vec4f(sum, 1.0)
+    }
+}

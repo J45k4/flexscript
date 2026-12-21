@@ -13,6 +13,12 @@ fn render_depth_variant(m,vertex,fragment) {
 fn render_material_state(m,alpha,cull) {
     if !m || !load64(m+8) {return 0;}store64(m+24,alpha!=0);store64(m+32,cull!=0);return 1;
 }
+// Native blend factors for transparent pass 1. Legacy material_state selects straight alpha.
+fn render_material_blend(m,mode) {
+    if !m || !load64(m+8) || mode<0 || mode>3 {return 0;}
+    if mode>1 && render_is_webgpu(load64(m)) {return gui__fail("Extended blending needs native GL");}
+    store64(m+24,mode);return 1;
+}
 fn render_material_depth(m,test,write) {
     if !m || !load64(m+8) {return 0;}store64(m+48,test!=0);store64(m+56,write!=0);return 1;
 }
@@ -37,7 +43,10 @@ fn render_material_bind(m,pass) {
     if load64(m+48) {render_gl(d,"glEnable",0x0b71,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b71,0,0,0,0,0);}
     if load64(m+32) {render_gl(d,"glEnable",0x0b44,0,0,0,0,0);}else {render_gl(d,"glDisable",0x0b44,0,0,0,0,0);}
     if pass==1 && load64(m+24) {
-        render_gl(d,"glEnable",0x0be2,0,0,0,0,0);render_gl(d,"glBlendFunc",0x0302,0x0303,0,0,0,0);render_gl(d,"glDepthMask",0,0,0,0,0,0);
+        let src=0x0302;let dst=0x0303;
+        if load64(m+24)==2 {dst=1;}
+        if load64(m+24)==3 {src=1;}
+        render_gl(d,"glEnable",0x0be2,0,0,0,0,0);render_gl(d,"glBlendFunc",src,dst,0,0,0,0);render_gl(d,"glDepthMask",0,0,0,0,0,0);
     }else {render_gl(d,"glDisable",0x0be2,0,0,0,0,0);render_gl(d,"glDepthMask",load64(m+56),0,0,0,0,0);}return 1;
 }
 fn render_fullscreen(m,pass) {
@@ -162,7 +171,8 @@ fn render_depth_target(d,width,height) {
 }
 // Color + 24-bit depth/stencil FBO target compatible with render_begin and render_target_texture.
 // Layout: device, texture, fbo, width, height, depth_rb, owns_texture.
-fn render__make_color_fbo(d,width,height,owns_tex) {
+fn render__make_color_fbo(d,width,height,format) {
+    let owns_tex=format!=0;
     if width<1 || height<1 || width>8192 || height>8192 || !render_live(d) {return gui__fail("Invalid color target dimensions");}
     let p=load64(d+24);let tex=0;
     if owns_tex {
@@ -170,7 +180,7 @@ fn render__make_color_fbo(d,width,height,owns_tex) {
         tex=render_track(d,4,gui__u32(p));if !tex {return 0;}
         render_gl(d,"glGetIntegerv",0x8069,p,0,0,0,0);let prev=gui__u32(p);
         render_gl(d,"glBindTexture",0x0de1,tex,0,0,0,0);
-        render_gl(d,"glTexStorage2D",0x0de1,1,0x8058,width,height,0);
+        render_gl(d,"glTexStorage2D",0x0de1,1,format,width,height,0);
         render_gl(d,"glTexParameteri",0x0de1,0x2801,0x2601,0,0,0);
         render_gl(d,"glTexParameteri",0x0de1,0x2800,0x2601,0,0,0);
         render_gl(d,"glTexParameteri",0x0de1,0x2802,0x812f,0,0,0);
@@ -201,7 +211,7 @@ fn render__make_color_fbo(d,width,height,owns_tex) {
     return t;
 }
 fn render_color_target(d,width,height) {
-    return render__make_color_fbo(d,width,height,1);
+    return render__make_color_fbo(d,width,height,0x8058);
 }
 fn render_external_fbo(d,width,height) {
     return render__make_color_fbo(d,width,height,0);

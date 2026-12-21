@@ -1,0 +1,52 @@
+plugin fx.sprites_vertex v1 {}
+shader vertex {
+    struct SpriteView {
+        vp: mat4f
+        origin_atlas: vec4i
+        grid_clip: vec4i
+    }
+    uniform view: SpriteView binding(4)
+    input vertex: u32 builtin(vertex_index)
+    // Each attribute holds two little-endian FXPA words. Read their low halves.
+    input xy: vec4i location(0)
+    input z_size: vec4i location(1)
+    input rgb_alpha: vec4i location(2)
+    input angle_frame: vec4i location(3)
+    input age_vx: vec4i location(4)
+    input vy_vz: vec4i location(5)
+    input facing_blend: vec4i location(6)
+    output position: vec4f builtin(position)
+    output uv: vec2f location(0)
+    output atlas_uv: vec2f location(1)
+    output tint: vec4u location(2)
+    output blend_mode: i32 location(3)
+    output distance_z: u32 location(4)
+
+    fn main() -> void {
+        let world = (vec3f(vec3i(xy.x, xy.z, z_size.x)) + vec3f(view.origin_atlas.xyz)) * 0.001
+        let vp = view.vp
+        let clip = vp * vec4f(world, 1.0)
+        distance_z = bitcast_u32(clip.w)
+        let scale = vec2f(length(vec3f(vp[0].x, vp[1].x, vp[2].x)),
+                          length(vec3f(vp[0].y, vp[1].y, vp[2].y)))
+        uv = vec2f(f32(vertex & 1u), f32(vertex >> 1))
+        let offset = (uv - 0.5) * f32(z_size.z) * 0.001
+        let angle = f32(angle_frame.x) * 0.001 * 0.01745329252
+        if facing_blend.x == 1 {
+            let velocity = vec3f(vec3i(age_vx.z, vy_vz.x, vy_vz.z)) * 0.001
+            let speed = (vp * vec4f(velocity, 0.0)).xy / scale
+            if length(speed) > 0.001 { angle += atan2(speed.y, speed.x) }
+            offset.x *= 1.0 + min(6.0, length(speed) * 0.25)
+        }
+        let axis = vec2f(cos(angle), sin(angle))
+        let rotated = axis * offset.x + vec2f(-axis.y, axis.x) * offset.y
+        position = clip + vec4f(rotated * scale, 0.0, 0.0)
+        let rgb = rgb_alpha.x
+        let channels = vec3i((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
+        tint = bitcast_u32(vec4f(vec3f(channels) / 255.0, f32(rgb_alpha.z) * 0.001))
+        blend_mode = facing_blend.z
+        let grid = view.grid_clip.xy
+        let frame = angle_frame.z % (grid.x * grid.y)
+        atlas_uv = (vec2f(vec2i(frame % grid.x, frame / grid.x)) + uv) / vec2f(grid)
+    }
+}

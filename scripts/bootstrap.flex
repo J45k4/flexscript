@@ -107,6 +107,14 @@ fn bs_strip(source) {
 }
 fn main(argc,argv) {
     h_environment(argc,argv);
+    // Let local applications build the same compiler from a published
+    // release without running the release qualification suite. This mode
+    // emits source only. The normal bootstrap below still checks all stages.
+    let emit=b_option(argc,argv,"--emit-core-source",0);
+    if emit {
+        h_save(emit,bs_strip(b_flatten(1)));
+        return 0;
+    }
     let seed=b_option(argc,argv,"--compiler",0);
     h_assert(seed,"bootstrap requires --compiler PATH to an existing Flexscript compiler; use the published 0.0.1 compiler to reproduce the original bootstrap path");
     let out=h_absolute(b_option(argc,argv,"--out-dir","build"));

@@ -1,0 +1,106 @@
+plugin fx.composite v1 {}
+shader fragment {
+    struct Settings {
+        exposure: i32
+        bloom: i32
+        focus: i32
+        aperture: i32
+        ao: i32
+        fog: i32
+        distortion: i32
+        shutter: i32
+        motionX: i32
+        motionY: i32
+        nearMM: i32
+        rangeMM: i32
+        tanHalf: i32
+        reflections: i32
+        saturation: i32
+        fringe: i32
+    }
+    input uv: vec2f location(0)
+    input pixel: vec4f builtin(position)
+    output color: vec4f location(0)
+    uniform settings: Settings binding(0)
+    texture source binding(2) unit(0)
+    texture depthMap binding(4) unit(1)
+    texture glow0 binding(6) unit(2)
+    texture glow1 binding(8) unit(3)
+    texture glow2 binding(10) unit(4)
+    texture glow3 binding(12) unit(5)
+
+    fn depthAt(p: vec2f) -> f32 {
+        let z = sample_level(depthMap, p, 0.0).r
+        if settings.nearMM == 0 { return z }
+        let ratio = f32(settings.nearMM) / f32(settings.rangeMM)
+        return ratio / mix(1.0, ratio, z)
+    }
+
+    // Reject hits beyond the depth thickness or image edge.
+    fn reflectedLight(p: vec2f, z: f32, px: vec2f) -> vec3f {
+        let scale = vec2f(px.y / px.x, 1.0) * f32(settings.tanHalf) * 0.001
+        let surface = vec3f((2.0 * p - 1.0) * scale, -1.0) * z
+        let n = normalize(cross(dpdx(surface), dpdy(surface)))
+        let ray = reflect(normalize(surface), n)
+        for i in 1..33 {
+            let point = surface + ray * z * (0.013 * f32(i) + 0.001 * f32(i * i))
+            if point.z >= 0.0 { break }
+            let st = 0.5 - 0.5 * point.xy / (point.z * scale)
+            let border = max(abs(st.x - 0.5), abs(st.y - 0.5))
+            if border > 0.5 { break }
+            let delta = -point.z - depthAt(st)
+            if delta > 0.0 and delta < 0.03 * z {
+                let fade = 1.0 - smoothstep(0.38, 0.5, border)
+                return sample_level(source, st, 0.0).rgb * fade * pow(max(0.0, 1.0 - abs(dot(n, normalize(surface)))), 2.0)
+            }
+        }
+        return vec3f(0.0)
+    }
+
+    fn film(x: vec3f) -> vec3f {
+        return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0)
+    }
+
+    fn main() -> void {
+        let px = vec2f(1.0) / vec2f(texture_size(source, 0))
+        let q = uv - 0.5
+        let p = uv + q * dot(q, q) * f32(settings.distortion) * 0.001
+        let z = depthAt(p)
+        let c = sample(source, p).rgb
+        if settings.fringe != 0 {
+            let shift = q * px * f32(settings.fringe)
+            c.r = sample_level(source, p + shift, 0.0).r
+            c.b = sample_level(source, p - shift, 0.0).b
+        }
+        if settings.reflections > 0 {
+            c += reflectedLight(p, z, px) * f32(settings.reflections) * 0.001
+        }
+        let blur = min(16.0, abs(z * 1000.0 - f32(settings.focus)) * f32(settings.aperture) * 0.001)
+        if blur > 0.5 or settings.shutter != 0 {
+            for i in 1..17 {
+                let a = f32(i) * 2.39996
+                let offset = vec2f(cos(a), sin(a)) * sqrt(f32(i) / 16.0) * blur
+                offset += vec2f(f32(settings.motionX), f32(settings.motionY)) * (f32(i) / 16.0 - 0.5) * f32(settings.shutter) * 0.001
+                c += sample_level(source, p + offset * px, 0.0).rgb
+            }
+            c /= 17.0
+        }
+        if settings.ao > 0 {
+            let occlusion = 0.0
+            for i in 0..16 {
+                let a = f32(i) * 2.39996
+                let dz = z - depthAt(p + vec2f(cos(a), sin(a)) * px * f32(i + 1))
+                occlusion += smoothstep(0.0003, 0.002, dz) * (1.0 - smoothstep(0.002, 0.012, dz))
+            }
+            c *= 1.0 - clamp(occlusion * f32(settings.ao) / 16000.0, 0.0, 1.0)
+        }
+        c = mix(c, vec3f(0.18, 0.32, 0.4), 1.0 - exp(-z * f32(settings.fog) * 0.001))
+        let b = sample(glow0, p).rgb * 0.19 + sample(glow1, p).rgb * 0.23 + sample(glow2, p).rgb * 0.28 + sample(glow3, p).rgb * 0.30
+        c += b * (f32(settings.bloom) * 0.001)
+        c *= 1.0 - 0.68 * dot(q, q)
+        c = max(vec3f(0.0), mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, f32(settings.saturation) * 0.001))
+        c = pow(film(c * (f32(settings.exposure) * 0.001)), vec3f(1.0 / 2.2))
+        let noise = fract(52.982 * fract(dot(pixel.xy, vec2f(0.06711056, 0.00583715))))
+        color = vec4f(c + (noise - 0.5) / 140.0, 1.0)
+    }
+}

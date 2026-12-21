@@ -1,0 +1,16 @@
+plugin tests.volume v1 {}
+shader fragment {
+    texture3d density binding(0)
+    input point: vec3f location(0)
+    output pixel: vec4f location(0)
+
+    fn lookup(field: texture3d, p: vec3f) -> vec4f {
+        let size: vec3i = texture_size(field, 0)
+        let uvw = p / vec3f(size)
+        return sample_grad(field, uvw, dpdx(uvw), dpdy(uvw))
+    }
+    fn main() -> void {
+        let v = lookup(density, point) + sample(density, point)
+        pixel = log(v + sample_level(density, point, 0.0) + vec4f(1.0))
+    }
+}

@@ -1,0 +1,34 @@
+plugin fx.sprites_fragment v1 {}
+shader fragment {
+    struct SpriteView {
+        vp: mat4f
+        origin_atlas: vec4i
+        grid_clip: vec4i
+    }
+    uniform view: SpriteView binding(4)
+    texture depth_map binding(0)
+    texture atlas binding(2) unit(1)
+    input position: vec4f builtin(position)
+    input uv: vec2f location(0)
+    input atlas_uv: vec2f location(1)
+    input tint: vec4u location(2)
+    input blend_mode: i32 location(3)
+    input distance_z: u32 location(4)
+    output color: vec4f location(0)
+
+    fn main() -> void {
+        let z = sample_level(depth_map, position.xy / vec2f(texture_size(depth_map, 0)), 0.0).r
+        let clip = vec2f(view.grid_clip.zw)
+        let gap = clip.x / mix(1.0, clip.x / clip.y, z) - bitcast_f32(distance_z) * 1000.0
+        let sprite = bitcast_f32(tint)
+        if view.origin_atlas.w != 0 {
+            sprite *= sample(atlas, atlas_uv)
+        } else {
+            sprite.a *= pow(max(0.0, 1.0 - 4.0 * dot(uv - 0.5, uv - 0.5)), 2.0)
+        }
+        if gap <= 0.0 { discard }
+        if blend_mode >= 2 { sprite.a *= smoothstep(0.0, 180.0, gap) }
+        let additive = (blend_mode & 1) != 0
+        color = vec4f(sprite.rgb * sprite.a * select(1.0, 3.0, additive), select(sprite.a, 0.0, additive))
+    }
+}

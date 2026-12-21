@@ -31,7 +31,22 @@ global s_file_index=0;
 global s_file_count=0;
 global s_order=0;
 global s_order_count=0;
-fn s_fail(message) {return ir_error(message,s_start);}
+// Optional source spans for typed functions embedded in Flexscript.
+global sg_pipeline=0;
+global sg_spans=0;
+global sg_span_count=0;
+fn s_fail(message) {
+    let i=0;
+    while i<sg_span_count {
+        let span=sg_spans+i*48;
+        if s_start>=load64(span) && s_start<load64(span+8) {
+            ir_source=load64(span+16);ir_source_size=load64(span+24);ir_path=load64(span+32);
+            return ir_error(message,load64(span+40)+s_start-load64(span));
+        }
+        i=i+1;
+    }
+    return ir_error(message,s_start);
+}
 fn s_letter(c) {return (c>=65 && c<=90) || (c>=97 && c<=122) || c==95;}
 fn s_digit(c) {return c>=48 && c<=57;}
 fn s_equal(a,n,b,k) {if n!=k {return 0;}let i=0;while i<n {if load8(a+i)!=load8(b+i) {return 0;}i=i+1;}return 1;}
@@ -72,6 +87,8 @@ fn s_next() {
         s_token=c;let d=0;if s_pos<ir_source_size {d=load8(ir_source+s_pos);}
         if c==61 && d==61 {s_token=259;}else if c==33 && d==61 {s_token=260;}
         else if c==60 && d==61 {s_token=261;}else if c==62 && d==61 {s_token=262;}
+        else if sg_pipeline && c==38 && d==38 {s_token=263;}
+        else if sg_pipeline && c==124 && d==124 {s_token=264;}
         else if c==60 && d==60 {s_token=265;}else if c==62 && d==62 {s_token=266;}
         else if c==45 && d==62 {s_token=270;}else if c==46 && d==46 {s_token=271;}
         else if c==43 && d==61 {s_token=272;}else if c==45 && d==61 {s_token=273;}

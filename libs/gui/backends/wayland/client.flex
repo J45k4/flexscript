@@ -84,10 +84,20 @@ fn wl_sync(c){
     store64(c+152,0);let callback=wl_req(c,load64(c+8),0,ffi_symbol(load64(c),"wl_callback_interface"),wl_args(c,0,0,0,0,0,0),0);if !wl_watch(c,callback,13,0){return 0;}
     let until=wl_now(c)+3000;while !load64(c+152) && !load64(c+112) && wl_now(c)<until{wl_client_wait(c,20);}if !load64(c+152){return wl_fail(c,"Wayland handshake timed out");}return 1;
 }
-fn wl_client_close(c){
-    if !c{return 0;}let m=load64(c+200);while m{let next=load64(m+24);if load64(m){wl_call(c,"wl_proxy_destroy",load64(m),0,0,0,0,0);}syscall(11,m,40,0,0,0,0);m=next;}
-    if load64(c+8){wl_call(c,"wl_display_disconnect",load64(c+8),0,0,0,0,0);}
+// A presenter on a borrowed display also owns these two lists. It must not
+// disconnect the host's display or close the host's protocol metadata.
+fn wl_client_free_listeners(c){
+    let m=load64(c+200);while m{let next=load64(m+24);if load64(m){wl_call(c,"wl_proxy_destroy",load64(m),0,0,0,0,0);}syscall(11,m,40,0,0,0,0);m=next;}
+    store64(c+200,0);return 0;
+}
+fn wl_client_free_buffers(c){
     let b=load64(c+160);while b{let next=load64(b+48);if load64(b+8){syscall(11,load64(b+8),load64(b+16),0,0,0,0);}syscall(11,b,56,0,0,0,0);b=next;}
+    store64(c+160,0);store64(c+216,0);return 0;
+}
+fn wl_client_close(c){
+    if !c{return 0;}wl_client_free_listeners(c);
+    if load64(c+8){wl_call(c,"wl_display_disconnect",load64(c+8),0,0,0,0,0);}
+    wl_client_free_buffers(c);
     wpd_close(c);wt_close(c);ws_close(c);wp_protocol_close();if load64(c){ffi_close(load64(c));}syscall(11,c,512,0,0,0,0);return 0;
 }
 fn wl_client_open(socket_name,title,width,height){return wl_client_open_with(socket_name,title,width,height,0,0);}
@@ -124,7 +134,10 @@ fn wl_client_buffer(c){
     let pixels=syscall(9,0,bytes,3,1,fd,0);if pixels<0{syscall(3,fd,0,0,0,0,0);return wl_fail(c,"Cannot map Wayland shared memory");}
     store64(free+8,pixels);store64(free+16,bytes);store64(free+24,width);store64(free+32,height);
     let pool=wl_req(c,load64(c+32),0,ffi_symbol(load64(c),"wl_shm_pool_interface"),wl_args(c,0,fd,bytes,0,0,0),0);syscall(3,fd,0,0,0,0,0);
-    let buffer=wl_req(c,pool,0,ffi_symbol(load64(c),"wl_buffer_interface"),wl_args(c,0,0,width,height,width*4,0),0);store64(free,buffer);wl_watch(c,buffer,7,free);wl_req(c,pool,1,0,0,1);return free;
+    if !pool{return wl_fail(c,"Cannot create Wayland shared memory pool");}
+    let buffer=wl_req(c,pool,0,ffi_symbol(load64(c),"wl_buffer_interface"),wl_args(c,0,0,width,height,width*4,0),0);
+    wl_req(c,pool,1,0,0,1);
+    if !wl_watch(c,buffer,7,free){return 0;}store64(free,buffer);return free;
 }
 fn wl_client_present_shm(c,color){
     if !c || !wt_ready(c) || load64(c+168){return 0;}let buffer=wl_client_buffer(c);if !buffer{return 0;}

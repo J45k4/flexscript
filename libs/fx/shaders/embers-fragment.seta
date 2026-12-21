@@ -1,0 +1,31 @@
+plugin fx.embers_fragment v1 {}
+shader fragment {
+    struct EmberView {
+        camera: vec4i
+        resolution_depth: vec4i
+        clip: vec2i
+        vp: mat4f
+    }
+    uniform view: EmberView binding(0)
+    texture linear_depth binding(3)
+    input position: vec4f builtin(position)
+    input uv: vec2f location(0)
+    input radiance: vec4u location(1)
+    input distance_z: u32 location(2)
+    output color: vec4f location(0)
+
+    fn main() -> void {
+        let z = sample_level(linear_depth, position.xy / vec2f(texture_size(linear_depth, 0)), 0.0).r
+        let scene = z * f32(view.resolution_depth.z)
+        if view.clip.x > 0 {
+            scene = f32(view.clip.x) / mix(1.0, f32(view.clip.x) / f32(view.clip.y), z)
+        }
+        let gap = scene - bitcast_f32(distance_z) * 1000.0
+        let fade = smoothstep(0.0, f32(view.resolution_depth.w), gap)
+        let r2 = dot(uv, uv)
+        let glow = exp(-4.0 * r2) * max(0.0, 1.0 - r2)
+        let core = vec3f(0.38, 0.27, 0.11) * exp(-17.0 * r2)
+        let light = bitcast_f32(radiance)
+        color = vec4f((light.rgb * glow + core) * light.a * fade, 0.0)
+    }
+}

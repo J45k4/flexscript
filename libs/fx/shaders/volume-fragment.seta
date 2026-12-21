@@ -1,0 +1,47 @@
+plugin fx.volume v1 {}
+shader fragment {
+    struct Volume {
+        camera: mat4f
+        centerRadius: vec4i
+        projection: vec4i
+        clock: vec4i
+    }
+    input uv: vec2f location(0)
+    input pixel: vec4f builtin(position)
+    output color: vec4f location(0)
+    uniform volume: Volume binding(0)
+    texture depthMap binding(2) unit(0)
+    texture3d field binding(4) unit(1)
+
+    fn main() -> void {
+        let res = vec2f(texture_size(depthMap, 0))
+        let slope = (uv * 2.0 - 1.0) * f32(volume.projection.z) * 0.001 * vec2f(res.x / res.y, 1.0)
+        let dir = mat3f(volume.camera) * vec3f(slope, -1.0)
+        let origin = volume.camera[3].xyz - vec3f(volume.centerRadius.xyz) * 0.001
+        let z = sample(depthMap, uv).r
+        let near = f32(volume.projection.x)
+        let far = f32(volume.projection.y)
+        let limit = z * far * 0.001
+        if near > 0.0 { limit = 0.001 * near / mix(1.0, near / far, z) }
+        let radius = f32(volume.centerRadius.w) * 0.001
+        let mid = -dot(origin, dir) / dot(dir, dir)
+        let start = max(0.0, mid - radius * 1.65)
+        let stop = min(limit, mid + radius * 1.65)
+        let stepLen = max(0.0, stop - start) / 24.0
+        let jitter = fract(52.982 * fract(dot(pixel.xy, vec2f(0.06711056, 0.00583715))))
+        let wind = vec3f(0.09, -0.13, 0.03) * (f32(volume.clock.x) * 0.001)
+        let light = vec3f(0.0)
+        for i in 0..24 {
+            let p = origin + dir * (start + (f32(i) + jitter) * stepLen)
+            let q = p / radius
+            let n = sample_level(field, (q * 5.0 + wind) / 64.0, 0.0).r
+            n += 0.52 * sample_level(field, (q * 12.0 + wind * 2.0) / 64.0, 0.0).r
+            n += 0.25 * sample_level(field, (q * 31.0 + wind * 4.0) / 64.0, 0.0).r
+            let ring = length(vec2f(length(q.xy) - 1.0, q.z))
+            let scatter = exp(-ring * 5.0) * smoothstep(0.72, 1.42, n)
+            let mist = exp(-abs(q.y + 1.0) * 11.0 - abs(q.z) * 2.0) * smoothstep(0.7, 1.48, n)
+            light += vec3f(1.0, 0.212, 0.025) * scatter * 0.48 + vec3f(0.14, 0.37, 0.48) * mist * 0.18
+        }
+        color = vec4f(light * stepLen * f32(volume.projection.w) * 0.001, 1.0)
+    }
+}

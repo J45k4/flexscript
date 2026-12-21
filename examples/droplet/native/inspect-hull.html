@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hull section</title>
+<style>
+body{margin:0;font:14px system-ui;color:var(--foreground,#dadce1)}
+main{max-width:950px;margin:auto}
+section{background:#0b111a;padding:16px;border-radius:var(--radius,10px);color:#e7edf4}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+b{color:#ffcb86}small{color:#9edbde}output{font-variant-numeric:tabular-nums}
+canvas{display:block;width:100%;aspect-ratio:2}
+input{width:100%;accent-color:#ffbf74;margin:12px 0}
+button{color:inherit;background:#253143;border:0;border-radius:6px;padding:7px 12px;cursor:pointer}
+</style>
+<main><section>
+<header><strong>Hull cross-section</strong><output id="time"></output></header>
+<canvas id="view" width="1440" height="720" aria-label="Equatorial slice of the hull and surviving braces"></canvas>
+<footer><span><b>●</b> Armor &nbsp; <small>●</small> Inner shell</span><output id="count"></output></footer>
+<input aria-label="Time after impact" id="tick" type="range" min="0" max="390" value="28">
+<footer><button id="reset">Reset</button><button id="play">Play at ¼ speed</button></footer>
+</section></main>
+<script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id), ctx=el("view").getContext("2d"), tick=el("tick");
+function draw(){
+ const n=Number(tick.value), frame=data.frames[n], scale=307/(1380+n*18);
+ el("time").textContent=n*10+" ms after impact";
+ el("count").textContent=data.failures[n].toLocaleString("en-US")+" of 14,640 links broken";
+ const x=i=>720+frame[2*i]*scale, y=i=>360-frame[2*i+1]*scale;
+ ctx.clearRect(0,0,1440,720);
+ ctx.strokeStyle="#263241";ctx.lineWidth=2;ctx.beginPath();ctx.arc(720,360,1240*scale,0,2*Math.PI);ctx.stroke();
+ ctx.fillStyle="#a5afbe";ctx.font="40px system-ui";ctx.fillText("Impact →",16,355);
+ for(const [a,b,t] of data.edges){
+   if(t>=0 && t<=n*10)continue;
+   ctx.strokeStyle=a<data.outer && b<data.outer?"#b88e62":"#48727e";
+   ctx.beginPath();ctx.moveTo(x(a),y(a));ctx.lineTo(x(b),y(b));ctx.stroke();
+ }
+ for(let i=0;i<frame.length/2;i++){
+   ctx.fillStyle=i<data.outer?"#ffcb86":"#9edbde";ctx.beginPath();ctx.arc(x(i),y(i),5,0,2*Math.PI);ctx.fill();
+ }
+}
+let timer;
+function stop(){clearInterval(timer);timer=null;el("play").textContent="Play at ¼ speed"}
+tick.oninput=()=>{stop();draw()};
+el("reset").onclick=()=>{stop();tick.value=0;draw()};
+el("play").onclick=()=>{
+ if(timer){stop();return}
+ if(+tick.value>=390)tick.value=0;
+ el("play").textContent="Pause";
+ timer=setInterval(()=>{tick.value=Number(tick.value)+1;draw();if(+tick.value>=390)stop()},40)
+};
+draw();
+</script></html>

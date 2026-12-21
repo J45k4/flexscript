@@ -1,0 +1,11 @@
+plugin fx.screen v1 {}
+shader vertex {
+    input index: u32 builtin(vertex_index)
+    output position: vec4f builtin(position)
+    output uv: vec2f location(0)
+    fn main() -> void {
+        let st = vec2f(f32((index << 1u) & 2u), f32(index & 2u))
+        uv = st
+        position = vec4f(st * 2.0 - 1.0, 0.0, 1.0)
+    }
+}

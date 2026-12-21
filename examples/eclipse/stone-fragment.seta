@@ -1,0 +1,46 @@
+plugin eclipse.stone_fragment v1 {}
+
+shader fragment {
+    input world: vec3f location(0)
+    input style: u32 location(1)
+    output color: vec4f location(0)
+    output depth: f32 builtin(frag_depth)
+
+    fn noise(p: vec2f) -> f32 {
+        let a = fract(p.xyx * vec3f(0.1031, 0.103, 0.0973))
+        a += dot(a, a.yzx + 33.33)
+        return fract((a.x + a.y) * a.z)
+    }
+
+    fn main() -> void {
+        let n = normalize(cross(dpdx(world), dpdy(world)))
+        let v = normalize(vec3f(0.0, 2.0, 10.0) - world)
+        let rock = vec2f(world.x + world.z, world.y + world.z)
+        let grain = 0.31 + 0.23 * noise(floor(rock * 160.0)) + 0.18 * noise(floor(rock * 41.0))
+        let spec = pow(1.0 - abs(dot(n, v)), 4.0)
+        let c = vec3f(0.007, 0.012, 0.021) * (0.5 + grain)
+        let gold = vec3f(1.0, 0.28, 0.046)
+        if style == 0u {
+            let st = abs(fract((world.xz - vec2f(0.0, 2.1)) / vec2f(0.41, 0.357) + 0.5) - 0.5)
+            let edge = smoothstep(0.43, 0.5, max(st.x, st.y))
+            let highlight = exp(-abs(abs(world.x) - 0.24) * 2.8)
+            c += n.y * gold * (0.015 + 0.25 * spec * grain + edge * 0.18) * highlight
+            c += n.y * vec3f(0.01, 0.023, 0.04) * grain
+            c *= 0.48 + 0.52 * smoothstep(0.03, 0.46, abs(world.x) + 0.05 * abs(world.z - 3.1))
+        }
+        if style == 1u {
+            let seam = abs(fract(world.y * 3.1 + world.x * 0.31) - 0.5)
+            let patina = (0.3 + grain) * (0.52 + 0.48 * smoothstep(0.01, 0.04, seam))
+            c += gold * max(0.0, dot(n, normalize(vec3f(0.0, 3.0, 0.0) - world))) * 0.105 * patina
+            c += vec3f(0.014, 0.059, 0.071) * exp(-abs(world.y) * 4.0)
+            c += gold * 0.23 * exp(-seam * 240.0) * smoothstep(0.42, 0.7, grain)
+            c += vec3f(0.035, 0.12, 0.17) * (1.0 - smoothstep(-5.0, 1.0, world.z))
+        }
+        if style == 2u { c = gold * 3.0 }
+        if style == 3u { c *= 0.23 }
+        if style == 4u { c = vec3f(0.16, 0.003, 0.004) * (0.13 + 0.7 * abs(n.x)) }
+        if style >= 3u { c += gold * spec * 0.85 }
+        color = vec4f(c, 1.0)
+        depth = (10.0 - world.z) * 0.01
+    }
+}

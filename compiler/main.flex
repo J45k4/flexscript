@@ -32,6 +32,7 @@ import "native-link.flex";
 import "native-branches.flex";
 import "native-ir.flex";
 import "extensions.flex";
+import "frontends/pipelines.flex";
 import "transforms.flex";
 import "gpu-codeobject.flex";
 import "proof-verify.flex";
@@ -1228,7 +1229,7 @@ fn skip_function() {
     return 0;
 }
 
-fn compile_modules() {pf_prepare();return compile_module_range(0);}
+fn compile_modules() {if !pf_ready && !frontend_language {pl_prepare();}pf_prepare();return compile_module_range(0);}
 fn compile_module_range(first) {
     if first==0 {lowering_count=0;}
     let prior=function_count;function_count=0;

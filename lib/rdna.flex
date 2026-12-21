@@ -49,3 +49,12 @@ fn gpu_rdna_rope_f32(index,step) {return gpu_host_only();}
 // Kinds 2/3/4/5/6/28; u32 indices; matrix widths are multiples of 256,
 // RMS rows are 128 or 2048 wide. Caller validates shapes before dispatch.
 fn gpu_rdna_stage(step) {return gpu_host_only();}
+
+// GFX1201, two-sided ray against one immutable 64-byte aligned GPU leaf.
+// RADV BVH4 triangle type 0 layout (bvh_defines.h and encode.h):
+// 9 tightly packed F32 vertex coordinates (Ax,Ay,Az,Bx,By,Bz,Cx,Cy,Cz),
+// six zero u32s, then u32 9 at byte 60. Node is the unshifted byte pointer.
+// All other arguments and the result are F32 bits in the low word. Distance
+// uses approximate reciprocal. Accept only positive t below tmax and above
+// your ray epsilon. Miss values are unspecified outside that interval.
+fn gpu_rdna_triangle_t(node,tmax,ox,oy,oz,dx,dy,dz) {return gpu_host_only();}

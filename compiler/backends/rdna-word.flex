@@ -233,10 +233,37 @@ fn rw_scope_cache(op,scope) {emit32(op);emit32(scope);emit32(0);return 0;}
 fn rw_system_cache(op) {return rw_scope_cache(op,0x000c0000);}
 fn rw_system_release() {rw_system_cache(0xee0b007c);emit32(0xbfc10000);return 0;}
 fn rw_system_acquire() {emit32(0xbfc00000);rw_system_cache(0xee0ac07c);return 0;}
+// GFX12 IMAGE_BVH64_INTERSECT_RAY in legacy BVH4 mode. Match RADV
+// radv_nir_rt_common.c create_bvh_descriptor and build_addr_to_node.
+// s0:3 are dead after copying the entry arguments into VGPRs.
+fn rw_triangle_t(to,first) {
+    rw_wait();
+    let t=rw_temp;
+    // 48-bit byte VA -> 42-bit block number and triangle type 0.
+    rw_vop3(0xd73d0000,t,131,256+first,0);
+    rw_vop(0x36000000,t+1,255,t+1);emit32(0x1fff);
+    let i=0;
+    while i<7 {rw_mov32(t+2+i,256+first+2+i*2);i=i+1;}
+    i=0;
+    while i<3 {rw_vop(0x7e005400,t+9+i,256+t+6+i,0);i=i+1;}
+    // Zero base, sorted boxes, 2^42 blocks, pointer flags and IJ return.
+    rd_sop(0xbe800000,0,128,0);
+    rd_sop(0xbe800000,1,255,0);emit32(0x80000000);
+    rd_sop(0xbe800000,2,193,0);
+    rd_sop(0xbe800000,3,255,0);emit32(0x818003ff);
+    // NSA groups: node64, tmax, origin.xyz, direction.xyz, inverse.xyz.
+    emit32(0xd3c68010);emit32((t+12)|((t+9)<<24));
+    emit32(t|((t+2)<<8)|((t+3)<<16)|((t+6)<<24));
+    emit32(0xbfc30000); // s_wait_bvhcnt 0
+    rw_vop(0x7e005400,t+13,256+t+13,0);emit32(0xbf800004);
+    rw_vop(0x10000000,to,256+t+12,t+13);
+    rw_zero_high(to);return 0;
+}
 fn rw_intrinsic(kind,to,first) {
     // Float arithmetic touches only its low word, and exposes zeroed upper
     // words. Other primitives can write raw registers or change EXEC.
     if !((kind>=1 && kind<=14) || kind==17 || kind==18 || kind==28 || (kind>=30 && kind<=35) || (kind>=53 && kind<=65) || kind==69) {rw_forget_zeros();}
+    if kind==99 {return rw_triangle_t(to,first);}
     if kind==98 {return rr_stage(to,first);}
     if kind==97 {return rr_rope(to,first);}
     if kind==96 {return rr_element(to,first);}
@@ -358,6 +385,7 @@ fn rw_scratch(index) {
             if !kind {size=p_arity(op,arg)*2;}
             else if kind==70 {size=20;}
             else if kind==94 {size=16;}
+            else if kind==99 {size=16;}
             else if kind==98 {size=32;}
             else if kind==96 || kind==97 {size=8;}
             else if kind==87 || kind==91 || kind==92 || kind==93 || kind==95 {size=24;}

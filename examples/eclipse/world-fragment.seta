@@ -1,0 +1,166 @@
+plugin eclipse.world_fragment v1 {}
+
+shader fragment {
+    input position: vec4f builtin(position)
+    uniform params: vec4i binding(0)
+    output color: vec4f location(0)
+    output depth: f32 builtin(frag_depth)
+
+    fn fire() -> vec3f { return vec3f(1.0, 0.207, 0.024) }
+    fn ice() -> vec3f { return vec3f(0.09, 0.47, 0.68) }
+    fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0) }
+
+    fn hash(p: vec2f) -> f32 {
+        let a = fract(p.xyx * vec3f(0.1031, 0.103, 0.0973))
+        a += dot(a, a.yzx + 33.33)
+        return fract((a.x + a.y) * a.z)
+    }
+
+    fn noise(p: vec2f) -> f32 {
+        let i = floor(p)
+        let f = fract(p)
+        f = f * f * (3.0 - 2.0 * f)
+        let low = mix(hash(i), hash(i + vec2f(1.0, 0.0)), f.x)
+        let high = mix(hash(i + vec2f(0.0, 1.0)), hash(i + 1.0), f.x)
+        return mix(low, high, f.y)
+    }
+
+    fn rot(a: f32) -> mat2f {
+        let c = cos(a)
+        let s = sin(a)
+        return mat2f(c, s, -s, c)
+    }
+
+    fn fbm(p: vec2f) -> f32 {
+        let f = 0.0
+        let w = 0.52
+        for i in 0..6 {
+            f += w * noise(p)
+            p = rot(0.47) * p * 2.08 + 15.2
+            w *= 0.49
+        }
+        return f
+    }
+
+    fn stars(p: vec2f) -> vec3f {
+        let c = vec3f(0.0)
+        for i in 0..3 {
+            let s = p * (110.0 + f32(i) * 105.0)
+            let h = hash(floor(s))
+            let d = length(fract(s) - 0.5)
+            c += mix(ice(), vec3f(1.0, 0.74, 0.5), h) * smoothstep(0.962, 1.0, h) * exp(-d * d * 135.0) * (1.8 - f32(i) * 0.6)
+        }
+        return c
+    }
+
+    fn sky(u: vec2f, t: f32) -> vec3f {
+        let p = u * vec2f(4.0, 7.0) + vec2f(t * 0.026, 3.0)
+        let n = fbm(p + fbm(p * 1.6))
+        let c = mix(vec3f(0.006, 0.012, 0.038), vec3f(0.11, 0.41, 0.54), sat(1.0 - u.y * 2.1))
+        c *= 0.23 + 1.6 * n * n
+        c += ice() * pow(sat(1.0 - abs(u.y - 0.28 - u.x * 0.18 + (0.5 - n) * 0.44)), 12.0) * n * 0.55
+        c += stars(u) * smoothstep(0.05, 0.4, u.y) * (1.0 - n)
+        return c
+    }
+
+    // Fractured basalt ridges separated by mist. The fourth component holds depth.
+    fn cliffs(u: vec2f, t: f32) -> vec4f {
+        let c = sky(u, t)
+        let z = 97.0
+        for i in 0..7 {
+            let k = f32(i)
+            let x = u.x * 4.0 + k * 13.9
+            let side = abs(u.x + 0.045 * sin(k * 9.0))
+            let a = fbm(vec2f(x * 2.0, k))
+            let top = -0.02 - k * 0.029 + side * (0.56 + 0.07 * k) + 0.33 * (a - 0.5) + 0.045 * noise(vec2f(x * 51.0, k))
+            top -= 0.43 * (1.0 - smoothstep(0.09, 0.28 + k * 0.055, side))
+            let y = top - u.y
+            if y > 0.0 {
+                z = 75.0 - k * 10.0
+                let strata = fbm(vec2f(x * 9.0 + u.y * 3.0, u.y * 5.0))
+                let crag = fbm(vec2f(x * 35.0, u.y * 27.0))
+                let rim = pow(sat(strata * 1.4 - 0.18), 3.0) * (0.25 + crag)
+                let basalt = vec3f(0.003, 0.006, 0.011) + ice() * (rim * 0.21 + 0.21 * exp(-y * 30.0) * crag)
+                basalt += fire() * rim * 0.085 * exp(-abs(u.x) * 3.0)
+                let mist = 0.52 * exp(-k * 0.53) + 0.22 * exp(-abs(u.y + 0.04) * 15.0)
+                c = basalt + vec3f(0.16, 0.45, 0.58) * mist
+            }
+        }
+        return vec4f(c, z)
+    }
+
+    fn gate(p: vec2f, bg: vec3f, t: f32) -> vec3f {
+        let r = length(p)
+        let a = atan2(p.y, p.x)
+        let unit = p / max(0.0001, r)
+        let spin = rot(-t * 0.14 + 1.7 * log(r + 0.1)) * p
+        let spiral = fbm(spin * 4.0 + fbm(spin * 8.0))
+        let void_sky = vec3f(0.002, 0.003, 0.012) + stars(spin * 0.35) * 0.8
+        void_sky += mix(vec3f(0.024, 0.095, 0.23), vec3f(0.56, 0.092, 0.03), r) * pow(spiral, 3.0) * 1.5
+        let warp = fbm(unit * 5.0 - t * 0.15 + vec2f(r * 4.0))
+        let d = r - 1.0 + 0.037 * (warp - 0.5)
+        let c = mix(void_sky, bg, smoothstep(-0.012, 0.012, d))
+        let flame = fbm(rot(t * 0.25 - r * 3.0) * unit * 9.0 + r * 7.0 + warp * 2.0)
+        c += fire() * exp(-abs(d) * 6.0) * (0.25 + flame * flame * 2.0)
+        c += vec3f(1.0, 0.075, 0.008) * exp(-abs(d) * 17.0) * pow(flame * 1.8, 4.0)
+        for i in 0..11 {
+            let f = f32(i)
+            let phase = a * (3.0 + mod(f, 4.0)) - t * (0.6 + f * 0.08) + f * 4.0
+            let line = d + (0.018 + f * 0.007) * sin(phase) + 0.014 * sin(a * 13.0 + f + t) + 0.009 * (warp - 0.5)
+            let b = pow(0.5 + 0.5 * cos(a * (2.0 + mod(f, 3.0)) + f * 4.0 - t), 3.0)
+            c += vec3f(1.0, 0.28 + 0.17 * b, 0.045) * (0.07 + 3.0 * b) * exp(-abs(line) * 370.0)
+        }
+        c += vec3f(1.0, 0.52, 0.13) * 9.0 * exp(-abs(d) * 260.0)
+        let hot = exp(-length((p - vec2f(-0.82, 0.58)) * vec2f(2.0, 3.0)) * 5.0)
+        c += fire() * hot * 7.0
+
+        // Gravitational lens and incandescent accretion plane.
+        let v = rot(-0.22) * p
+        let disc = abs(v.y + 0.046 / sqrt(0.024 + v.x * v.x) - 0.105)
+        let band = abs(v.y + 0.025 * sin(v.x * 8.0 + t * 0.4))
+        let arc = abs(length(v * vec2f(1.0, 1.18)) - 0.352)
+        let light = exp(-min(band, disc) * 56.0) * (1.0 - smoothstep(0.18, 0.96, r))
+        light += exp(-arc * 72.0) * 1.3
+        c += vec3f(1.0, 0.38, 0.13) * light * (0.3 + spiral * spiral * 5.0)
+        c *= smoothstep(0.285, 0.35, r)
+        c += fire() * 0.38 * exp(-abs(r - 0.315) * 120.0)
+        return c
+    }
+
+    fn waves(s: vec2f, t: f32) -> f32 {
+        s *= vec2f(2.5, 13.0)
+        return noise(s + vec2f(0.0, t * 1.3)) + 0.48 * noise(s * 2.4 - t) + 0.18 * noise(s * 6.0 + t)
+    }
+
+    fn main() -> void {
+        let t = f32(params.x) * 0.001
+        let u = (2.0 * position.xy - vec2f(params.yz)) * 0.46 / f32(params.z)
+        let p = (u * 10.0 - vec2f(0.0, 1.0)) / 2.7
+        let z = 97.0
+        let c = vec3f(0.0)
+        let water = u.y < -0.028
+        if water {
+            z = -2.0 / u.y
+            let s = vec2f(u.x * z, 10.0 - z)
+            let w = waves(s, t)
+            let slope = vec2f(waves(s + vec2f(0.036, 0.0), t), waves(s + vec2f(0.0, 0.009), t)) - w
+            let reflected = vec2f(u.x, -u.y) + slope * vec2f(0.13, 0.21)
+            c = cliffs(reflected, t).xyz
+            if z <= 10.0 { c = gate((reflected * 10.0 - vec2f(0.0, 5.0)) / 2.7, c, t) }
+            c *= vec3f(0.34, 0.44, 0.49) * (0.42 + 0.64 * w)
+            c += ice() * 0.036 * w
+            c += fire() * 0.16 * exp(-abs(u.x) * 7.0) * w
+            c = mix(c, vec3f(0.05, 0.13, 0.16), smoothstep(20.0, 90.0, z))
+        } else {
+            let landscape = cliffs(u, t)
+            c = landscape.xyz
+            z = landscape.w
+        }
+        if (water and z > 10.0) or (not water and length(p) < 1.9) {
+            c = gate(p, c, t)
+            if length(p) < 1.04 { z = 10.0 }
+        }
+        color = vec4f(c, 1.0)
+        depth = min(0.999, z * 0.01)
+    }
+}

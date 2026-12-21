@@ -1,0 +1,42 @@
+plugin fx.embers_vertex v1 {}
+shader vertex {
+    struct EmberView {
+        camera: vec4i
+        resolution_depth: vec4i
+        clip: vec2i
+        vp: mat4f
+    }
+    uniform view: EmberView binding(0)
+    input vertex: u32 builtin(vertex_index)
+    input position_heat: vec4f location(0)
+    input axis_size: vec4f location(1)
+    input light: vec4f location(2)
+    output position: vec4f builtin(position)
+    output uv: vec2f location(0)
+    // Integer varyings carry flat values without interpolation.
+    output radiance: vec4u location(1)
+    output distance_z: u32 location(2)
+
+    fn main() -> void {
+        let local = position_heat.xyz - vec3f(view.camera.xyz) * 0.001
+        let z = -local.z
+        let vp = view.vp
+        let clip = vp * vec4f(position_heat.xyz, 1.0)
+        let res = vec2f(view.resolution_depth.xy)
+        let projection = vec2f(res.x / res.y, 1.0) * f32(view.camera.w) * 0.001
+        if view.clip.x > 0 {
+            z = clip.w
+            projection = vec2f(1.0) / vec2f(length(vec3f(vp[0].x, vp[1].x, vp[2].x)),
+                                            length(vec3f(vp[0].y, vp[1].y, vp[2].y)))
+        }
+        let pixel = projection.y * 2.0 * z / res.y
+        let size = max(axis_size.zw, vec2f(0.95 * pixel))
+        uv = vec2f(f32(vertex & 1u), f32(vertex >> 1)) * 2.0 - 1.0
+        let corner = size * uv
+        let offset = axis_size.xy * corner.x + vec2f(-axis_size.y, axis_size.x) * corner.y
+        position = vec4f((local.xy + offset) / projection, 0.0, z)
+        if view.clip.x > 0 { position = clip + vec4f(offset / projection, 0.0, 0.0) }
+        radiance = bitcast_u32(vec4f(light.rgb, light.a * min(1.0, axis_size.w / size.y)))
+        distance_z = bitcast_u32(z)
+    }
+}

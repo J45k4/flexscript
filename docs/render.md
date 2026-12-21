@@ -1,5 +1,24 @@
 # Shared native renderer
 
+## Native RDNA4 scene engine
+
+Use [the RDNA API](../libs/render/path/README.md) for a shared game,
+interactive and offline scene. The [minimal example](../examples/orbit/minimal.flex)
+renders the same world twice with picking, then exports multilayer OpenEXR.
+The [Periapsis guide](../examples/orbit/README.md) covers assets, physics,
+camera animation, color, the editor, replay and distributed rendering.
+[Tidekeeper](../examples/tide/README.md) uses the same engine for SPH water,
+granular contact, silk, refraction and caustics.
+These paths use ordinary Flexscript device functions compiled directly to
+gfx1201 code objects and dispatched over HSA.
+
+Run `examples/orbit/build.sh build/demo minimal` and then `build/demo/minimal`
+for a headless raster PNG, a path-traced PNG and a linear EXR. To integrate
+the renderer into an existing program, use the `kernels` target and import
+[rdna.flex](../libs/render/rdna.flex). The editor and SDL window are optional.
+
+## Context-based application renderer
+
 The renderer accepts caller-owned vertex/fragment shader source and geometry.
 SetaScript shader modules compile through the installed compiler to GLSL,
 GLSL ES or WGSL; the native backend consumes GLSL. Browser adapters can consume
@@ -204,3 +223,8 @@ targets. Device checks exercise actual GL pixels, shadow/no-shadow differences,
 camera movement, invalid draw ranges, shader failure recovery, multiple contexts,
 resource closure and externally owned window generations. `offscreen` may use
 software rendering; use the desktop X11 driver for a physical GPU acceptance run.
+
+## 3D effects
+
+See [Flexscript 3D effects](fx.md) for native HDR and depth attachments,
+particle assets, instanced rendering, post-processing and the Eclipse demo.

@@ -1,0 +1,9 @@
+plugin fx.attachments v1 {}
+shader fragment {
+    output scene: vec4f location(0)
+    output auxiliary: vec4f location(1)
+    fn main() -> void {
+        scene = vec4f(0.0)
+        auxiliary = vec4f(3.0)
+    }
+}
