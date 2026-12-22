@@ -143,6 +143,50 @@ Import `game/fracture.flex` separately. Create a fixed lattice with `fracture_gr
 
 `fracture_damage(cell,amount)` returns true only when an occupied cell is destroyed. After edits, `fracture_solve(grid)` computes remaining support from the bottom layer upward and returns the number of detached cells. The game decides when and how to animate their collapse. The model approximates support for interactive play.
 
+### Make several cells share a support
+
+Use `fracture_member(capacity,strength,warning_ticks)` to give a column or beam one reserve across several cells. Attach each occupied cell once with `fracture_attach(member,cell)`. The member stores references, so keep its grid alive while it is in use. `fracture_member_site(member,i)` returns the cell at zero-based index `i` or zero past the end.
+
+Call `fracture_weaken(member,amount,tick)` once per impact on the member, even if a blast touches several cells. It returns the amount spent. `fracture_reserve_left(member)` reaches zero on the last hit. The cells still carry their load until the release tick. `fracture_deadline(member)` returns that tick, −1 while intact or −2 after release.
+
+Call `fracture_release(member,tick)` on each simulation tick after applying damage. It breaks all attached cells once the deadline arrives and returns the number broken. After releasing all members due on this tick, run `fracture_solve(grid)` or `fracture_solve_shapes(shapes)` to find newly unsupported parts. At level reset, `fracture_rearm(member)` clears the references and restores the reserve. Rebuild the grid and attach the new cells before using it again.
+
+### Cut a hole through a part
+
+Import `game/fracture-volume.flex` for collision and support, or `game/fracture-mesh.flex` to include rendering. Each cell has its own world bounds, so a thin balcony, a tall post and a thick wall can use the same brush. Sweep one stroke through the bounds of every affected cell to cut across joints. This example bores a tapered channel through a slab 240 mm thick.
+
+```flex
+import "game/fracture-mesh.flex";
+fn main() {
+    let g=fracture_grid(1,1,1);
+    let f=fracture_shapes(g,1);
+    let c=fracture_at(g,0,0,0);
+    fracture_set(c,1,20);
+    let b=fracture_brush();
+    fracture_stroke(b,400,320,500,570,-80,500,310,175,35,73);
+    let removed=fracture_cut(f,c,b,0,0,0,1000,240,1000);
+    if removed<=0 {return 1;}
+    let tmp=alloc(64);
+    fracture_prune(f,c,tmp);
+    if fracture_solve_shapes(f) {return 2;}
+    let m=fracture_shape(f,c);
+    let boxes=game_solids(fracture_box_count(m,tmp));
+    if !fracture_solids(boxes,m,tmp,0,0,0,1000,240,1000) {return 3;}
+    let scene=game_scene(fracture_triangles(m));
+    return !fracture_mesh(scene,fracture_mesher(),m,0,0,0,1000,240,1000,1,
+        0x02878a94,0x314b4150,0x319c8a78);
+}
+```
+
+In a game, allocate the field, brush and scratch buffers once and reuse them across hits. The second argument to `fracture_shapes` limits the number of simultaneously damaged cells. Budget eight bytes per grid cell and 128 per reserved slot, plus a 32-byte header. An intact cell has a null shape. The first successful cut gives it an 8 × 8 × 8 occupancy mask. Check cell material separately. A mask with zero remaining volume still occupies a slot until you remove it.
+
+- `fracture_stroke` takes two XYZ positions, start and end radii, roughness from 0 to 50 percent and an integer seed. Equal endpoints make a spherical cut. Use the same seed and world coordinates across adjoining pieces. Bounds must span at least eight units on each axis. `fracture_cut` returns the number of samples removed, zero for a miss or repeated cut, and −1 for invalid bounds, an unrelated cell or a full pool. Errors leave the shape unchanged. `fracture_origin(brush)` points to the centroid of the last successful cut.
+- `fracture_excavate` also removes material above the stroke. Use it for open ground. `fracture_height(mask,x,z)` gives the top surviving height in eighths of the part. `fracture_filled(mask,x,y,z)` samples one position with indices 0–7. `fracture_remaining(mask)` ranges from 0 to 512.
+- `fracture_prune` drops disconnected material within a cell and returns the amount lost. Then `fracture_solve_shapes` propagates support through overlapping face samples. Neighbouring structural cells should have matching face extents. A zero support byte at `cell+3` means the game can detach that piece. Call `fracture_forget(field,cell)` when removing or replacing it. `fracture_reset(field)` clears all detail while preserving the underlying grid.
+- `fracture_solids` appends non-overlapping collision boxes and restores the original count if the list fills up. It and `fracture_box_count` use 64 bytes of scratch. `fracture_mesh` takes the same bounds, a divisor for scene coordinates, then colours for the exterior, exposed interior and chipped rim. Render intact pieces with their original models. `fracture_patch` and `fracture_clipper()` clip convex trim against surviving rectangles on a face.
+
+For large collision lists, import `game/spatial.flex`. Build an index with `game_spatial(solids,width,bin_size,limit)` and call `game_spatial_build(index)` after every batch of changes. Query `game_region(index,x0,z0,x1,z1)` with the full swept footprint. The result is a temporary solid list valid until the next query on that index. Large or crowded queries return the original list. Use `game_region_id(index,result,i)` to recover the original index, including when resolving equal-distance hits.
+
 ## Verification and provenance
 
 Run `flexscript scripts/test-game.flex` from the Flexscript repository with a current compiler, OpenSSL 3 and Bun. The suite verifies standalone snapshots, compiles the weather shader for GLSL, GLSL ES and WGSL, and runs the engine and ragdoll tests on native and Wasm. It also runs the SetaScript binding tests in the restricted VM.
