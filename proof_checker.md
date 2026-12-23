@@ -15,6 +15,8 @@ effects participate in modular calls and inductive loops. Direct and inlined
 source allocation, fresh-storage frame checks, and allocation replay are also
 implemented, including modular/recursive allocation summaries, allocation-aware
 loop abstraction, and a `fresh_bytes` predicate for contracts and invariants.
+Opt-in `pure;` executable functions and read-only static string literals are
+also supported.
 The acceptance audit is complete for this scope; local evidence is recorded below.
 See the implementation status
 for the exact supported behavior and limits; ordinary compilation does not prove
@@ -39,7 +41,7 @@ for accepting a proof.
 
 ## Opt-in behavior
 
-- A function with `verify`, `requires`, `ensures`, `modifies`, `reads`, `releases`, or `decreases` is a
+- A function with `verify`, `pure`, `requires`, `ensures`, `modifies`, `reads`, `releases`, or `decreases` is a
   verification root. A verifier assertion or proof construct in a function also
   requests checking of that function. `trusted` functions are the explicit
   exception described below.
@@ -105,7 +107,8 @@ are not visible in a function contract.
 
 Repeated `requires` and `ensures` clauses are conjunctions. Repeated `reads`,
 `modifies`, or `releases` clauses combine their permitted locations; `nothing` cannot be mixed
-with nonempty locations. Duplicate `verify`, `trusted`, or `terminates` markers are errors.
+with nonempty locations. Duplicate `verify`, `pure`, `trusted`, or `terminates` markers are errors.
+`pure` cannot be combined with `trusted`, `spec fn`, `lemma fn`, or nonempty `modifies`/`releases` frames.
 Function-level `decreases` appears at most once and may contain a tuple.
 
 ## Function contract vocabulary
@@ -113,6 +116,7 @@ Function-level `decreases` appears at most once and may contain a tuple.
 | Form | Meaning |
 | --- | --- |
 | `verify;` | Request checking without an explicit behavioral contract. |
+| `pure;` | Executable side-effect-free function usable in both runtime code and specifications. |
 | `trusted;` | Use this declared contract as an explicit external assumption. |
 | `terminates;` | Assume finite normal return for a trusted function. |
 | `requires condition;` | A condition callers must establish at entry. |
@@ -247,8 +251,14 @@ Inside `proof`, ordinary `let` declarations are ghost declarations. Assignments
 may target only ghost locals, and `return` is forbidden. Nested blocks, branches,
 and loops are permitted, subject to the same arithmetic-safety and inductive
 obligations as executable code. `ghost let` outside a proof block retains the
-surrounding lexical scope. Proof expressions can read executable state but cannot
-call executable functions. Ghost computation must terminate: missing proof-loop
+surrounding lexical scope. Proof expressions can read executable state; they cannot
+call arbitrary executable functions, only `spec fn` helpers and functions explicitly
+marked `pure;`. A `pure;` function is compiled and callable at runtime as well as
+from contracts, `ghost`, `spec fn`, and `lemma fn` code. It forbids global or
+memory writes, allocation, calls to non-pure executable functions, `trusted;`,
+and nonempty `modifies`/`releases` frames. Non-recursive `pure;` calls unfold
+their bodies and recursive `pure;` calls use checked modular contracts, imposing
+the same total termination dependency as proof-only helpers. Ghost computation must terminate: missing proof-loop
 measures prevent both total and partial correctness claims about the enclosing
 executable function and its dependent callers. Erased divergence cannot establish
 a false postcondition about an executable return.
@@ -391,7 +401,9 @@ snapshot; a bound index denotes its quantified value in either snapshot.
 The initial exact lowering supports at most 64 values per evaluated range and
 4,096 instantiated predicates per root, subject also to circuit capacity.
 Symbolic bounds are supported when an independently checked query proves the
-range fits the limit under the current path assumptions. Larger ranges, an
+range fits the limit under the current path assumptions; when the full bound
+is unproved, sound UNSAT-checked binary-search narrowing tries tighter constant
+upper bounds against the current path before falling back to unresolved. Larger ranges, an
 inconclusive capacity query, or exhausted capacity are unproved; the checker
 never treats a truncated range as the full range or calls it vacuous. These are
 implementation limits, not additional requirements imposed on the program.
@@ -490,6 +502,14 @@ address creates a different identity and therefore fresh storage; the release of
 the original identity must still satisfy its frame. Allocating initially free
 bytes can change their contents and permissions outside declared entry frames.
 Proof-only functions still cannot allocate.
+
+Static string literals (`"..."`) are decoded identically to compiled bytes
+(supporting `\n`, `\r`, `\t`, `\0`, `\\`, and `\"` escapes) with a trailing NUL
+byte. Each literal is modeled as a valid positive-address read-only byte region
+(`readable_bytes(addr, len + 1)` with write permission zero), disjoint from
+writable regions, allocations, and distinct literals, and exempt from
+`reads nothing;` read-frame obligations. Concrete memory replay enforces the
+same literal address, byte content, read-only, and disjointness guarantees.
 
 Byte writes and `modifies bytes(p, n)` affect contents, not permissions or
 lifetimes. Checked callees infer lifetime effects from modeled operations.
@@ -819,7 +839,10 @@ status. Verification does not establish correctness of the specification itself.
   restored writes, mutable frame parameters/globals, branch and short-circuit
   effects, modular and trusted calls, proof helpers, quantified loop invariants,
   and replayed failures. Ordinary native/VM execution and byte-identical
-  annotation erasure are checked. The [memory example](examples/verification/memory-contracts.flex)
+  annotation erasure are checked. Static string literals (including escapes,
+  trailing NUL, read-only and disjointness enforcement, 64-byte alphabets,
+  `load64`, loop indexing, helper passing, vacuity, out-of-bounds/write replay,
+  and erasure byte-identity) are also covered here. The [memory example](examples/verification/memory-contracts.flex)
   verifies a four-byte clearing loop and an unaligned word round-trip; its
   unannotated runtime entry point supplies real storage without claiming an
   allocation proof.
@@ -850,7 +873,10 @@ status. Verification does not establish correctness of the specification itself.
   are checked upper bounds; omitted frames use conservative transitive inference.
   Current parameter values in postconditions may differ from `old(parameter)`.
   Functional postcondition equalities can substitute symbolic values while
-  retaining the original predicate. A weak contract may leave a valid caller
+  retaining the original predicate. Small branch-merged tail returns (up to 16
+  splits per root, excluding constant-literal returns) split along their arms
+  so postconditions are checked per branch without losing arm-specific facts.
+  A weak contract may leave a valid caller
   unproved; strengthening the callee's contract can supply the missing fact.
   No persistent cache is used. The call graph includes both validated executable
   calls and calls in proof code and contracts, including erased declarations.
@@ -866,12 +892,16 @@ status. Verification does not establish correctness of the specification itself.
   scopes, ghost assignment, proof-loop termination, frame reads, unsafe
   arithmetic, imports, rejected executable dependencies, native/VM erasure,
   and identical executable bytes.
-- [Proof-function validation](compiler/proof-functions.flex) supports `spec fn`
-  and `lemma fn`, validates all erased bodies, and prevents executable calls,
-  global writes, nonempty write frames, and lemma use as an expression.
-  Acyclic specification calls unfold their bodies; recursive specification calls
-  and lemma calls use checked modular contracts. Proof-function termination is
-  required even for dependent partial-correctness results. Contract-call cycles
+- [Proof-function validation](compiler/proof-functions.flex) supports `spec fn`,
+  `lemma fn`, and `pure;` executable functions, validates all erased bodies, and
+  prevents non-pure executable calls,
+  global writes, memory writes, allocations, nonempty write/release frames, and lemma use as an expression.
+  Acyclic specification and `pure;` calls unfold their bodies; recursive
+  specification/`pure;` calls
+  and lemma calls use checked modular contracts. Proof-function and `pure;`
+  termination is required even for dependent partial-correctness results.
+  `pure;` declarations remain compiled and callable at runtime while remaining
+  byte-identical under annotation erasure. Contract-call cycles
   remain unproved rather than introducing circular logical definitions.
   `old` calls use entry globals without changing current globals. Quantified
   bindings are saved across calls. The [proof-function regressions](scripts/test-proof-functions.flex)
@@ -914,7 +944,17 @@ status. Verification does not establish correctness of the specification itself.
   regressions exhaust all 256 pairs of four-bit inputs for sliced addition
   queries, including checked refutations and model decoding with unused circuits.
   Word addition and subtraction reassociate constant offsets using wrapping
-  arithmetic. Equal shifts on both sides of a difference cancel, as does an
+  arithmetic, cancel modular inverses (`(x - y) + y` and `y + (x - y)`), remove
+  nested additive terms via multi-level base matching, and cancel shared
+  minuend/subtrahend terms (`(x - y) - (x - z)`, `(y - x) - (z - x)`, and
+  four-way `(x + y) - (x + z)`). Constant shifts avoid allocating shift gates
+  and distribute `(x + offset) << s`. Constant multiplication folds constants,
+  uses sparse shift-and-add (or negated shift-and-add) for factors with at most
+  four set bits, and uses exact modulo-`2^width` signed-digit decomposition for
+  denser constants. Memory spans match multi-level additive pointer chains
+  (`pb_contains_base` / `pb_shares_any_base`) and emit subspan disjointness
+  implications for strictly containing equal-priority fixed-length spans
+  (`vm_disjoint_strict_outer`). Equal shifts on both sides of a difference cancel, as does an
   addition that compensates for a shift on the subtrahend.
   A suite of 4,096 four-bit input/offset combinations checks these operations against native arithmetic,
   including cancellation and Boolean-valued offsets, each with a checked positive
@@ -1051,13 +1091,18 @@ requirements and frame bounds, before constructing the body execution graph.
 Each later obligation uses the full graph's memory constraints. Diagnostics
 distinguish unresolved solver/evidence checks, failed interval completion, and
 failed concrete source replay.
-Memory obligations first spend at most one eighth of their budget, capped at
-eight million units, attempting a stronger refutation without heap axioms. This
-attempt may drop whole path conjuncts involving inputs outside the asserted
-predicate's input set. Only independently checked unsatisfiability is accepted;
-a satisfying assignment from this weakened path is discarded. Otherwise the
-full query uses the remaining budget. This preserves the stated total budget
-and prevents unrelated heap conditions from overwhelming arithmetic loop ranks.
+Memory obligations use a bounded multi-tier refutation ladder before the full
+query: Tier 1 spends at most one eighth of the budget (capped at eight million
+units) without heap axioms, dropping whole path conjuncts involving inputs
+outside the asserted predicate's input set; Tier 2a tries the unweakened
+condition without heap axioms (up to one thirty-second of the remaining budget,
+capped at one million units); Tier 2b slices memory constraints to a 2-hop
+relevant path and axiom closure (up to one eighth of the remaining budget,
+capped at eight million units) on circuits larger than 4,096 gates. Only
+independently checked unsatisfiability is accepted from these tiers; any SAT or
+unresolved result falls through to the full query using the remaining budget.
+This preserves the stated total budget and prevents unrelated heap conditions
+from overwhelming arithmetic loop ranks or local memory proofs.
 
 The evidence checker should not reuse the solver's search or propagation routine.
 Tests must include exhaustive small formulas, satisfiable models, unsatisfiable
@@ -1107,25 +1152,31 @@ possible future work, not guarantees of the first three stages.
 
 ### Local acceptance evidence
 
-The current local validation uses the self-hosted `build/proof-checker/heap-stage3`
-compiler. Stage 2 and stage 3 binaries are byte-identical. The proof-engine suites
-were also rebuilt with that compiler and rerun. This is local implementation
-evidence; no remote CI run or publication is claimed.
+The current local validation uses the self-hosted `build/proof-checker/flexscript-stage3`
+compiler (`sha256: 5565af43b6a0de539303d8e1891fb3e6d45e9d01acda6d9fa3ccf1e77322f253`).
+Stage 2 and stage 3 binaries are byte-identical. The proof-engine, source, and
+compatibility suites were rebuilt with `build/proof-checker/flexscript-stage2`
+and rerun. This is local implementation evidence; no remote CI run or
+publication is claimed.
 
 | Requirement | Implementation and regression evidence |
 | --- | --- |
-| Optional roots, contract attachment/scope, ordered requirements, exact return checking, command options, vacuity, and source diagnostics | `proof-source.flex`, `proof-verify.flex`; source suite: 163 checks; trusted suite includes strict-policy and duplicate-option checks. |
-| Exact word operations, traps, finite-word counterexamples, and checked proof evidence | Word suite: 46,584 checks; universal properties: 27,293; Boolean/model/tree checking: 14,118; learning/resolution checking: 5,632. Checkers import the shared CNF representation without importing or invoking search propagation. |
-| Mutable globals, entry snapshots, inferred/explicit effects, modular dependencies, recursion, and termination | State: 122 checks; modular: 123; loops: 117. Wrong ranks, missing measures, unreachable abstract states, and transitive failure/termination dependencies are exercised. |
-| Ghost isolation, proof-only termination, specification functions, lemmas, and bounded quantifiers | Ghost: 113 checks; proof functions: 171; quantifiers: 128. Erasure, illegal flows, recursive contract rejection, bounds, empty ranges, and safety of every instance are covered. |
-| Aliased byte/word memory, permissions, old snapshots, frames, release, allocation, freshness, and loop/call heap abstraction | Memory engine: 9,055 checks; source regions: 131; lifetimes: 132; allocations: 150. Includes independent whole-interval completion, corrupted abstraction evidence, use after release, factory/recursive allocation, fresh frames, and release/reallocation loops. |
+| Optional roots, contract attachment/scope, ordered requirements, exact return checking, command options, vacuity, and source diagnostics | `proof-source.flex`, `proof-verify.flex`; source suite: 230 checks; trusted suite includes strict-policy and duplicate-option checks. |
+| Exact word operations, traps, constant multiply/shift/cancellation optimizations, finite-word counterexamples, and checked proof evidence | Word suite: 357,460 checks across 16,998 assignments; universal properties: 27,479; Boolean/model/tree checking: 14,118; learning/resolution checking: 23,927. Checkers import the shared CNF representation without importing or invoking search propagation. |
+| Mutable globals, entry snapshots, inferred/explicit effects, modular dependencies, recursion, tail splitting, and termination | State: 147 checks; modular: 123; loops: 129. Wrong ranks, missing measures, non-constant decreases, branch-merged tails, unreachable abstract states, and transitive failure/termination dependencies are exercised. |
+| Ghost isolation, proof-only termination, `pure;` executable functions, specification functions, lemmas, and bounded quantifiers | Ghost: 113 checks; proof functions: 216; quantifiers: 132. Erasure, illegal flows, recursive contract rejection, `pure;` sharing/termination, binary-search bound narrowing, empty ranges, and safety of every instance are covered. |
+| Aliased byte/word memory, permissions, string literals, old snapshots, frames, release, allocation, freshness, and loop/call heap abstraction | Memory engine: 26,367 checks; source regions: 215; lifetimes: 132; allocations: 156. Includes independent whole-interval completion, static read-only string literals and replay, corrupted abstraction evidence, use after release, factory/recursive allocation, fresh frames, and release/reallocation loops. |
 | Explicit external assumptions and honest partial/conditional/unproved outcomes | Trusted suite: 142 checks, plus lifetime/allocation cases. Concrete replay stops at trusted bodies; impossible assumed normal-return contracts and `--no-trusted` violations are rejected. |
-| Compatibility and executable behavior | Compiler: 84 checks; imports: 46; VM: 480. All 12 files in `examples/verification` verify; the allocation, allocation-loop, lifetime, and memory examples also execute successfully as native binaries and in the VM. |
+| Compatibility and executable behavior | Compiler: 86 checks; imports: 46; VM: 480. All 12 files in `examples/verification` verify. |
 
-The total is 104,784 checks. Logs are in `build/proof-checker/*-heap-final.log`,
-with the rebuilt engine runs in `*-heap-current.log`. These counts summarize
-the named suites, not a formal proof of the implementation itself. The suites
-are registered in `scripts/build-tools.flex` and `.github/workflows/compiler.yml`.
+The total across those 16 proof suites and 3 compatibility suites is 451,698
+checks. Separately, `test-proof-vm` passed all JIT, address, allocation,
+operand, and frame proof checks (including all 218 JIT emission, relocation,
+and publication roots) before stopping on a pre-existing `HEAD` marker mismatch
+in `scripts/test-proof-vm.flex:1054` (`call_count >= 65536` vs. `131072` in
+`compiler/main.flex:598`, from commit `4c1b048`). These counts summarize the
+named suites, not a formal proof of the implementation itself. The suites are
+registered in `scripts/build-tools.flex` and `.github/workflows/compiler.yml`.
 
 The acceptance audit covers contract syntax and attachment, exact word semantics,
 proof-only separation, modular dependencies, induction and termination, bounded

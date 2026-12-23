@@ -34,6 +34,7 @@ global vf_capacity_reported=0;
 global vf_global_inputs=0;
 global vf_reads=0;
 global vf_writes=0;
+global vf_tail_splits=0;
 fn vf_unproved(node,message) {if !vf_problem {vf_problem=message;vf_problem_node=node;}return vf_zero;}
 // Keep only whole conjuncts whose inputs are contained in the predicate's
 // input set. Dropping conjuncts always weakens the path; this is used only for
@@ -59,19 +60,74 @@ fn vf_weaken_path(path,predicate) {
         else if id==1 || !load64(foreign+id*8) {weak=pw_and(vf_context,weak,term);}
     }syscall(11,memory,size,0,0,0,0);return weak;
 }
+fn vf_slice_memory(path,axioms,predicate) {
+    if path==1 || path== -1 || axioms==1 || axioms== -1 || predicate==1 || predicate== -1 {return 0;}
+    if !pw_valid_literal(vf_context,path) || !pw_valid_literal(vf_context,axioms) || !pw_valid_literal(vf_context,predicate) {return 0;}
+    let count=load64(vf_context+8);let cells=count+1;let size=cells*40;let memory=alloc(size);if memory<0 {return 0;}
+    let marked=memory;let touches=marked+cells*8;let seed=touches+cells*8;let stack=seed+cells*8;let kept_roots=stack+cells*8;
+    let i=0;while i<cells {store64(marked+i*8,0);store64(seed+i*8,0);store64(kept_roots+i*8,0);i=i+1;}
+    let id=predicate;if id<0 {id= -id;}store64(marked+id*8,1);i=count;
+    while i>1 {if load64(marked+i*8) {let gate=load64(vf_context+24)+(i-1)*32;let kind=load64(gate);let children=0;if kind==1 || kind==2 {children=2;}if kind==3 {children=3;}
+        let j=1;while j<=children {let cid=load64(gate+j*8);if cid<0 {cid= -cid;}store64(marked+cid*8,1);j=j+1;}
+    }i=i-1;}
+    i=1;while i<=count {let gate=load64(vf_context+24)+(i-1)*32;if !load64(gate) && load64(marked+i*8) {store64(seed+i*8,1);}i=i+1;}
+    let kept_path=1;let hop=0;
+    while hop<2 {
+        i=1;while i<=count {
+            let gate=load64(vf_context+24)+(i-1)*32;let kind=load64(gate);let hit=0;
+            if !kind {hit=load64(seed+i*8);}
+            else {let children=0;if kind==1 || kind==2 {children=2;}if kind==3 {children=3;}let j=1;
+                while j<=children {let cid=load64(gate+j*8);if cid<0 {cid= -cid;}hit=hit|load64(touches+cid*8);j=j+1;}}
+            store64(touches+i*8,hit);i=i+1;
+        }
+        i=0;while i<cells {store64(marked+i*8,0);store64(kept_roots+i*8,0);i=i+1;}
+        let top=1;store64(stack,path);if hop==1 {kept_path=1;}
+        while top {top=top-1;let term=load64(stack+top*8);id=term;if id<0 {id= -id;}let gate=load64(vf_context+24)+(id-1)*32;
+            if term>1 && load64(gate)==1 {if !load64(marked+id*8) {store64(marked+id*8,1);store64(stack+top*8,load64(gate+8));store64(stack+(top+1)*8,load64(gate+16));top=top+2;}}
+            else if id==1 || load64(touches+id*8) {store64(kept_roots+id*8,1);if hop==1 {kept_path=pw_and(vf_context,kept_path,term);}}
+        }
+        i=0;while i<cells {store64(marked+i*8,load64(kept_roots+i*8));i=i+1;}
+        i=count;while i>1 {if load64(marked+i*8) {let gate=load64(vf_context+24)+(i-1)*32;let kind=load64(gate);let children=0;if kind==1 || kind==2 {children=2;}if kind==3 {children=3;}
+            let j=1;while j<=children {let cid=load64(gate+j*8);if cid<0 {cid= -cid;}store64(marked+cid*8,1);j=j+1;}
+        }i=i-1;}
+        i=1;while i<=count {let gate=load64(vf_context+24)+(i-1)*32;if !load64(gate) && load64(marked+i*8) {store64(seed+i*8,1);}i=i+1;}
+        hop=hop+1;
+    }
+    i=1;while i<=count {
+        let gate=load64(vf_context+24)+(i-1)*32;let kind=load64(gate);let outside=0;
+        if !kind {outside= !load64(seed+i*8);}
+        else {let children=0;if kind==1 || kind==2 {children=2;}if kind==3 {children=3;}let j=1;
+            while j<=children {let cid=load64(gate+j*8);if cid<0 {cid= -cid;}outside=outside|load64(touches+cid*8);j=j+1;}}
+        store64(touches+i*8,outside);i=i+1;
+    }
+    i=0;while i<cells {store64(marked+i*8,0);i=i+1;}
+    let top=1;store64(stack,axioms);let kept_axioms=1;
+    while top {top=top-1;let term=load64(stack+top*8);id=term;if id<0 {id= -id;}let gate=load64(vf_context+24)+(id-1)*32;
+        if term>1 && load64(gate)==1 {if !load64(marked+id*8) {store64(marked+id*8,1);store64(stack+top*8,load64(gate+8));store64(stack+(top+1)*8,load64(gate+16));top=top+2;}}
+        else if id==1 || !load64(touches+id*8) {kept_axioms=pw_and(vf_context,kept_axioms,term);}
+    }
+    syscall(11,memory,size,0,0,0,0);
+    if kept_axioms==1 || kept_axioms==axioms || load64(vf_context+72) {return 0;}
+    return pw_and(vf_context,pw_and(vf_context,kept_path,-predicate),kept_axioms);
+}
 fn vf_obligation(state,node,kind,predicate) {
+    return vf_obligation_fast(state,node,kind,predicate,predicate);
+}
+fn vf_obligation_fast(state,node,kind,predicate,fast_predicate) {
     if pm_assuming {store64(state+24,pw_and(vf_context,load64(state+24),predicate));return 0;}
     if vf_count>=16384 {vf_unproved(node,"verification obligation capacity exceeded");return 0;}
-    let p=vf_obligations+vf_count*56;vf_count=vf_count+1;
-    store64(p,pw_and(vf_context,load64(state+24),-predicate));store64(p+8,node);store64(p+16,kind);store64(p+24,load64(state));store64(p+32,vl_models);store64(p+40,pm_models);
-    let weak=load64(state+24);if vm_used {weak=vf_weaken_path(weak,predicate);}store64(p+48,pw_and(vf_context,weak,-predicate));return 0;
+    let p=vf_obligations+vf_count*72;vf_count=vf_count+1;
+    let path=load64(state+24);let condition=pw_and(vf_context,path,-predicate);
+    store64(p,condition);store64(p+8,node);store64(p+16,kind);store64(p+24,load64(state));store64(p+32,vl_models);store64(p+40,pm_models);
+    let weak=condition;if vm_used {weak=pw_and(vf_context,vf_weaken_path(path,fast_predicate),-fast_predicate);}
+    store64(p+48,weak);store64(p+56,path);store64(p+64,predicate);return 0;
 }
 fn vf_effect(state,node,global_index,write) {
     if pm_assuming || load64(state+24)== -1 {return 0;}let used=vf_reads;let offset=96;let kind="read frame";
     if write {used=vf_writes;offset=112;kind="write frame";}store64(used+global_index*8,1);
     let ancestor=state;while ancestor {let f=load64(ancestor);let frame=load64(f+offset);
         if frame && !load64(frame+global_index*8) {let index=vf_count;vf_obligation(state,node,kind,-1);
-            if vf_count>index {store64(vf_obligations+index*56+24,f);}
+            if vf_count>index {store64(vf_obligations+index*72+24,f);}
         }ancestor=load64(ancestor+72);
     }return 0;
 }
@@ -108,6 +164,7 @@ fn vf_eval(state,node,entry) {
     if vf_eval_depth>128 {vf_eval_depth=vf_eval_depth-1;return vf_unproved(node,"symbolic expression depth exceeded");}
     let kind=load64(node);let result=vf_zero;
     if kind==1 {result=pw_constant(vf_context,load64(node+8));}
+    else if kind==8 {result=vm_proof_string_literal(node);}
     else if kind==21 || kind==22 {result=vq_eval(state,node,entry);}
     else if kind==23 {result=load64(vq_values+load64(node+8)*8);}
     else if kind==2 {let slot=load64(node+24);if slot<0 {let index= -slot-2;vf_effect(state,node,index,0);let globals=load64(state+48);if entry {globals=load64(state+56);}result=load64(globals+index*8);}
@@ -172,48 +229,93 @@ fn vf_return(state,value) {
     }
     store64(state+80,pw_or(vf_context,load64(state+80),load64(state+24)));store64(state+24,-1);return 0;
 }
+fn vf_count_small(node,budget) {
+    if budget<0 || !node {return budget;}
+    let kind=load64(node);
+    if kind==15 {return -1;}
+    budget=budget-1;
+    if budget<0 {return -1;}
+    if kind==16 {
+        let child=load64(node+8);
+        while child && budget>=0 {budget=vf_count_small(child,budget);child=load64(child+48);}
+        return budget;
+    }
+    if kind==14 {
+        budget=vf_count_small(load64(node+16),budget);
+        return vf_count_small(load64(node+24),budget);
+    }
+    return budget;
+}
+fn vf_small_tail(node,budget) {
+    let cur=node;let last=0;
+    while cur && budget>=0 {
+        budget=vf_count_small(cur,budget);
+        last=cur;cur=load64(cur+48);
+    }
+    return budget>=0 && last && load64(last)==13 && load64(load64(last+8))!=1;
+}
+fn vf_execute_if_arm(arm_state,arm_node,cont) {
+    if arm_node && load64(arm_node)==16 {vf_execute_list(arm_state,load64(arm_node+8),cont);}
+    else {vf_execute(arm_state,arm_node);vf_execute_list(arm_state,cont,0);}
+    return 0;
+}
+fn vf_execute_if_split(state,node,cont) {
+    let condition=pw_truth(vf_context,vf_eval(state,load64(node+8),0));let path=load64(state+24);
+    let yes_path=pw_and(vf_context,path,condition);let no_path=pw_and(vf_context,path,-condition);
+    if condition && condition!=1 && condition!= -1 && yes_path!= -1 && no_path!= -1 {
+        let known=pw_path_conjunct(vf_context,path,condition,160,0);
+        if known== -1 {yes_path=path;no_path= -1;}
+        if known== -2 {no_path=path;yes_path= -1;}
+    }
+    if yes_path== -1 {store64(state+24,no_path);vf_execute_if_arm(state,load64(node+24),cont);return 0;}
+    if no_path== -1 {store64(state+24,yes_path);vf_execute_if_arm(state,load64(node+16),cont);return 0;}
+    let yes=ps_clone(state,yes_path);let no=ps_clone(state,no_path);
+    if cont {vf_tail_splits=vf_tail_splits+1;}
+    vf_execute_if_arm(yes,load64(node+16),cont);vf_execute_if_arm(no,load64(node+24),cont);let f=load64(state);let i=0;
+    while i<load64(f+88) {store64(load64(state+8)+i*8,pw_choose(vf_context,condition,load64(load64(yes+8)+i*8),load64(load64(no+8)+i*8)));i=i+1;}
+    i=0;while i<pf_gcount {
+        store64(load64(state+48)+i*8,pw_choose(vf_context,condition,load64(load64(yes+48)+i*8),load64(load64(no+48)+i*8)));
+        store64(load64(state+64)+i*8,pw_choose(vf_context,condition,load64(load64(yes+64)+i*8),load64(load64(no+64)+i*8)));i=i+1;
+    }
+    store64(state+32,pw_choose(vf_context,condition,load64(yes+32),load64(no+32)));
+    store64(state+24,pw_and(vf_context,path,pw_or(vf_context,load64(yes+24),load64(no+24))));
+    store64(state+80,pw_or(vf_context,load64(yes+80),load64(no+80)));
+    store64(state+96,pb_join(vm_memory,condition,load64(yes+96),load64(no+96)));store64(state+112,pb_join(vm_memory,condition,load64(yes+112),load64(no+112)));
+    ps_release(yes);ps_release(no);return 0;
+}
+fn vf_execute_list(state,child,tail_cont) {
+    while child && !vf_problem && !load64(vf_context+72) && load64(state+24)!= -1 {
+        let rest=load64(child+48);
+        if load64(child)==14 {
+            let cont=0;
+            if rest && !tail_cont && vf_tail_splits<16 && vf_small_tail(rest,12) {cont=rest;}
+            else if !rest && tail_cont && vf_tail_splits<16 {cont=tail_cont;}
+            if cont {vf_execute_if_split(state,child,cont);return 0;}
+        }
+        vf_execute(state,child);child=rest;
+    }
+    if tail_cont && !vf_problem && !load64(vf_context+72) && load64(state+24)!= -1 {
+        vf_execute_list(state,tail_cont,0);
+    }
+    return 0;
+}
 fn vf_execute(state,node) {
     if !node || vf_problem || load64(vf_context+72) || load64(state+24)== -1 {return 0;}let kind=load64(node);
-    if kind==16 {let child=load64(node+8);while child {vf_execute(state,child);child=load64(child+48);}}
+    if kind==16 {vf_execute_list(state,load64(node+8),0);}
     else if kind==11 || kind==12 {let slot=load64(node+8);let value=vf_eval(state,load64(node+16),0);
         if slot<0 {let index= -slot-2;vf_effect(state,node,index,1);store64(load64(state+48)+index*8,value);}else {store64(load64(state+8)+slot*8,value);}
     }else if kind==13 {vf_return(state,vf_eval(state,load64(node+8),0));}
     else if kind==17 {vf_eval(state,load64(node+8),0);}
     else if kind==18 {let condition=vf_eval(state,load64(node+8),0);vf_obligation(state,node,"assertion",pw_truth(vf_context,condition));store64(state+24,pw_and(vf_context,load64(state+24),pw_truth(vf_context,condition)));vf_fact(state,load64(node+8),1);}
-    else if kind==14 {
-        let condition=pw_truth(vf_context,vf_eval(state,load64(node+8),0));let path=load64(state+24);
-        let yes_path=pw_and(vf_context,path,condition);let no_path=pw_and(vf_context,path,-condition);
-        if condition && condition!=1 && condition!= -1 && yes_path!= -1 && no_path!= -1 {
-            let known=pw_path_conjunct(vf_context,path,condition,160,0);
-            if known== -1 {yes_path=path;no_path= -1;}
-            if known== -2 {no_path=path;yes_path= -1;}
-        }
-        // If exact Boolean simplification excludes one arm, its placeholder
-        // state must not obscure values on the surviving continuation.
-        if yes_path== -1 {store64(state+24,no_path);vf_execute(state,load64(node+24));return 0;}
-        if no_path== -1 {store64(state+24,yes_path);vf_execute(state,load64(node+16));return 0;}
-        let yes=ps_clone(state,yes_path);let no=ps_clone(state,no_path);
-        vf_execute(yes,load64(node+16));vf_execute(no,load64(node+24));let f=load64(state);let i=0;
-        while i<load64(f+88) {store64(load64(state+8)+i*8,pw_choose(vf_context,condition,load64(load64(yes+8)+i*8),load64(load64(no+8)+i*8)));i=i+1;}
-        i=0;while i<pf_gcount {
-            store64(load64(state+48)+i*8,pw_choose(vf_context,condition,load64(load64(yes+48)+i*8),load64(load64(no+48)+i*8)));
-            store64(load64(state+64)+i*8,pw_choose(vf_context,condition,load64(load64(yes+64)+i*8),load64(load64(no+64)+i*8)));i=i+1;
-        }
-        store64(state+32,pw_choose(vf_context,condition,load64(yes+32),load64(no+32)));
-        // Both arms start under path. Keep that shared assumption visible
-        // when the continuation searches for facts established before the fork.
-        store64(state+24,pw_and(vf_context,path,pw_or(vf_context,load64(yes+24),load64(no+24))));
-        store64(state+80,pw_or(vf_context,load64(yes+80),load64(no+80)));
-        store64(state+96,pb_join(vm_memory,condition,load64(yes+96),load64(no+96)));store64(state+112,pb_join(vm_memory,condition,load64(yes+112),load64(no+112)));
-        ps_release(yes);ps_release(no);
-    }else if kind==15 {vl_loop(state,node);}
+    else if kind==14 {vf_execute_if_split(state,node,0);}
+    else if kind==15 {vl_loop(state,node);}
     else {vf_unproved(node,"unsupported verified statement");}return 0;
 }
 fn vf_call(f,args,path,level,site,parent,entry) {
     if path== -1 {return vf_zero;}let index=pm_index(f);store64(vf_dependencies+index*8,1);
     if parent && site && load64(site)==26 && pm_group(load64(parent),f) {return vf_unproved(site,"recursive calls in function contracts are not supported");}
-    if parent && ph_kind(f) {store64(pm_row(f),1);pm_set(pm_deps,pm_index(vf_root),index);}
-    let summarized=parent && (pt_trusted(f) || pm_recursive(f) || ph_kind(f)==4 || (!ph_kind(f) && pm_clause(f,2)));
+    if parent && ph_spec_callable(f) {store64(pm_row(f),1);pm_set(pm_deps,pm_index(vf_root),index);}
+    let summarized=parent && (pt_trusted(f) || pm_recursive(f) || ph_kind(f)==4 || (!ph_spec_callable(f) && pm_clause(f,2)));
     if !summarized && (level>32 || load64(vf_active+index*8)) {return vf_unproved(site,"inline call depth exceeded or unresolved recursion");}
     if !summarized {store64(vf_active+index*8,1);}pf_body(f);let globals=vf_global_inputs;if parent {globals=load64(parent+48);if entry {globals=load64(parent+56);}}
     let bindings=ph_save_bindings(vq_values);
@@ -237,14 +339,14 @@ fn vf_call(f,args,path,level,site,parent,entry) {
     if summarized {pm_summary(state,site);}else {vf_execute(state,load64(f+80));if load64(state+24)!= -1 {vf_return(state,vf_zero);}}
     // The caller continues on the callee's successful return path. Branches
     // and logical operators explicitly merge globals on their bypass paths.
-    if parent {store64(parent+24,load64(state+80));let i=0;while i<pf_gcount && !ph_kind(f) {
+    if parent {store64(parent+24,load64(state+80));let i=0;while i<pf_gcount && !ph_spec_callable(f) {
         store64(load64(parent+48)+i*8,load64(load64(state+64)+i*8));i=i+1;
     }}
     // The caller continues only on this call's successful return path. Keep
     // its returned memory directly; conditional-expression and branch joins
     // already restore bypass memory at their own merge points. An extra call
     // guard here obscures callee byte postconditions under an unreachable arm.
-    if parent && !ph_kind(f) {store64(parent+96,load64(state+112));}
+    if parent && !ph_spec_callable(f) {store64(parent+96,load64(state+112));}
     let result=load64(state+32);ps_release(state);ph_restore_bindings(vq_values,bindings);if !summarized {store64(vf_active+index*8,0);}return result;
 }
 fn vf_text(bytes,size) {write_all(1,bytes,size);return 0;}
@@ -276,7 +378,7 @@ fn vf_query_order(condition,input_first) {
     let budget=vf_budget;let rounds=0;
     while budget>0 && rounds<32 {
         vf_query_reason="query construction or capacity limit";vf_query_release();
-        let axioms=pb_constraints(vm_memory);if !axioms {return 0;}
+        let axioms=vm_all_constraints();if !axioms {return 0;}
         vf_formula=pw_cnf_query(vf_context,pw_and(vf_context,condition,axioms));if !vf_formula {return 0;}
         vf_search=pv_search(vf_formula,262144);if !vf_search {return 0;}
         let result=0;
@@ -292,6 +394,7 @@ fn vf_query_order(condition,input_first) {
         if vf_defer_memory_aliases {
             rm_model=pbm_complete(vm_memory,load64(vf_search+8),budget,vf_probe_conflicts,vf_probe_conflict_capacity);
         }else {rm_model=pbm_replay(vm_memory,load64(vf_search+8),budget);}
+        if rm_model && vm_string_count && !rm_check_strings() {rm_release();}
         if rm_model {vf_query_reason=0;return 1;}
         let count=0;if vf_defer_memory_aliases {count=load64(vf_probe_conflicts);}
         if !count {vf_query_reason="concrete memory completion failed or exhausted its budget";return 0;}
@@ -331,25 +434,64 @@ fn vf_query_note() {
 // Allocation freshness proofs benefit from the general comparison-first
 // fallback. Requirement consistency still spends its budget on input choices.
 fn vf_query(condition) {return vf_query_weak(condition,condition);}
-fn vf_query_weak(condition,weak) {
-    let trial=vf_budget/8;if trial>8000000 {trial=8000000;}
-    if !vm_used || !trial {return vf_query_order(condition,vm_used && !vm_allocated);}
-    // A refutation without heap axioms is stronger and therefore sufficient.
-    // This bounded attempt prevents unrelated heap maps from overwhelming a
-    // word-only rank/branch proof. A SAT answer is never accepted here.
-    vf_query_reason="query construction or capacity limit";vf_query_release();if !pb_constraints(vm_memory) {return 0;}
-    vf_formula=pw_cnf_query(vf_context,weak);if !vf_formula {return 0;}vf_search=pv_search(vf_formula,262144);if !vf_search {return 0;}
-    let quick=pv_decide(vf_search,trial,trial);
-    if quick==2 {vf_query_reason=0;return 2;}
-    let budget=vf_budget;vf_budget=budget-trial;let result=vf_query_order(condition,!vm_allocated);vf_budget=budget;return result;
+fn vf_query_pair(condition,weak,path,predicate) {
+    if !vm_used || vf_budget<64 {return vf_query_order(condition,vm_used && !vm_allocated);}
+    vf_query_reason="query construction or capacity limit";vf_query_release();
+    let axioms=vm_all_constraints();if !axioms {return 0;}
+    let remaining=vf_budget;
+    // Refuting a weaker query (cone-filtered, without heap axioms, or with a
+    // 2-hop sliced path and relevant heap axioms) is stronger and sound.
+    // SAT/unresolved answers from Tiers 1-2b fall through to Tier 3.
+    let t1=remaining/8;if t1>8000000 {t1=8000000;}
+    if t1>0 {
+        vf_query_reason="query construction or capacity limit";vf_query_release();
+        vf_formula=pw_cnf_query(vf_context,weak);if !vf_formula {return 0;}
+        vf_search=pv_search(vf_formula,262144);if !vf_search {return 0;}
+        let quick=pv_decide(vf_search,t1,t1);
+        if quick==2 {vf_query_reason=0;return 2;}
+        let used=load64(vf_search+64);if used>0 {remaining=remaining-used;}
+    }
+    if weak!=condition && remaining>0 {
+        let t2=remaining/32;if t2>1000000 {t2=1000000;}
+        if t2>0 {
+            vf_query_reason="query construction or capacity limit";vf_query_release();
+            vf_formula=pw_cnf_query(vf_context,condition);if !vf_formula {return 0;}
+            vf_search=pv_search(vf_formula,262144);if !vf_search {return 0;}
+            let quick=pv_decide(vf_search,t2,t2);
+            if quick==2 {vf_query_reason=0;return 2;}
+            let used=load64(vf_search+64);if used>0 {remaining=remaining-used;}
+        }
+    }
+    if path && predicate && load64(vf_context+8)>4096 && remaining>0 {
+        let sliced=vf_slice_memory(path,axioms,predicate);
+        if load64(vf_context+72) {return 0;}
+        if sliced {
+            let t3=remaining/8;if t3>8000000 {t3=8000000;}
+            if t3>0 {
+                vf_query_reason="query construction or capacity limit";vf_query_release();
+                vf_formula=pw_cnf_query(vf_context,sliced);if !vf_formula {return 0;}
+                vf_search=pv_search(vf_formula,262144);if !vf_search {return 0;}
+                let quick=pv_decide(vf_search,t3,t3);
+                if quick==2 {vf_query_reason=0;return 2;}
+                let used=load64(vf_search+64);if used>0 {remaining=remaining-used;}
+            }
+        }
+    }
+    if remaining<=0 {vf_query_reason="solver or evidence check unresolved";return 0;}
+    let budget=vf_budget;vf_budget=remaining;
+    let result=vf_query_order(condition,!vm_allocated);
+    vf_budget=budget;return result;
 }
+fn vf_query_weak(condition,weak) {return vf_query_pair(condition,weak,0,0);}
+fn vf_query_obligation(row) {return vf_query_pair(load64(row),load64(row+48),load64(row+56),load64(row+64));}
 fn vf_witness_query(condition) {return vf_query_order(condition,vm_used);}
 fn vf_root_check(f) {
     vq_instances=0;
+    vf_tail_splits=0;
     vf_capacity_reported=0;
     vm_allocated=0;vm_choices=0;vm_choice_tail=0;vf_entry_satisfiable=0;vf_entry_reason=0;
     pm_models=0;pm_assuming=0;pm_missing=0;pm_missing_message=0;vl_models=0;vl_count=0;vl_missing_measure=0;vl_proof_missing=0;vf_root=f;vf_problem=0;vf_problem_node=0;vf_count=0;vf_eval_depth=0;
-    vf_context=pw_context(64,vf_circuit_gates,vf_circuit_words);if !vf_context {fail("cannot allocate verification circuit");}vf_zero=pw_constant(vf_context,0);vm_used=0;vm_reads=0;vm_writes=0;vm_releases=0;vm_memory=pb_context(vf_context,4096,4096,16384,1024);if !vm_memory {fail("cannot allocate symbolic memory");}
+    vf_context=pw_context(64,vf_circuit_gates,vf_circuit_words);if !vf_context {fail("cannot allocate verification circuit");}vf_zero=pw_constant(vf_context,0);vm_used=0;vm_reads=0;vm_writes=0;vm_releases=0;vm_strings=0;vm_string_count=0;vm_memory=pb_context(vf_context,4096,4096,16384,1024);if !vm_memory {fail("cannot allocate symbolic memory");}
     if vf_defer_memory_aliases {pb_defer_probe_congruence(vm_memory);}
     let i=0;while i<pf_count {store64(vf_active+i*8,0);store64(vf_dependencies+i*8,0);i=i+1;}
     vf_inputs=alloc(load64(f+56)*8+8);if vf_inputs<0 {fail("cannot allocate symbolic inputs");}
@@ -363,7 +505,7 @@ fn vf_root_check(f) {
         else if satisfiable!=1 {print(1,"UNPROVED: requirement satisfiability\n");vf_query_note();success=0;}
         // Requirement-expression safety must be checked even if later
         // requirements are inconsistent, so never skip these obligations.
-        i=0;while i<vf_count {let row=vf_obligations+i*56;let result=vf_query_weak(load64(row),load64(row+48));
+        i=0;while i<vf_count {let row=vf_obligations+i*72;let result=vf_query_obligation(row);
             let abstract=0;let abstract_call=0;if result==1 && !vr_replay(f,row,vf_context,vf_inputs,load64(vf_search+8)) {abstract=load64(row+32);abstract_call=load64(row+40);if !abstract && !abstract_call {print(1,"UNPROVED: counterexample did not reproduce in concrete source replay\n");}result=0;}
             if result!=2 {success=0;if result==1 {print(1,"COUNTEREXAMPLE: ");}else {print(1,"UNPROVED: ");}print(1,load64(row+16));print(1," in ");let owner=load64(row+24);vf_text(load64(owner),load64(owner+8));print(1," at ");vf_location(load64(row+8));print(1,"\n");if result==1 {vf_model(f,vf_search);vr_show();}else {if abstract {vl_model(abstract,vf_search);}if abstract_call {pm_model(abstract_call,vf_search);}}}
             if result!=1 && result!=2 {vf_query_note();}i=i+1;
@@ -415,7 +557,7 @@ fn proof_main(argc,argv) {
     vl_seen=alloc((pf_count+1)*8);if vl_seen<0 {fail("cannot allocate loop effect traversal");}
     vf_global_inputs=alloc((pf_gcount+1)*8);vf_reads=alloc((pf_gcount+1)*8);vf_writes=alloc((pf_gcount+1)*8);
     if vf_global_inputs<0 || vf_reads<0 || vf_writes<0 {fail("cannot allocate global verification state");}
-    vf_obligations=alloc(16384*56);vf_active=alloc(pf_count*8+8);vf_dependencies=alloc(pf_count*8+8);
+    vf_obligations=alloc(16384*72);vf_active=alloc(pf_count*8+8);vf_dependencies=alloc(pf_count*8+8);
     if vf_defer_memory_aliases {vf_probe_conflicts=alloc(8+vf_probe_conflict_capacity*16);}
     if vf_obligations<0 || vf_active<0 || vf_dependencies<0 || vf_probe_conflicts<0 {fail("cannot allocate verification state");}
     return pm_run();

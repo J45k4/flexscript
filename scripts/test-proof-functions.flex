@@ -65,12 +65,34 @@ fn suite(compiler) {
     ps_bad("lemma fn bad(){proof {return 0;}}","proof code cannot return from an executable function");
     ps_bad("spec global g=0;","spec or lemma must directly precede fn");
     ps_bad("lemma verify;fn bad(){}","spec or lemma must directly precede fn");
-    ps_bad("spec fn bad(){return \"hello\";}","strings are not supported in proof functions");
+    ps_verify("spec fn hex_digit(v){return load8(\"0123456789abcdef\"+(v&15));}ensures result==hex_digit(v);fn use_hex(v){return load8(\"0123456789abcdef\"+(v&15));}",0,"Verified roots: 2/2");
+    ps_verify("pure;reads nothing;modifies nothing;ensures (result>=48 && result<=57)||(result>=97 && result<=102);fn pure_hex(v){return load8(\"0123456789abcdef\"+(v&15));}ensures result==pure_hex(v);fn use_pure_hex(v){return pure_hex(v);}",0,"Verified roots: 2/2");
+    let lit_ro=ps_verify("verify;fn ro(){store8(\"hello\",65);return 0;}",1,"COUNTEREXAMPLE: memory write safety");
+    t_assert(h_has(h_out(lit_ro),"concrete replay:"),"string literal write counterexample did not replay");
     t_native("ensures 0;lemma fn bad(){assert 0;}spec fn broken(){return 1/0;}fn main(){proof {bad();let x=broken();}return 42;}",42,"");
     h_check(h_run(h_args(t_compiler,t_fixture,0,0,0,0)),42,"");t_checks=t_checks+1;
     let checksum=h_sha(t_binary);t_program("fn main(){return 42;}");t_compile();t_assert(h_equal(checksum,h_sha(t_binary)),"proof function erasure changed executable bytes");
     h_save(h_join(t_work,"logic.flex"),"spec fn twice(x){return x+x;}ensures twice(x)==x*2;lemma fn doubling(x){}");
     ps_verify("import \"logic.flex\";ensures result==twice(x);fn caller(x){proof {doubling(x);}return x+x;}",0,"Verified roots: 3/3");
+    // Pure executable functions callable from both executable code and specs.
+    ps_verify("pure;reads nothing;modifies nothing;ensures (result& ~7)==0;fn eff(mask){if (mask&4)!=0{return 7;}return mask&3;}ensures result==eff(mask);ensures (result&4)==0 || eff(mask)==7;spec fn wrap_eff(mask){return eff(mask);}ensures eff(mask)==wrap_eff(mask);lemma fn lemma_eff(mask){assert eff(mask)>=0 && eff(mask)<=7;}ensures result==eff(mask);fn caller(mask){proof {lemma_eff(mask);}assert forall i in 0..2: eff(i)==i;return eff(mask);}",0,"Verified roots: 4/4");
+    ps_verify("global g=0;pure;reads g;fn cur(){return g;}requires g==2;ensures result==old(cur()) && g==3;fn snap(){g=3;return cur()-1;}",0,"Verified roots: 2/2");
+    ps_verify("global g=0;pure;reads nothing;fn cur(){return g;}",1,"COUNTEREXAMPLE: read frame");
+    ps_verify("requires n>=0;ensures result==old(n);decreases n;pure;fn cnt(n){if n==0{return 0;}return cnt(n-1)+1;}requires n>=0;ensures result==cnt(n);fn same(n){return cnt(n);}",0,"Verified roots: 2/2");
+    p=ps_verify("ensures result==0;pure;fn forever(){return forever();}ensures result==0;fn caller(){assert forever()==0;return 0;}",1,"recursive calls require function decreases clauses");
+    t_assert(!h_has(h_out(p),"PROVED: partial correctness"),"nonterminating pure function allowed partial correctness");
+    ps_bad("global g=0;pure;fn bad(){g=1;return 0;}","pure functions cannot modify globals");
+    ps_bad("pure;fn bad(p){store8(p,1);return 0;}","proof expressions cannot modify or allocate memory");
+    ps_bad("pure;fn bad(){return alloc(8);}","proof expressions cannot modify or allocate memory");
+    ps_bad("fn helper(){return 1;}pure;fn bad(){return helper();}","pure functions can call only pure functions");
+    ps_bad("global g=0;pure;modifies g;fn bad(){return 0;}","pure functions cannot declare nonempty modifies frames");
+    ps_bad("pure;trusted;reads nothing;modifies nothing;fn bad(){return 0;}","pure functions cannot be trusted");
+    ps_bad("pure;spec fn bad(){return 0;}","pure cannot annotate spec functions or lemmas");
+    ps_bad("pure;pure;fn bad(){return 0;}","duplicate pure marker");
+    t_native("pure;fn inc(x){return x+1;}fn main(){return inc(41);}",42,"");
+    h_check(h_run(h_args(t_compiler,t_fixture,0,0,0,0)),42,"");t_checks=t_checks+1;
+    let pure_sha=h_sha(t_binary);t_program("fn inc(x){return x+1;}fn main(){return inc(41);}");t_compile();
+    t_assert(h_equal(pure_sha,h_sha(t_binary)),"pure marker erasure changed executable bytes");
     return t_done();
 }
 fn main(argc,argv) {return t_entry(argc,argv);}

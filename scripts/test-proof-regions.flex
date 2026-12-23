@@ -114,6 +114,23 @@ fn suite(compiler) {
     t_program("requires writable_bytes(p,1);ensures load8(p)==0;fn wrong(p){return store8(p,1);}");
     let limited=h_run(h_args(t_compiler,"verify",t_fixture,"--budget=1",0,0));h_check(limited,1,0);t_checks=t_checks+1;
     t_assert(h_has(h_out(limited),"UNPROVED:") && !h_has(h_out(limited),"COUNTEREXAMPLE:"),"memory exhaustion became an executable counterexample");
+    // Static read-only string literals.
+    ps_verify("requires v>=0 && v<16;reads nothing;modifies nothing;ensures (result>=48 && result<=57)||(result>=97 && result<=102);fn hex_lit(v){return load8(\"0123456789abcdef\"+v);}",0,"Verified roots: 1/1");
+    ps_verify("requires v>=0 && v<64;reads nothing;modifies nothing;ensures (result>=65 && result<=90)||(result>=97 && result<=122)||(result>=48 && result<=57)||result==45||result==95;fn b64_lit(v){return load8(\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_\"+v);}",0,"Verified roots: 1/1");
+    ps_verify("reads nothing;modifies nothing;ensures result==0;fn nul_lit(){return load8(\"abc\"+3);}",0,"Verified roots: 1/1");
+    let lit_oob=ps_verify("reads nothing;modifies nothing;fn oob_lit(){return load8(\"abc\"+4);}",1,"COUNTEREXAMPLE: memory read safety");
+    t_assert(h_has(h_out(lit_oob),"concrete replay:"),"string literal OOB read did not replay");
+    let lit_wr=ps_verify("verify;fn wr_lit(){store8(\"abc\",65);return 0;}",1,"COUNTEREXAMPLE: memory write safety");
+    t_assert(h_has(h_out(lit_wr),"concrete replay:"),"string literal write did not replay");
+    ps_verify("reads nothing;modifies nothing;ensures load8(\"\\n\\r\\t\\0\\\\\\\"\")==10 && load8(\"\\n\\r\\t\\0\\\\\\\"\"+1)==13 && load8(\"\\n\\r\\t\\0\\\\\\\"\"+2)==9 && load8(\"\\n\\r\\t\\0\\\\\\\"\"+3)==0 && load8(\"\\n\\r\\t\\0\\\\\\\"\"+4)==92 && load8(\"\\n\\r\\t\\0\\\\\\\"\"+5)==34 && load8(\"\\n\\r\\t\\0\\\\\\\"\"+6)==0;fn esc_lit(){return 0;}",0,"Verified roots: 1/1");
+    ps_verify("reads nothing;modifies nothing;ensures result==0x6867666564636261;fn qword_lit(){return load64(\"abcdefgh\");}",0,"Verified roots: 1/1");
+    ps_verify("requires len>=0 && len<=4096;requires readable_bytes(src,len);requires writable_bytes(dst,len*2+1);requires disjoint_bytes(src,len,dst,len*2+1);reads bytes(src,len);reads bytes(dst,len*2+1);modifies bytes(dst,len*2+1);ensures result==old(len)*2;ensures load8(dst+old(len)*2)==0;fn hex_enc(src,len,dst){let i=0;invariant i>=0 && i<=len;decreases len-i;while i<len{let b=load8(src+i);store8(dst+i*2,load8(\"0123456789abcdef\"+((b>>4)&15)));store8(dst+i*2+1,load8(\"0123456789abcdef\"+(b&15)));i=i+1;}store8(dst+len*2,0);return len*2;}",0,"Verified roots: 1/1");
+    ps_verify("requires readable_bytes(s,n) && n>=1;reads bytes(s,n);modifies nothing;ensures result==load8(s);fn first_byte(s,n){return load8(s);}reads nothing;modifies nothing;ensures result==97;fn pass_lit(){return first_byte(\"abc\",3);}",0,"Verified roots: 2/2");
+    ps_verify("requires load8(\"abc\")==98;verify;fn bad_lit(){return 0;}",1,"VACUOUS: requirements are unsatisfiable");
+    let lit_src="requires v>=0 && v<3;reads nothing;modifies nothing;ensures result>0;fn ch(v){return load8(\"abc\"+v);}fn main(){return ch(1);}";
+    t_native(lit_src,98,"");h_check(h_run(h_args(t_compiler,t_fixture,0,0,0,0)),98,"");t_checks=t_checks+1;
+    let lit_sha=h_sha(t_binary);t_program("fn ch(v){return load8(\"abc\"+v);}fn main(){return ch(1);}");t_compile();
+    t_assert(h_equal(lit_sha,h_sha(t_binary)),"string literal annotation erasure changed executable bytes");
     return t_done();
 }
 fn main(argc,argv) {return t_entry(argc,argv);}

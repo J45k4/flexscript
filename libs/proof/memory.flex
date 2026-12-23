@@ -56,6 +56,14 @@ fn pb_address_equal(memory,a,b) {
         if pb_same(memory,left,load64(bm+8)) {return pw_equal(c,load64(bm+16),pw_constant(c,-delta));}
         if pb_same(memory,left,load64(bm+16)) {return pw_equal(c,load64(bm+8),pw_constant(c,-delta));}
     }
+    if load64(am)==43 {
+        let rem=pw_remove_addend(c,left,right,0);
+        if rem {return pw_equal(c,rem,pw_constant(c,delta));}
+    }
+    if load64(bm)==43 {
+        let rem=pw_remove_addend(c,right,left,0);
+        if rem {return pw_equal(c,rem,pw_constant(c,-delta));}
+    }
     if !delta {return pw_equal(c,left,right);}
     // Comparisons across adjacent bytes reuse one symbolic base difference.
     // A comparison is modular, even when either address arithmetic wraps.
@@ -86,8 +94,9 @@ fn pb_address_distance(memory,base,address) {
     let c=load64(memory);
     let origin=pb_address_part(memory,base,0);
     let target=pb_address_part(memory,address,0);
-    let distance=pw_subtract(c,target,origin);
     let offset=pb_address_part(memory,address,1)-pb_address_part(memory,base,1);
+    if pb_same(memory,origin,target) {return pw_constant(c,offset);}
+    let distance=pw_subtract(c,target,origin);
     if offset {distance=pw_add(c,distance,pw_constant(c,offset));}
     return distance;
 }
@@ -299,22 +308,29 @@ fn pb_subrange_axiom(memory,outer,inner) {
     return pb_axiom(memory,pw_or(c,-granted,load64(inner+32)));
 }
 
+fn pb_contains_base(memory,word,target,depth) {
+    if pb_same(memory,word,target) {return 1;}
+    if depth>=8 {return 0;}
+    let meta=pw_meta(load64(memory),word);
+    if load64(meta)!=43 {return 0;}
+    return pb_contains_base(memory,load64(meta+8),target,depth+1) ||
+        pb_contains_base(memory,load64(meta+16),target,depth+1);
+}
+fn pb_shares_any_base(memory,a,b,depth) {
+    if pb_contains_base(memory,b,a,0) {return 1;}
+    if depth>=6 {return 0;}
+    let meta=pw_meta(load64(memory),a);
+    if load64(meta)!=43 {return 0;}
+    return pb_shares_any_base(memory,load64(meta+8),b,depth+1) ||
+        pb_shares_any_base(memory,load64(meta+16),b,depth+1);
+}
 // Select symbolic ranges expressed relative to one another or to a shared
 // base. The containment implication still uses the actual addresses.
 fn pb_span_shares_base(memory,base,address) {
     let origin=pb_address_part(memory,base,0);
     let target=pb_address_part(memory,address,0);
     if pb_same(memory,origin,target) {return 1;}
-    let c=load64(memory);
-    let right=pw_meta(c,target);
-    if load64(right)!=43 {return 0;}
-    let r0=load64(right+8);let r1=load64(right+16);
-    if pb_same(memory,origin,r0) || pb_same(memory,origin,r1) {return 1;}
-    let left=pw_meta(c,origin);
-    if load64(left)!=43 {return 0;}
-    let l0=load64(left+8);let l1=load64(left+16);
-    return pb_same(memory,l0,r0) || pb_same(memory,l0,r1) ||
-        pb_same(memory,l1,r0) || pb_same(memory,l1,r1);
+    return pb_shares_any_base(memory,origin,target,0) || pb_shares_any_base(memory,target,origin,0);
 }
 
 fn pb_predicate(memory,state,p,n,write) {

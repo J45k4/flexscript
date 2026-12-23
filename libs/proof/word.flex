@@ -171,6 +171,11 @@ fn pw_add_carry(context,a,b,carry) {
 fn pw_add(context,a,b) {return pw_add_at(context,a,b,0);}
 fn pw_add_at(context,a,b,depth) {
     if !a || !b {return pw_bad(context);}let original_a=a;let original_b=b;
+    // Exact modulo-2^width additive inverse cancellation: (x-y)+y == x.
+    let ma=pw_meta(context,a);
+    if load64(ma)==45 && load64(ma+16)==b {return load64(ma+8);}
+    let mb=pw_meta(context,b);
+    if load64(mb)==45 && load64(mb+16)==a {return load64(mb+8);}
     // Collapse constant offsets modulo the word width, including (x-k)+k.
     // Metadata is only a description of the actual bits, never an assumption.
     if load64(pw_meta(context,a))==1 {let swap=a;a=b;b=swap;}
@@ -215,22 +220,56 @@ fn pw_add_at(context,a,b,depth) {
     }
     return pw_note(context,pw_add_carry(context,a,b,-1),43,original_a,original_b);
 }
+fn pw_remove_addend(context,word,target,depth) {
+    if depth>=8 {return 0;}
+    if word==target {return pw_constant(context,0);}
+    let meta=pw_meta(context,word);if load64(meta)!=43 {return 0;}
+    let left=load64(meta+8);let right=load64(meta+16);
+    if left==target {return right;}
+    if right==target {return left;}
+    let rem=pw_remove_addend(context,left,target,depth+1);
+    if rem {return pw_add(context,rem,right);}
+    rem=pw_remove_addend(context,right,target,depth+1);
+    if rem {return pw_add(context,left,rem);}
+    return 0;
+}
 fn pw_subtract(context,a,b) {return pw_subtract_at(context,a,b,0);}
 fn pw_subtract_at(context,a,b,depth) {
     if !a || !b {return pw_bad(context);}if a==b {return pw_constant(context,0);}
+    let right=pw_meta(context,b);
+    if load64(right)==1 {
+        let bv=load64(right+8);
+        if load64(context)<64 {bv=bv&((1<<load64(context))-1);}
+        if !bv {return a;}
+    }
     let added=pw_meta(context,a);if load64(added)==43 {
         if load64(added+8)==b {return load64(added+16);}if load64(added+16)==b {return load64(added+8);}
+        if depth<128 {let rem=pw_remove_addend(context,a,b,0);if rem {return rem;}}
     }
     // Reassociate symbolic sums modulo 2^width as well as constants. Range
     // checks then share the same difference as their corresponding sum bound.
     // Limit metadata descent; the direct circuit remains an exact fallback.
-    let right=pw_meta(context,b);
+    // Exact modulo-2^width cancellation of shared minuend/subtrahend terms.
+    if depth<128 && load64(added)==45 && load64(right)==45 {
+        if load64(added+8)==load64(right+8) {
+            return pw_subtract_at(context,load64(right+16),load64(added+16),depth+1);
+        }
+        if load64(added+16)==load64(right+16) {
+            return pw_subtract_at(context,load64(added+8),load64(right+8),depth+1);
+        }
+    }
     if depth<128 && load64(added)==43 && load64(right)==43 {
-        let left_offset=pw_meta(context,load64(added+16));
-        let right_offset=pw_meta(context,load64(right+16));
+        let al=load64(added+8);let ar=load64(added+16);
+        let bl=load64(right+8);let br=load64(right+16);
+        if al==bl {return pw_subtract_at(context,ar,br,depth+1);}
+        if al==br {return pw_subtract_at(context,ar,bl,depth+1);}
+        if ar==bl {return pw_subtract_at(context,al,br,depth+1);}
+        if ar==br {return pw_subtract_at(context,al,bl,depth+1);}
+        let left_offset=pw_meta(context,ar);
+        let right_offset=pw_meta(context,br);
         // A shared constant offset cancels from a modular difference.
         if load64(left_offset)==1 && load64(right_offset)==1 && load64(left_offset+8)==load64(right_offset+8) {
-            return pw_subtract_at(context,load64(added+8),load64(right+8),depth+1);
+            return pw_subtract_at(context,al,bl,depth+1);
         }
     }
     if depth<128 && load64(right)==43 {
@@ -324,6 +363,23 @@ fn pw_path_conjunct(context,path,condition,remaining,depth) {
 }
 fn pw_signed_less(context,a,b) {
     if !a || !b {return pw_bad(context);}let sign=(load64(context)-1)*8;let x=load64(a+sign);let y=load64(b+sign);
+    let bm=pw_meta(context,b);
+    if load64(bm)==1 {
+        let bv=load64(bm+8);
+        if load64(context)<64 {bv=bv&((1<<load64(context))-1);}
+        if !bv {
+            let am=pw_meta(context,a);
+            if load64(am)==45 {
+                let u=load64(am+8);let v=load64(am+16);
+                let vm=pw_meta(context,v);
+                if load64(vm)==43 && (load64(pw_meta(context,load64(vm+8)))==1 || load64(pw_meta(context,load64(vm+16)))==1) {
+                    let su=load64(u+sign);let sv=load64(v+sign);
+                    return pw_select(context,pw_xor(context,su,sv),x,pw_unsigned_less(context,u,v));
+                }
+            }
+            return x;
+        }
+    }
     // Keep the compact comparator for plain/constant-offset words. Its gate
     // shape is important for quantified small-range obligations. Symbolic
     // range arithmetic benefits from sharing its normalized difference.
@@ -339,11 +395,48 @@ fn pw_signed_less(context,a,b) {
     let difference=pw_subtract(context,a,b);if !difference {return 0;}
     return pw_select(context,pw_xor(context,x,y),x,load64(difference+sign));
 }
+fn pw_shift_const_left(context,a,shift) {
+    let width=load64(context);if !shift {return a;}
+    let word=pw_word(context);if !word {return 0;}
+    let i=0;while i<width {
+        let lit= -1;if i>=shift {lit=load64(a+(i-shift)*8);}
+        store64(word+i*8,lit);i=i+1;
+    }
+    if load64(pw_meta(context,a))==1 {
+        let v=load64(pw_meta(context,a)+8)<<shift;
+        if width<64 {v=v&((1<<width)-1);}
+        pw_note(context,word,1,v,0);
+    }
+    return word;
+}
+fn pw_shift_const_right(context,a,shift) {
+    let width=load64(context);if !shift {return a;}
+    let word=pw_word(context);if !word {return 0;}
+    let sign=load64(a+(width-1)*8);
+    let i=0;while i<width {
+        let lit=sign;if i+shift<width {lit=load64(a+(i+shift)*8);}
+        store64(word+i*8,lit);i=i+1;
+    }
+    if load64(pw_meta(context,a))==1 {
+        let v=load64(pw_meta(context,a)+8);
+        if width<64 {v=(v<<(64-width))>>(64-width);}
+        v=v>>shift;
+        if width<64 {v=v&((1<<width)-1);}
+        pw_note(context,word,1,v,0);
+    }
+    return word;
+}
 fn pw_multiply(context,a,b) {
     if !a || !b {return pw_bad(context);}
     if load64(pw_meta(context,a))==1 {let swap=a;a=b;b=swap;}
     let multiplier=pw_meta(context,b);
     if load64(multiplier)==1 {
+        let width=load64(context);
+        if load64(pw_meta(context,a))==1 {
+            let v=load64(pw_meta(context,a)+8)*load64(multiplier+8);
+            if width<64 {v=v&((1<<width)-1);}
+            return pw_constant(context,v);
+        }
         let offset=0;let original=a;let meta=pw_meta(context,a);let scanning=1;
         while scanning {let kind=load64(meta);
             if (kind==43 || kind==45) && load64(pw_meta(context,load64(meta+16)))==1 {
@@ -354,12 +447,72 @@ fn pw_multiply(context,a,b) {
         // Exact distributivity modulo 2^width, including signed/wrapped
         // constants: (x+offset)*stride == x*stride + offset*stride.
         if a!=original {return pw_add(context,pw_multiply(context,a,b),pw_constant(context,offset*load64(multiplier+8)));}
-        let factor=load64(multiplier+8);let width=load64(context);if width<64 {factor=factor&((1<<width)-1);}
+        let factor=load64(multiplier+8);if width<64 {factor=factor&((1<<width)-1);}
         if !factor {return pw_constant(context,0);}
         if !(factor&(factor-1)) {
             let shift=0;while !(factor&(1<<shift)) {shift=shift+1;}
-            if !shift {return a;}return pw_shift(context,a,pw_constant(context,shift),0);
+            if !shift {return a;}return pw_shift_const_left(context,a,shift);
         }
+        // Prefer pure shift-and-add for sparse positive factors (and negated
+        // shift-and-add for sparse negative factors) so bounded nonnegative
+        // operands propagate zero upper bits at level 0 without a borrow chain.
+        let pop=0;let bit=0;
+        while bit<width {if (factor>>bit)&1 {pop=pop+1;}bit=bit+1;}
+        if pop<=4 {
+            let sum=0;bit=0;
+            while bit<width {
+                if (factor>>bit)&1 {
+                    let term=pw_shift_const_left(context,a,bit);
+                    if !term {return 0;}
+                    if sum {sum=pw_add(context,sum,term);if !sum {return 0;}}else {sum=term;}
+                }
+                bit=bit+1;
+            }
+            return sum;
+        }
+        let neg_factor= -factor;if width<64 {neg_factor=neg_factor&((1<<width)-1);}
+        let neg_pop=0;bit=0;
+        while bit<width {if (neg_factor>>bit)&1 {neg_pop=neg_pop+1;}bit=bit+1;}
+        if neg_pop<=4 {
+            let sum=0;bit=0;
+            while bit<width {
+                if (neg_factor>>bit)&1 {
+                    let term=pw_shift_const_left(context,a,bit);
+                    if !term {return 0;}
+                    if sum {sum=pw_add(context,sum,term);if !sum {return 0;}}else {sum=term;}
+                }
+                bit=bit+1;
+            }
+            return pw_negate(context,sum);
+        }
+        // Exact modulo-2^width signed-digit decomposition (NAF-like): emit a
+        // -1 digit on runs of >=3 ones or runs reaching width.
+        let pos=0;let neg=0;let carry=0;bit=0;
+        while bit<width {
+            let d=((factor>>bit)&1)+carry;
+            if d==0 {carry=0;}
+            else if d==2 {carry=1;}
+            else {
+                let sub=0;
+                if bit+1<width && ((factor>>(bit+1))&1) {
+                    if bit+2>=width || ((factor>>(bit+2))&1) {sub=1;}
+                }
+                let term=pw_shift_const_left(context,a,bit);
+                if !term {return 0;}
+                if sub {
+                    if neg {neg=pw_add(context,neg,term);if !neg {return 0;}}else {neg=term;}
+                    carry=1;
+                }else {
+                    if pos {pos=pw_add(context,pos,term);if !pos {return 0;}}else {pos=term;}
+                    carry=0;
+                }
+            }
+            bit=bit+1;
+        }
+        if !pos && !neg {return pw_constant(context,0);}
+        if !neg {return pos;}
+        if !pos {return pw_negate(context,neg);}
+        return pw_subtract(context,pos,neg);
     }
     let result=pw_constant(context,0);let width=load64(context);let i=0;
     while i<width {let part=pw_word(context);if !part {return 0;}let j=0;
@@ -368,7 +521,22 @@ fn pw_multiply(context,a,b) {
     }return result;
 }
 fn pw_shift(context,a,amount,right) {
-    if !a || !amount {return pw_bad(context);}let width=load64(context);let step=1;let stage=0;let result=a;
+    if !a || !amount {return pw_bad(context);}let width=load64(context);
+    if load64(pw_meta(context,amount))==1 {
+        let shift=load64(pw_meta(context,amount)+8)&(width-1);
+        if !shift {return a;}
+        if right {return pw_shift_const_right(context,a,shift);}
+        let offset=0;let original=a;let meta=pw_meta(context,a);let scanning=1;
+        while scanning {let kind=load64(meta);
+            if (kind==43 || kind==45) && load64(pw_meta(context,load64(meta+16)))==1 {
+                let value=load64(pw_meta(context,load64(meta+16))+8);if kind==45 {value= -value;}
+                offset=offset+value;a=load64(meta+8);meta=pw_meta(context,a);
+            }else {scanning=0;}
+        }
+        if a!=original {return pw_add(context,pw_shift_const_left(context,a,shift),pw_constant(context,offset<<shift));}
+        return pw_shift_const_left(context,a,shift);
+    }
+    let step=1;let stage=0;let result=a;
     while step<width {let word=pw_word(context);if !word {return 0;}let i=0;
         while i<width {let source=i-step;let fill= -1;if right {source=i+step;fill=load64(result+(width-1)*8);}
             if source>=0 && source<width {fill=load64(result+source*8);}

@@ -36,6 +36,7 @@ fn vr_effect(state,node,index,write) {
 fn vr_eval(state,node,entry) {
     if vr_stopped || !vr_tick() {return 0;}let kind=load64(node);
     if kind==1 {return load64(node+8);}
+    if kind==8 {return rm_string_addr(node);}
     if kind==21 || kind==22 {return rq_eval(state,node,entry);}
     if kind==23 {return load64(rq_values+load64(node+8)*8);}
     if kind==2 {let slot=load64(node+24);if slot<0 {let index= -slot-2;vr_effect(state,node,index,0);let globals=load64(state+48);if entry {globals=load64(state+56);}return load64(globals+index*8);}let values=load64(state+8);if entry {values=load64(state+16);}return load64(values+slot*8);}
@@ -132,8 +133,8 @@ fn vr_call(f,args,level,site,parent,entry) {
     if pt_trusted(f) {vr_stopped=1;ps_release(state);ph_restore_bindings(rq_values,bindings);return 0;}
     if !vr_stopped {vr_entry_rank(state);if !vr_stopped {vr_recursive_edge(state,parent,site);}}
     if !vr_stopped {vr_execute(state,load64(f+80));if !vr_stopped && load64(state+24) {vr_return(state,0);}}
-    if parent && !vr_stopped && !ph_kind(f) {let i=0;while i<pf_gcount {store64(load64(parent+48)+i*8,load64(load64(state+48)+i*8));i=i+1;}}
-    if parent && !vr_stopped && !ph_kind(f) {store64(parent+96,load64(state+96));}
+    if parent && !vr_stopped && !ph_spec_callable(f) {let i=0;while i<pf_gcount {store64(load64(parent+48)+i*8,load64(load64(state+48)+i*8));i=i+1;}}
+    if parent && !vr_stopped && !ph_spec_callable(f) {store64(parent+96,load64(state+96));}
     let result=load64(state+32);ps_release(state);ph_restore_bindings(rq_values,bindings);return result;
 }
 fn vr_replay(f,row,context,inputs,assignment) {

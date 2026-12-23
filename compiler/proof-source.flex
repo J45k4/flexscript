@@ -62,10 +62,31 @@ fn pf_local(name,size) {
     store64(pf_ghost_slots+pf_slots*8,pf_proof_depth!=0);
     pf_lcount=pf_lcount+1;pf_slots=pf_slots+1;return pf_slots-1;
 }
+fn pf_decode_string(start,end,out_len) {
+    let buf=alloc((end-start)+1);if buf<0 {fail("cannot allocate decoded string literal");}
+    let n=0;
+    while start<end {
+        let c=load8(source+start);start=start+1;
+        if c==92 {
+            c=load8(source+start);start=start+1;
+            if c==110 {c=10;}
+            else if c==114 {c=13;}
+            else if c==116 {c=9;}
+            else if c==48 {c=0;}
+        }
+        store8(buf+n,c);n=n+1;
+    }
+    store8(buf+n,0);store64(out_len,n);return buf;
+}
 fn pf_primary() {
     let site=token_start;let node=0;
     if token==257 {node=pf_node(1,token_value,0,0,site);next();}
-    else if token==258 {node=pf_node(8,0,0,0,site);next();}
+    else if token==258 {
+        let len_box=alloc(8);if len_box<0 {fail("cannot allocate string length");}
+        let bytes=pf_decode_string(token_start+1,token_start+token_size-1,len_box);
+        let byte_len=load64(len_box);syscall(11,len_box,8,0,0,0,0);
+        node=pf_node(8,bytes,byte_len,0,site);next();
+    }
     else if token==40 {next();node=pf_expression(1);expect(41);}
     else if token==45 || token==33 || token==126 {let op=token;next();node=pf_node(4,op,pf_expression(11),0,site);}
     else if token==256 {
@@ -161,7 +182,7 @@ fn pf_resolve_spec(node,f) {
     else if kind==21 || kind==22 {pf_resolve_spec(load64(node+8),f);pf_resolve_spec(load64(node+16),f);pf_resolve_spec(load64(node+24),f);}
     else if kind==3 {pf_resolve_spec(load64(node+16),f);pf_resolve_spec(load64(node+24),f);}
     else if kind==4 {pf_resolve_spec(load64(node+16),f);}else if kind==6 {pf_resolve_spec(load64(node+8),f);}
-    else if kind==8 {fail("strings are not supported in verifier expressions");}return 0;
+    return 0;
 }
 fn pf_frame() {
     if is("nothing") {next();return 0;}
@@ -201,12 +222,13 @@ fn pf_scan() {
     let head=0;let tail=0;let flags=0;let seen_function=0;let definition_kind=0;let definition_start=0;
     while token {
         let site=token_start;
-        if is("requires") || is("ensures") || is("verify") || is("reads") || is("modifies") || is("releases") || is("decreases") || is("trusted") || is("terminates") {
+        if is("requires") || is("ensures") || is("verify") || is("reads") || is("modifies") || is("releases") || is("decreases") || is("trusted") || is("terminates") || is("pure") {
             let kind=1;if is("ensures") {kind=2;}if is("verify") {kind=3;if flags&1 {fail("duplicate verify marker");}flags=flags|1;}
             if is("reads") {kind=4;}if is("modifies") {kind=5;}if is("decreases") {kind=6;if flags&2 {fail("duplicate function decreases clause");}flags=flags|2;}
             if is("trusted") {kind=7;if flags&4 {fail("duplicate trusted marker");}flags=flags|4;}
             if is("terminates") {kind=8;if flags&8 {fail("duplicate terminates marker");}flags=flags|8;}
             if is("releases") {kind=9;}
+            if is("pure") {kind=10;if flags&16 {fail("duplicate pure marker");}flags=flags|16;pf_has_helpers=1;}
             next();let expression=0;if kind<3 {pf_phase=kind;expression=pf_expression(1);pf_phase=0;}else if kind==4 || kind==5 || kind==9 {expression=pf_frame();}
             else if kind==6 {pf_phase=1;expression=pf_expression(1);let last=expression;let count=1;
                 while token==44 {if count>=16 {fail("too many decreases tuple components");}next();let part=pf_expression(1);store64(last+48,part);last=part;count=count+1;}pf_phase=0;
@@ -219,7 +241,7 @@ fn pf_scan() {
             let f=pf_functions+pf_count*128;let clear=0;while clear<128 {store64(f+clear,0);clear=clear+8;}
             let name=source+token_start;let size=token_size;if reserved(name,size) || pf_function(name,size) || pf_global(name,size)>=0 {fail("invalid or duplicate function");}
             store64(f,name);store64(f+8,size);store64(f+16,pf_module);store64(f+24,site);store64(f+64,head);
-            let function_flags=definition_kind;if flags&4 {function_flags=function_flags|8;}if flags&8 {function_flags=function_flags|16;}
+            let function_flags=definition_kind;if flags&4 {function_flags=function_flags|8;}if flags&8 {function_flags=function_flags|16;}if flags&16 {function_flags=function_flags|64;}
             store64(f+104,function_flags);if head || definition_kind {store64(f+72,1);}pf_count=pf_count+1;head=0;tail=0;flags=0;seen_function=1;
             next();expect(40);pf_lcount=0;pf_slots=0;pf_depth=1;pf_proof_depth=0;
             if token!=41 {let more=1;while more {if token!=256 {fail("expected parameter name");}
@@ -246,14 +268,14 @@ fn pf_scan() {
 fn pf_prepare() {
     if pf_ready || frontend_language || tx_recording {return 0;}pf_ready=1;let found=pf_verifying;let i=0;
     while i<module_count && !found {select_module(i);pos=load64(modules+i*64+48);next();
-        while token && !found {if token==256 && (is("requires") || is("ensures") || is("verify") || is("assert") || is("modifies") || is("reads") || is("releases") || is("trusted") || is("terminates") || is("invariant") || is("decreases") || is("ghost") || is("proof") || is("spec") || is("lemma")) {found=1;}next();}i=i+1;
+        while token && !found {if token==256 && (is("requires") || is("ensures") || is("verify") || is("assert") || is("modifies") || is("reads") || is("releases") || is("trusted") || is("terminates") || is("pure") || is("invariant") || is("decreases") || is("ghost") || is("proof") || is("spec") || is("lemma")) {found=1;}next();}i=i+1;
     }if !found {return 0;}
     pf_functions=alloc(source_function_capacity*128);pf_globals=alloc(2048*32);pf_copies=alloc(256*8);pf_nodes=alloc(pf_node_capacity()*64);pf_spans=alloc(16384*24);pf_locals=alloc(4096*32);pf_ghost_slots=alloc(4096*8);
     if pf_functions<0 || pf_globals<0 || pf_copies<0 || pf_nodes<0 || pf_spans<0 || pf_locals<0 || pf_ghost_slots<0 {fail("cannot allocate verifier syntax");}
     pf_count=0;pf_gcount=0;pf_used=0;pf_span_count=0;pf_lowerings=0;pf_has_helpers=0;i=0;
     while i<module_count {let m=modules+i*64;let copy=alloc(load64(m+16)+1);if copy<0 {fail("cannot retain verifier source");}net_copy(copy,load64(m+8),load64(m+16));store64(pf_copies+i*8,copy);i=i+1;}
     i=0;while i<module_count {pf_select(i);pos=load64(modules+i*64+48);next();pf_scan();i=i+1;}
-    i=0;while i<pf_count {let f=pf_functions+i*128;let clause=load64(f+64);while clause {if load64(clause)<4 {pf_resolve_spec(load64(clause+8),f);}else if load64(clause)<6 || load64(clause)==9 {pf_resolve_frame(clause,f);}else {let part=load64(clause+8);while part {pf_resolve_spec(part,f);part=load64(part+48);}}clause=load64(clause+48);}
+    i=0;while i<pf_count {let f=pf_functions+i*128;let clause=load64(f+64);while clause {if load64(clause)<3 {pf_resolve_spec(load64(clause+8),f);}else if load64(clause)==4 || load64(clause)==5 || load64(clause)==9 {pf_resolve_frame(clause,f);}else if load64(clause)==6 {let part=load64(clause+8);while part {pf_resolve_spec(part,f);part=load64(part+48);}}clause=load64(clause+48);}
         if load64(f+104) || load64(f+72) || pf_has_helpers {pf_body(f);}i=i+1;
     }
     ph_validate();

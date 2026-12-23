@@ -18,6 +18,8 @@ fn suite(compiler) {
     ps_verify("requires x==3;ensures old(forall i in 0..x: i<x);fn snapshot(x){x=0;return x;}",0,"Verified roots: 1/1");
     ps_verify("fn proof_values(){ghost let n=3;proof {let all=forall i in 0..n: i<n;assert all;}return 0;}",0,"Verified roots: 1/1");
     ps_verify("requires n>=0 && n<=4;fn quant_loop(n){let x=0;invariant x>=0 && x<=n;invariant forall i in 0..x: i<n;decreases n-x;while x<n {x=x+1;}return x;}",0,"Verified roots: 1/1");
+    ps_verify("requires len>=0 && len<=4;requires readable_bytes(a,len);requires readable_bytes(b,len);reads bytes(a,len);reads bytes(b,len);modifies nothing;ensures result==(forall k in 0..len: load8(a+k)==load8(b+k));fn eq_upto4(a,b,len){let i=0;invariant i>=0 && i<=len;invariant forall k in 0..i: load8(a+k)==load8(b+k);decreases len-i;while i<len{if load8(a+i)!=load8(b+i){return 0;}i=i+1;}return 1;}",0,"Verified roots: 1/1");
+    ps_verify("requires len>=0 && len<=16;requires readable_bytes(a,len);reads bytes(a,len);modifies nothing;ensures forall k in 0..len: load8(a+k)<256;fn bytes_upto16(a,len){let i=0;invariant i>=0 && i<=len;invariant forall k in 0..i: load8(a+k)<256;decreases len-i;while i<len{assert load8(a+i)<256;i=i+1;}return 0;}",0,"Verified roots: 1/1");
     ps_verify("ensures forall i in 0..2: i==0 || 1/i==1;fn safe(){return 0;}",0,"Verified roots: 1/1");
     ps_verify("ensures forall i in 0..2: 1/i==1;fn unsafe(){return 0;}",1,"COUNTEREXAMPLE: arithmetic safety");
     ps_verify("ensures exists i in 0..2: i==0 || 1/(i-1)==1;fn unsafe(){return 0;}",1,"COUNTEREXAMPLE: arithmetic safety");

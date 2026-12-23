@@ -236,7 +236,104 @@ fn tw_common_path_facts() {
     pw_release(context);
     return 0;
 }
+fn tw_const_mul_and_cancellation() {
+    let values=h_take(64);
+    store64(values,0);store64(values+8,1);store64(values+16,-1);
+    store64(values+24,0x8000000000000000);store64(values+32,0x7fffffffffffffff);
+    store64(values+40,42);store64(values+48,-17);store64(values+56,0x123456789abcdef0);
+    let factors=h_take(64);
+    store64(factors,3);store64(factors+8,5);store64(factors+16,7);store64(factors+24,10);
+    store64(factors+32,-3);store64(factors+40,40);store64(factors+48,-1);store64(factors+56,15);
+    let k=0;
+    while k<8 {
+        let factor=load64(factors+k*8);
+        let c=pw_context(64,131072,1024);let x=pw_input(c);
+        let res=pw_multiply(c,x,pw_constant(c,factor));
+        tw_check(load64(c+8)<1000,"constant multiply exceeded compact gate budget");
+        let formula=pw_cnf(c,65);let search=pv_search(formula,262144);
+        let clauses=load64(formula+8);let literals=load64(formula+16);
+        let idx=0;
+        while idx<8 {
+            let xv=load64(values+idx*8);let want=xv*factor;
+            store64(formula+8,clauses);store64(formula+16,literals);
+            tw_bind(c,formula,x,xv);
+            tw_check(pv_decide(search,2000000,2000000)==1,"strength-reduced multiply SAT");
+            tw_check(pw_model_word(c,res,load64(search+8))==want,"strength-reduced multiply mismatch");
+            let bit=idx%64;let lit=load64(res+bit*8);if (want>>bit)&1 {lit= -lit;}
+            tw_check(pw_emit(c,formula,lit,0,0,0,1),"strength-reduced multiply negate");
+            tw_check(pv_decide(search,2000000,2000000)==2,"strength-reduced multiply UNSAT");
+            tw_cases=tw_cases+1;idx=idx+1;
+        }
+        syscall(11,search,104+(load64(formula)+1)*16+load64(search+48)*32,0,0,0,0);
+        syscall(11,formula,64+load64(formula+24)*16+load64(formula+32)*8,0,0,0,0);
+        pw_release(c);k=k+1;
+    }
+    let c=pw_context(64,131072,1024);
+    let x=pw_input(c);let y=pw_input(c);let z=pw_input(c);
+    let shifted=pw_shift(c,pw_add(c,x,pw_constant(c,3)),pw_constant(c,2),0);
+    let xy=pw_subtract(c,x,y);let xz=pw_subtract(c,x,z);
+    let yx=pw_subtract(c,y,x);let zx=pw_subtract(c,z,x);
+    let px_y=pw_add(c,x,y);let px_z=pw_add(c,x,z);let pz_x=pw_add(c,z,x);
+    let px_yz=pw_add(c,px_y,z);
+    let g0=load64(c+8);
+    let d1=pw_subtract(c,xy,xz);
+    let d2=pw_subtract(c,yx,zx);
+    let d3=pw_subtract(c,px_y,px_z);
+    let d4=pw_subtract(c,px_yz,x);
+    let d5=pw_subtract(c,px_y,pz_x);
+    tw_check(load64(c+8)-g0<2000,"modular cancellations should avoid extra subtractors");
+    let formula=pw_cnf(c,193);let search=pv_search(formula,262144);
+    let clauses=load64(formula+8);let literals=load64(formula+16);
+    let idx=0;
+    while idx<8 {
+        let xv=load64(values+idx*8);let yv=load64(values+((idx+1)%8)*8);let zv=load64(values+((idx+3)%8)*8);
+        store64(formula+8,clauses);store64(formula+16,literals);
+        tw_bind(c,formula,x,xv);tw_bind(c,formula,y,yv);tw_bind(c,formula,z,zv);
+        tw_check(pv_decide(search,2000000,2000000)==1,"cancellation SAT");
+        let a=load64(search+8);
+        tw_check(pw_model_word(c,shifted,a)==((xv+3)<<2),"shifted offset mismatch");
+        tw_check(pw_model_word(c,d1,a)==(zv-yv),"(x-y)-(x-z) mismatch");
+        tw_check(pw_model_word(c,d2,a)==(yv-zv),"(y-x)-(z-x) mismatch");
+        tw_check(pw_model_word(c,d3,a)==(yv-zv),"(x+y)-(x+z) mismatch");
+        tw_check(pw_model_word(c,d4,a)==(yv+zv),"((x+y)+z)-x mismatch");
+        tw_check(pw_model_word(c,d5,a)==(yv-zv),"(x+y)-(z+x) mismatch");
+        tw_cases=tw_cases+1;idx=idx+1;
+    }
+    syscall(11,search,104+(load64(formula)+1)*16+load64(search+48)*32,0,0,0,0);
+    syscall(11,formula,64+load64(formula+24)*16+load64(formula+32)*8,0,0,0,0);
+    pw_release(c);
+    // Verify doubling subtraction cancellation is exact without extra subtractors.
+    c=pw_context(64,131072,1024);
+    let max_cap=pw_input(c);let old_cap=pw_input(c);let new_cap=pw_input(c);
+    let diff=pw_subtract(c,pw_subtract(c,max_cap,new_cap),pw_subtract(c,max_cap,old_cap));
+    let dm=pw_meta(c,diff);
+    tw_check(load64(dm)==45 && load64(dm+8)==old_cap && load64(dm+16)==new_cap,"(max_cap-new_cap)-(max_cap-old_cap) must cancel directly to old_cap-new_cap");
+    pw_release(c);
+    // Verify (x-y)+y == x and y+(x-y) == x cancel directly across 64-bit corner values.
+    c=pw_context(64,131072,1024);
+    x=pw_input(c);y=pw_input(c);
+    let sub_xy=pw_subtract(c,x,y);
+    let add_l=pw_add(c,sub_xy,y);
+    let add_r=pw_add(c,y,sub_xy);
+    tw_check(add_l==x && add_r==x,"(x-y)+y and y+(x-y) must cancel directly to x");
+    formula=pw_cnf(c,129);search=pv_search(formula,262144);
+    clauses=load64(formula+8);literals=load64(formula+16);
+    idx=0;
+    while idx<8 {
+        let xv=load64(values+idx*8);let yv=load64(values+((idx+1)%8)*8);
+        store64(formula+8,clauses);store64(formula+16,literals);
+        tw_bind(c,formula,x,xv);tw_bind(c,formula,y,yv);
+        tw_check(pv_decide(search,2000000,2000000)==1,"add-sub inverse SAT");
+        tw_check(pw_model_word(c,add_l,load64(search+8))==xv,"(x-y)+y mismatch");
+        tw_check(pw_model_word(c,add_r,load64(search+8))==xv,"y+(x-y) mismatch");
+        tw_cases=tw_cases+1;idx=idx+1;
+    }
+    syscall(11,search,104+(load64(formula)+1)*16+load64(search+48)*32,0,0,0,0);
+    syscall(11,formula,64+load64(formula+24)*16+load64(formula+32)*8,0,0,0,0);
+    pw_release(c);
+    return 0;
+}
 fn main(argc,argv) {
-    h_environment(argc,argv);tw_suite(1,1);tw_suite(2,1);tw_suite(4,1);tw_suite(64,0);tw_constant_division();tw_constant_dividends();tw_affine_products();tw_constant_products();tw_limits();tw_large_gate_identifiers();tw_common_path_facts();
+    h_environment(argc,argv);tw_suite(1,1);tw_suite(2,1);tw_suite(4,1);tw_suite(64,0);tw_constant_division();tw_constant_dividends();tw_affine_products();tw_constant_products();tw_const_mul_and_cancellation();tw_limits();tw_large_gate_identifiers();tw_common_path_facts();
     h_print(1,h_cat3("PASS: ",h_int(tw_checks),h_cat3(" word checks across ",h_int(tw_cases)," assignments; checked SAT and UNSAT evidence\n")));return 0;
 }

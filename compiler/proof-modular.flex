@@ -128,9 +128,9 @@ fn pm_run() {
     }}
     pm_close(pm_deps);pm_close(pm_closures);let passed=0;let conditional=0;i=0;
     while i<pf_count {let f=pf_functions+i*128;let info=pm_row(f);let total=load64(info+8)==1;let partial=load64(info+16);let loops=load64(info+24);let recursive=load64(info+32);let j=0;
-        if ph_kind(f) {partial=partial && total;}
+        if ph_spec_callable(f) {partial=partial && total;}
         while j<pf_count {if pm_bit(pm_deps,i,j) {let other=pm_info+j*64;total=total && load64(other+8)==1;partial=partial && load64(other+16);
-            if ph_kind(pf_functions+j*128) {partial=partial && load64(other+8)==1;}loops=loops+load64(other+24);recursive=recursive|load64(other+32);}j=j+1;}
+            if ph_spec_callable(pf_functions+j*128) {partial=partial && load64(other+8)==1;}loops=loops+load64(other+24);recursive=recursive|load64(other+32);}j=j+1;}
         store64(info+48,total);store64(info+56,partial);
         if pt_root(f) {let assumptions=pt_used(i);print(1,"RESULT ");vf_text(load64(f),load64(f+8));print(1,"\n");
             if load64(pm_vacuous+i*8) {let checked=1;j=0;while j<pf_count {if pm_bit(pm_req_deps,i,j) && !pm_total(j) {checked=0;}j=j+1;}

@@ -17,6 +17,24 @@ fn pq_parse(kind,site) {
     let slot=pq_depth;store64(pq_names+slot*16,name);store64(pq_names+slot*16+8,size);pq_depth=pq_depth+1;
     let condition=pf_expression(1);pq_depth=pq_depth-1;let node=pf_node(kind,start,end,condition,site);store64(node+56,slot);return node;
 }
+fn vq_within(path,nonempty,count,bound) {
+    let within=pw_or(vf_context,-nonempty,-pw_unsigned_less(vf_context,pw_constant(vf_context,bound),count));
+    if within==1 {return 1;}
+    let probe=vf_budget/16;if probe>4000000 {probe=4000000;}
+    if !probe {return 0;}
+    let query=pw_and(vf_context,path,-within);
+    let saved_reason=vf_query_reason;
+    vf_query_release();
+    vf_formula=pw_cnf_query(vf_context,query);
+    let checked=0;
+    if vf_formula {
+        vf_search=pv_search(vf_formula,262144);
+        if vf_search {checked=pv_decide(vf_search,probe,probe);}
+    }
+    vf_query_release();
+    vf_query_reason=saved_reason;
+    return checked==2;
+}
 fn vq_eval(state,node,entry) {
     if !vq_values {vq_values=alloc(128*8);if vq_values<0 {fail("cannot allocate symbolic quantifier bindings");}}
     let start=vf_eval(state,load64(node+8),entry);let end=vf_eval(state,load64(node+16),entry);
@@ -27,8 +45,22 @@ fn vq_eval(state,node,entry) {
         let checked=vf_query(pw_and(vf_context,path,-within));vf_query_release();
         if checked!=2 {return vf_unproved(node,"quantifier range could not be proved to contain at most 64 values");}
     }
+    let limit=64;
+    if nonempty== -1 {limit=0;}
+    else if load64(pw_meta(vf_context,count))==1 {
+        let exact=load64(pw_meta(vf_context,count)+8);
+        if exact>=0 && exact<64 {limit=exact;}
+    }else if path!= -1 && vf_budget>=256 {
+        let lo=0;let hi=64;
+        while lo<hi && !load64(vf_context+72) {
+            let mid=(lo+hi)/2;
+            if vq_within(path,nonempty,count,mid) {hi=mid;}
+            else {lo=mid+1;}
+        }
+        limit=hi;
+    }
     let all=load64(node)==21;let answer= -1;if all {answer=1;}let i=0;let slot=load64(node+56);let assumptions=path;
-    while i<64 && nonempty!= -1 && !vf_problem && !load64(vf_context+72) {
+    while i<limit && nonempty!= -1 && !vf_problem && !load64(vf_context+72) {
         let offset=pw_constant(vf_context,i);let candidate=pw_add(vf_context,start,offset);
         let member=pw_and(vf_context,nonempty,pw_unsigned_less(vf_context,offset,count));
         // Signed membership also excludes wrapping candidates explicitly. The

@@ -3,6 +3,8 @@ fn suite(compiler) {
     t_init(compiler);let p=0;
     ps_verify("ensures result==x-y; fn shifted_distance(x,y){return (x+16)-(y+16);}",0,"Verified roots: 1/1");
     ps_verify("ensures result==x-y; fn shifted_rank(x,y){return x-(y+1)+1;}",0,"Verified roots: 1/1");
+    ps_verify("requires len>=0 && len<=4096;reads nothing;modifies nothing;ensures result>=0 && result<=len*2;ensures result*3<=len*4+4;fn b64_len_merged(len){let i=0;let j=0;invariant i>=0 && i<=len;invariant j>=0 && j<=i*2;invariant j*3==i*4;decreases len-i;while i+3<=len{i=i+3;j=j+4;}if i<len{if i+1==len{j=j+2;}else{j=j+3;}}return j;}",0,"Verified roots: 1/1");
+    ps_verify("requires cap>=1 && cap<=max_cap && max_cap>=1 && max_cap<=0x20000000;reads nothing;modifies nothing;ensures result==0 || (result>=cap && result>=need+1 && result<=max_cap);ensures (need>=0 && need<max_cap)==(result>0);fn next_cap(cap,need,max_cap){if need<0 || need>=max_cap{return 0;}if need+1<=cap{return cap;}let next_cap=cap;invariant next_cap>=cap && next_cap<=max_cap;decreases max_cap-next_cap;while next_cap<need+1{if next_cap+next_cap>=max_cap{next_cap=max_cap;}else{next_cap=next_cap+next_cap;}}return next_cap;}",0,"Verified roots: 1/1");
     p=ps_verify("requires x==0x7fffffffffffffff; requires y==0x7ffffffffffffffe; ensures result==0; fn wrapped_shift(x,y){return (x+16)-(y+16);}",1,"COUNTEREXAMPLE: postcondition");
     t_assert(h_has(h_out(p),"concrete replay:"),"wrapped subtraction counterexample did not replay");
     ps_verify("requires n>=0; ensures result==old(n); fn count_to(n){let i=0; invariant i>=0 && i<=n; decreases n-i; while i<n{i=i+1;}return i;}",0,"termination by checked loop measures");

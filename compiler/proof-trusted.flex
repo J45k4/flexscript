@@ -4,9 +4,11 @@ fn pt_trusted(f) {return f && (load64(f+104)&8);}
 fn pt_terminates(f) {return f && (load64(f+104)&16);}
 fn pt_root(f) {return load64(f+72) && !pt_trusted(f);}
 fn pt_validate(f) {
-    let trusted=pm_clause(f,7);let terminates=pm_clause(f,8);
+    let trusted=pm_clause(f,7);let terminates=pm_clause(f,8);let pure_clause=pm_clause(f,10);
+    if pure_clause && ph_kind(f) {ph_error(pure_clause,"pure cannot annotate spec functions or lemmas");}
     if terminates && !trusted {ph_error(terminates,"terminates requires a trusted boundary");}
     if !trusted {return 0;}
+    if pure_clause {ph_error(trusted,"pure functions cannot be trusted");}
     if ph_kind(f) {ph_error(trusted,"spec functions and lemmas cannot be trusted");}
     if pm_clause(f,3) {ph_error(trusted,"trusted and verify cannot annotate the same function");}
     if pm_clause(f,6) {ph_error(trusted,"trusted functions cannot use decreases; use terminates for an explicit assumption");}

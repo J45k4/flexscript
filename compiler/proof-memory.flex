@@ -14,12 +14,14 @@ global vm_choice_tail=0;
 global vm_allocations=0;
 global vm_disjoint_spans=0;
 global vm_disjoint_count=0;
+global vm_strings=0;
+global vm_string_count=0;
 global rm_model=0;
 global rm_allocations=0;
 global rm_identity=0;
 fn vm_take(size) {let p=alloc(size+16);if p<0 {fail("cannot allocate memory proof state");}store64(p,vm_allocations);store64(p+8,size+16);vm_allocations=p;return p+16;}
 fn vm_release() {
-    vm_disjoint_spans=0;vm_disjoint_count=0;
+    vm_disjoint_spans=0;vm_disjoint_count=0;vm_strings=0;vm_string_count=0;
     while vm_allocations {let p=vm_allocations;vm_allocations=load64(p);syscall(11,p,load64(p+8),0,0,0,0);}
     if vm_memory {pb_release(vm_memory);vm_memory=0;}return 0;
 }
@@ -34,7 +36,7 @@ fn vm_primitive(node) {
 fn vm_validate(owner,node,kind) {
     let count=1;if kind==3 || kind==4 || kind==6 || kind==7 || kind==9 {count=2;}if kind==8 {count=4;}
     if load64(node+56)!=count {if load64(node)==7 {ph_error(node,"wrong builtin argument count");}ph_error(node,"wrong memory operation argument count");}
-    if kind>=3 && kind<=5 && (load64(node)!=7 || ph_kind(owner)) {ph_error(node,"proof expressions cannot modify or allocate memory");}return 0;
+    if kind>=3 && kind<=5 && (load64(node)!=7 || ph_spec_callable(owner)) {ph_error(node,"proof expressions cannot modify or allocate memory");}return 0;
 }
 // Frame info: ready, read regions, content-write regions, pending accesses,
 // lifetime-release regions. Each region is an entry pointer/length/next tuple.
@@ -68,12 +70,157 @@ fn vm_frame_span_inside(frame,p,n) {
     }
     return allowed;
 }
+fn vm_proof_string_literal(node) {
+    vm_used=1;
+    if !vm_strings {vm_strings=vm_take(64*56);}
+    let i=0;
+    while i<vm_string_count {
+        let row=vm_strings+i*56;
+        if load64(row)==node {return load64(row+24);}
+        i=i+1;
+    }
+    if vm_string_count>=64 {return vf_unproved(node,"string literal capacity exceeded");}
+    let addr=pw_input(vf_context);
+    if !addr || load64(vf_context+72) {return vf_unproved(node,"word-circuit capacity exceeded");}
+    let bytes=load64(node+8);let len=load64(node+16);
+    let row=vm_strings+vm_string_count*56;
+    store64(row,node);store64(row+8,bytes);store64(row+16,len);store64(row+24,addr);
+    store64(row+32,0);store64(row+40,0);store64(row+48,0);
+    vm_string_count=vm_string_count+1;
+    let span=pw_constant(vf_context,len+1);
+    pb_axiom(vm_memory,pb_valid(vm_memory,addr,span));
+    pb_axiom(vm_memory,pb_permission(vm_memory,load64(vm_memory+176),addr,span,0));
+    i=0;
+    while i<vm_string_count-1 && !load64(vf_context+72) {
+        let prev=vm_strings+i*56;
+        if !equal(load64(prev+8),load64(prev+16),bytes,len) {
+            let prev_span=pw_constant(vf_context,load64(prev+16)+1);
+            pb_axiom(vm_memory,pb_disjoint(vm_memory,load64(prev+24),prev_span,addr,span));
+        }
+        i=i+1;
+    }
+    return addr;
+}
+fn vm_byte_mux_at(bytes,len,off,bit,base) {
+    if base>len {return 0;}
+    if !bit {return pw_constant(vf_context,load8(bytes+base));}
+    let half=1<<(bit-1);
+    let lo=vm_byte_mux_at(bytes,len,off,bit-1,base);
+    let hi=vm_byte_mux_at(bytes,len,off,bit-1,base+half);
+    if !lo || !hi {return lo;}
+    let sel=load64(off+(bit-1)*8);
+    let word=pw_word(vf_context);if !word {return 0;}
+    let width=load64(vf_context);let b=0;
+    while b<width {
+        let lit= -1;
+        if b<8 {lit=pw_select(vf_context,sel,load64(hi+b*8),load64(lo+b*8));}
+        store64(word+b*8,lit);b=b+1;
+    }
+    return word;
+}
+fn vm_byte_mux(bytes,len,off) {
+    let bits=0;while (1<<bits)<=len {bits=bits+1;}
+    return vm_byte_mux_at(bytes,len,off,bits,0);
+}
+fn vm_string_constraints() {
+    if !vm_string_count {return 1;}
+    let c=load64(vm_memory);let dargs=vm_take(32);let s=0;
+    while s<vm_string_count && !load64(vm_memory+112) && !load64(c+72) {
+        let row=vm_strings+s*56;
+        let bytes=load64(row+8);let len=load64(row+16);let addr=load64(row+24);
+        let span=pw_constant(c,len+1);
+        let r=load64(row+40);
+        while r<load64(vm_memory+88) && !load64(vm_memory+112) && !load64(c+72) {
+            let region=load64(vm_memory+80)+r*80;
+            if load64(region+24)==1 {
+                let sep=0;
+                if vm_disjoint_count<28 {
+                    store64(dargs,addr);store64(dargs+8,span);
+                    store64(dargs+16,load64(region+8));store64(dargs+24,load64(region+16));
+                    sep=vm_disjoint_span(dargs);
+                }else {
+                    sep=pb_disjoint(vm_memory,addr,span,load64(region+8),load64(region+16));
+                }
+                pb_axiom(vm_memory,pw_or(c,-load64(region+32),sep));
+            }
+            r=r+1;
+        }
+        store64(row+40,r);
+        let k=load64(row+48);
+        while k<load64(vm_memory+16) && !load64(vm_memory+112) && !load64(c+72) {
+            let node=load64(vm_memory+8)+k*80;
+            if load64(node)==3 {
+                pb_axiom(vm_memory,pw_or(c,-load64(node+40),pb_disjoint(vm_memory,addr,span,load64(node+16),load64(node+24))));
+            }
+            k=k+1;
+        }
+        store64(row+48,k);
+        let i=load64(row+32);
+        while i<load64(vm_memory+64) && !load64(vm_memory+112) && !load64(c+72) {
+            let obs=load64(vm_memory+56)+i*48;
+            if !load64(load64(obs)) {
+                let a=load64(obs+8);
+                let in_lit=pb_member(vm_memory,addr,span,a);
+                if in_lit!= -1 {
+                    pb_axiom(vm_memory,pw_or(c,-in_lit,pw_and(c,load64(obs+24),pw_and(c,-load64(obs+32),pw_truth(c,load64(obs+40))))));
+                    if pb_same(vm_memory,pb_address_part(vm_memory,a,0),addr) {
+                        let off=pb_address_part(vm_memory,a,1);
+                        if off>=0 && off<=len {
+                            pb_axiom(vm_memory,pw_equal(c,load64(obs+16),pw_constant(c,load8(bytes+off))));
+                        }
+                    }else if len<=64 {
+                        let off=pb_address_distance(vm_memory,addr,a);
+                        let expected=vm_byte_mux(bytes,len,off);
+                        if expected {pb_axiom(vm_memory,pw_or(c,-in_lit,pw_equal(c,load64(obs+16),expected)));}
+                    }
+                }
+            }
+            i=i+1;
+        }
+        store64(row+32,i);
+        s=s+1;
+    }
+    return !load64(vm_memory+112) && !load64(c+72);
+}
+fn vm_all_constraints() {
+    if !vm_string_count {return pb_constraints(vm_memory);}
+    let c=load64(vm_memory);let changed=1;let result=0;
+    while changed && !load64(vm_memory+112) && !load64(c+72) {
+        let obs=load64(vm_memory+64);let regs=load64(vm_memory+88);let nodes=load64(vm_memory+16);
+        result=pb_constraints(vm_memory);if !result {return 0;}
+        if !vm_string_constraints() {return 0;}
+        result=load64(vm_memory+104);
+        changed=obs!=load64(vm_memory+64) || regs!=load64(vm_memory+88) || nodes!=load64(vm_memory+16);
+    }
+    return result;
+}
+fn vm_string_contains(address) {
+    let yes= -1;let i=0;
+    while i<vm_string_count {
+        let row=vm_strings+i*56;
+        yes=pw_or(vf_context,yes,pb_member(vm_memory,load64(row+24),pw_constant(vf_context,load64(row+16)+1),address));
+        i=i+1;
+    }
+    return yes;
+}
+fn vm_string_span_inside(p,n) {
+    let allowed= -1;let i=0;
+    while i<vm_string_count {
+        let row=vm_strings+i*56;let base=load64(row+24);
+        if pb_span_shares_base(vm_memory,base,p) {
+            let span=pw_constant(vf_context,load64(row+16)+1);
+            allowed=pw_or(vf_context,allowed,pw_and(vf_context,pb_valid(vm_memory,base,span),pb_span_contains(vm_memory,base,span,p,n)));
+        }
+        i=i+1;
+    }
+    return allowed;
+}
 fn vm_check_access(state,event) {
     let info=load64(state+120);let write=load64(event+16);let frame=load64(info+8);let declared=load64(load64(state)+96);let kind="read frame";
     if write==1 {frame=load64(info+16);declared=load64(load64(state)+112);kind="write frame";}
     if write==2 {frame=load64(info+32);declared=pm_clause(load64(state),9);kind="release frame";}if !declared {return 0;}
     let saved=load64(state+24);store64(state+24,load64(event+24));let p=load64(event);let n=load64(event+8);let bytes=load64(event+40);let safe=1;
-    if bytes && frame && !load64(frame+16) && !vm_allocated {
+    if bytes && frame && !load64(frame+16) && !vm_allocated && (write || !vm_string_count) {
         let base=load64(frame);let size=load64(frame+8);
         // For one valid entry span, containment checks the same byte set as
         // individual memberships of this contiguous, nonempty access.
@@ -81,15 +228,27 @@ fn vm_check_access(state,event) {
     } else if bytes {
         let i=0;
         while i<bytes {
-            safe=pw_and(vf_context,safe,vm_frame_allows(state,frame,load64(event+56),pw_add(vf_context,p,pw_constant(vf_context,i))));
+            let at=pw_add(vf_context,p,pw_constant(vf_context,i));
+            let ok=vm_frame_allows(state,frame,load64(event+56),at);
+            if !write && vm_string_count {ok=pw_or(vf_context,ok,vm_string_contains(at));}
+            safe=pw_and(vf_context,safe,ok);
             i=i+1;
         }
     } else {
         let address=pw_input(vf_context);
-        safe=pw_or(vf_context,-pb_member(vm_memory,p,n,address),vm_frame_allows(state,frame,load64(event+56),address));
+        let ok=vm_frame_allows(state,frame,load64(event+56),address);
+        if !write && vm_string_count {ok=pw_or(vf_context,ok,vm_string_contains(address));}
+        safe=pw_or(vf_context,-pb_member(vm_memory,p,n,address),ok);
     }
-    safe=pw_or(vf_context,safe,vm_frame_span_inside(frame,p,n));
-    vf_obligation(state,load64(event+32),kind,safe);store64(state+24,saved);return 0;
+    let contained=vm_frame_span_inside(frame,p,n);
+    if !write && vm_string_count {
+        let s_span=vm_string_span_inside(p,n);
+        if s_span!= -1 {contained=pw_or(vf_context,contained,s_span);}
+    }
+    safe=pw_or(vf_context,safe,contained);
+    if contained!= -1 {vf_obligation_fast(state,load64(event+32),kind,safe,contained);}
+    else {vf_obligation(state,load64(event+32),kind,safe);}
+    store64(state+24,saved);return 0;
 }
 fn vm_effect(state,node,p,n,write,bytes,snapshot) {
     if load64(state+24)== -1 {return 0;}let assuming=pm_assuming;
@@ -139,6 +298,30 @@ fn vm_disjoint_subspan(outer,inner) {
     return pb_axiom(vm_memory,pw_or(vf_context,-antecedent,load64(inner+32)));
 }
 
+fn vm_disjoint_strict_outer(outer,inner) {
+    let left=load64(outer);let left_size=load64(outer+8);
+    let right=load64(outer+16);let right_size=load64(outer+24);
+    let p=load64(inner);let n=load64(inner+8);let q=load64(inner+16);let m=load64(inner+24);
+    if !pb_span_shares_base(vm_memory,left,p) || !pb_span_shares_base(vm_memory,right,q) {
+        if !pb_span_shares_base(vm_memory,left,q) || !pb_span_shares_base(vm_memory,right,p) {return 0;}
+        n=load64(inner+24);m=load64(inner+8);
+    }
+    let lm=pw_meta(vf_context,left_size);let nm=pw_meta(vf_context,n);
+    let rm=pw_meta(vf_context,right_size);let mm=pw_meta(vf_context,m);
+    let bigger=0;
+    if load64(lm)==1 && load64(nm)==1 {
+        let lv=load64(lm+8);let nv=load64(nm+8);
+        if lv<nv {return 0;}
+        if lv>nv {bigger=1;}
+    }
+    if load64(rm)==1 && load64(mm)==1 {
+        let rv=load64(rm+8);let mv=load64(mm+8);
+        if rv<mv {return 0;}
+        if rv>mv {bigger=1;}
+    }
+    return bigger;
+}
+
 fn vm_disjoint_span(args) {
     let p=load64(args);let n=load64(args+8);let q=load64(args+16);let m=load64(args+24);
     let predicate=pb_disjoint(vm_memory,p,n,q,m);
@@ -179,14 +362,22 @@ fn vm_disjoint_span(args) {
         }else if outer_priority<peer_priority {
             vm_disjoint_subspan(peer,row);
             if peer_priority==2 {vm_disjoint_subspan(row,peer);}
-        }else if outer_priority!=2 {
-            // A symbolic prefix can retain both bases and shorten a span.
-            // The subspan implication checks containment in either order.
-            let same_bases=pb_same(vm_memory,load64(peer),p) && pb_same(vm_memory,load64(peer+16),q);
-            let swapped_bases=pb_same(vm_memory,load64(peer),q) && pb_same(vm_memory,load64(peer+16),p);
-            if same_bases || swapped_bases {
-                vm_disjoint_subspan(row,peer);
-                vm_disjoint_subspan(peer,row);
+        }else {
+            let emitted=0;
+            if outer_priority!=2 {
+                // A symbolic prefix can retain both bases and shorten a span.
+                // The subspan implication checks containment in either order.
+                let same_bases=pb_same(vm_memory,load64(peer),p) && pb_same(vm_memory,load64(peer+16),q);
+                let swapped_bases=pb_same(vm_memory,load64(peer),q) && pb_same(vm_memory,load64(peer+16),p);
+                if same_bases || swapped_bases {
+                    vm_disjoint_subspan(row,peer);
+                    vm_disjoint_subspan(peer,row);
+                    emitted=1;
+                }
+            }
+            if !emitted {
+                if vm_disjoint_strict_outer(peer,row) {vm_disjoint_subspan(peer,row);}
+                else if vm_disjoint_strict_outer(row,peer) {vm_disjoint_subspan(row,peer);}
             }
         }
         i=i+1;
@@ -324,11 +515,91 @@ fn vm_grow(state) {vm_used=1;vm_allocated=1;store64(state+96,pb_grow(vm_memory,l
 // independently completed initial interval map. No program pointer is ever
 // dereferenced. A native node is (parent, kind, pointer, length, value/identity).
 fn rm_reset_choices() {rm_identity=0;let row=vm_choices;while row {store64(row+32,0);row=load64(row+24);}return 0;}
+fn rm_string_addr(node) {
+    if !rm_model {vr_stopped=1;return 0;}
+    let i=0;while i<vm_string_count {
+        let row=vm_strings+i*56;
+        if load64(row)==node {return pbm_word(rm_model,load64(row+24));}
+        i=i+1;
+    }
+    vr_stopped=1;return 0;
+}
+fn rm_string_byte(address,out_byte) {
+    if !rm_model {return 0;}
+    let i=0;while i<vm_string_count {
+        let row=vm_strings+i*56;
+        let s_addr=pbm_word(rm_model,load64(row+24));
+        let s_len=load64(row+16);
+        if rm_member(s_addr,s_len+1,address) {
+            store64(out_byte,load8(load64(row+8)+(address-s_addr)));
+            return 1;
+        }
+        i=i+1;
+    }
+    return 0;
+}
+fn rm_in_string(address) {
+    if !rm_model {return 0;}
+    let i=0;while i<vm_string_count {
+        let row=vm_strings+i*56;
+        if rm_member(pbm_word(rm_model,load64(row+24)),load64(row+16)+1,address) {return 1;}
+        i=i+1;
+    }
+    return 0;
+}
+fn rm_check_strings() {
+    if !rm_model || !vm_string_count {return 1;}
+    let i=0;
+    while i<vm_string_count {
+        let row=vm_strings+i*56;
+        let s_bytes=load64(row+8);let s_len=load64(row+16);let s_span=s_len+1;
+        let s_addr=pbm_word(rm_model,load64(row+24));
+        if load64(rm_model+64) || !pbm_valid(rm_model,s_addr,s_span) {return 0;}
+        let j=0;
+        while j<load64(rm_model+112) {
+            let p=load64(rm_model+104)+j*48;
+            if !load64(p) {
+                let addr=load64(p+8);
+                if pbm_member(rm_model,s_addr,s_span,addr) {
+                    if !load64(p+24) || load64(p+32) || !load64(p+40) || load64(p+16)!=load8(s_bytes+(addr-s_addr)) {return 0;}
+                }
+            }
+            j=j+1;
+        }
+        let r=0;
+        while r<load64(rm_model+144) {
+            let reg=load64(rm_model+136)+r*40;
+            if load64(reg+24)==1 && load64(reg+32) {
+                let rp=load64(reg+8);let rn=load64(reg+16);
+                if rn && !((s_addr<=rp && s_span<=rp-s_addr) || (rp<s_addr && rn<=s_addr-rp)) {return 0;}
+            }
+            r=r+1;
+        }
+        let k=0;
+        while k<i {
+            let prev=vm_strings+k*56;
+            let k_addr=pbm_word(rm_model,load64(prev+24));
+            let k_len=load64(prev+16);let k_span=k_len+1;
+            if !equal(load64(prev+8),k_len,s_bytes,s_len) {
+                if !((s_addr<=k_addr && s_span<=k_addr-s_addr) || (k_addr<s_addr && k_span<=s_addr-k_addr)) {return 0;}
+            }
+            k=k+1;
+        }
+        i=i+1;
+    }
+    return !load64(rm_model+64);
+}
 fn rm_metadata(snapshot,address,field) {
     while snapshot {if !vr_tick() {return 0;}
         if load64(snapshot+8)==3 && rm_member(load64(snapshot+16),load64(snapshot+24),address) {if field==24 {return load64(snapshot+32);}return 1;}
         snapshot=load64(snapshot);
-    }return load64(pbm_cell(rm_model,0,address)+field);
+    }
+    if vm_string_count && rm_in_string(address) {
+        if field==8 {return 1;}
+        if field==16 {return 0;}
+        if field==24 {return -1;}
+    }
+    return load64(pbm_cell(rm_model,0,address)+field);
 }
 fn rm_range_cell(snapshot,address,write,empty) {
     if empty==2 {let current=rm_metadata(snapshot,address,24);return current && current!=rm_metadata(write,address,24);}
@@ -341,6 +612,13 @@ fn rm_range(snapshot,p,n,write,empty) {
     // interval. Checking all of them covers the full range, regardless of size.
     let i=0;while i<load64(rm_model+24) && !vr_stopped {let address=load64(load64(rm_model+16)+i*8);
         if rm_member(p,n,address) && !rm_range_cell(snapshot,address,write,empty) {return 0;}i=i+1;
+    }
+    i=0;while i<vm_string_count && !vr_stopped {
+        let row=vm_strings+i*56;
+        let start=pbm_word(rm_model,load64(row+24));let end=start+load64(row+16)+1;
+        if rm_member(p,n,start) && !rm_range_cell(snapshot,start,write,empty) {return 0;}
+        if rm_member(p,n,end) && !rm_range_cell(snapshot,end,write,empty) {return 0;}
+        i=i+1;
     }
     let node=snapshot;while node && !vr_stopped {if !vr_tick() {return 0;}
         if load64(node+8)==3 {let start=load64(node+16);let end=start+load64(node+24);
@@ -384,7 +662,7 @@ fn rm_check_access(state,event) {
     if write==1 {regions=load64(info+16);declared=load64(load64(state)+112);kind="write frame";}
     if write==2 {regions=load64(info+32);declared=pm_clause(load64(state),9);kind="release frame";}if !declared {return 0;}
     let i=0;while i<load64(event+8) && !vr_stopped {let address=load64(event)+i;let current=rm_metadata(load64(event+40),address,24);let old=rm_metadata(load64(state+104),address,24);
-        if !vr_stopped && !rm_contains(regions,address) && !(current && current!=old) {vr_failure(state,load64(event+24),kind);}i=i+1;}return 0;
+        if !vr_stopped && !rm_contains(regions,address) && !(current && current!=old) && (write || !rm_in_string(address)) {vr_failure(state,load64(event+24),kind);}i=i+1;}return 0;
 }
 fn rm_effect(state,node,p,bytes,write,snapshot) {
     let ancestor=state;while ancestor && !vr_stopped {let info=load64(ancestor+120);let event=rm_take(48);if !event {return 0;}
@@ -411,7 +689,11 @@ fn rm_prepare(state) {
 fn rm_byte(snapshot,address) {while snapshot && !vr_stopped {if !vr_tick() {return 0;}
     if load64(snapshot+8)==1 && load64(snapshot+16)==address {return load64(snapshot+32);}
     if load64(snapshot+8)==3 && rm_member(load64(snapshot+16),load64(snapshot+24),address) {return 0;}snapshot=load64(snapshot);
-}return load64(pbm_cell(rm_model,0,address));}
+}
+if vm_string_count {
+    let out=alloc(8);if out>=0 {let found=rm_string_byte(address,out);let value=load64(out);syscall(11,out,8,0,0,0,0);if found {return value;}}
+}
+return load64(pbm_cell(rm_model,0,address));}
 fn rm_eval(state,node,entry,kind) {
     if !rm_model {vr_stopped=1;return 0;}let args=rm_take(32);if !args {return 0;}let part=load64(node+24);let i=0;
     while part && !vr_stopped {store64(args+i*8,vr_eval(state,part,entry));i=i+1;part=load64(part+48);}if vr_stopped {return 0;}
