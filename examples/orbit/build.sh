@@ -41,7 +41,9 @@ if (( render )); then
 fi
 if (( gas )); then bash libs/physics/fluids/build.sh "$out"; fi
 if [[ -v programs[orbit] || -v programs[game] ]]; then
-    "$FLEXSCRIPT" --target rdna-gfx1201 libs/video/rdna/capture.flex -o "$out/capture.hsaco"
+    for pass in capture avc_strength avc_filter encode_input encode_motion encode_transform encode_pack; do
+        "$FLEXSCRIPT" --target rdna-gfx1201 "libs/video/rdna/$pass.flex" -o "$out/$pass.hsaco"
+    done
 fi
 if [[ -v programs[layers] ]]; then
     "$FLEXSCRIPT" --target rdna-gfx1201 libs/render/path/dome-kernel.flex -o "$out/dome.hsaco"

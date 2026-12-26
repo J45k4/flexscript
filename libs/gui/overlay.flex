@@ -5,6 +5,7 @@ import "../math/fixed3.flex";
 import "text/shaping.flex";
 
 global hud_pixels=0;
+global hud_borrowed=0;
 global hud_w=0;
 global hud_h=0;
 global hud_clip_l=0;
@@ -30,14 +31,20 @@ fn hud_clip(x,y,w,h){
     hud_clip_r=label_min(hud_w,x+w);hud_clip_b=label_min(hud_h,y+h);return 1;
 }
 fn hud_unclip(){return hud_clip(0,0,hud_w,hud_h);}
-fn hud_canvas(w,h){
+// A caller can lend a tightly packed RGBA8 surface, for example a
+// GPU-accessible display allocation. It must outlive the canvas.
+fn hud_canvas_from(w,h,buffer){
     if w<1 || h<1 || w>4096 || h>4096{return 0;}
-    let p=alloc(w*h*4);if p<=0{return 0;}
-    hud_release(hud_pixels,hud_w*hud_h*4);
+    let p=buffer;if !p{p=alloc(w*h*4);}
+    if p<=0 || (p==hud_pixels && !hud_borrowed){return 0;}
+    if !hud_borrowed{hud_release(hud_pixels,hud_w*hud_h*4);}
+    hud_borrowed=buffer!=0;
     hud_pixels=p;hud_w=w;hud_h=h;hud_unclip();return 1;
 }
+fn hud_canvas(w,h){return hud_canvas_from(w,h,0);}
 fn hud_paint_close(){
-    hud_pixels=hud_release(hud_pixels,hud_w*hud_h*4);hud_w=0;hud_h=0;
+    if !hud_borrowed{hud_release(hud_pixels,hud_w*hud_h*4);}
+    hud_pixels=0;hud_borrowed=0;hud_w=0;hud_h=0;
     hud_glyphs=hud_release(hud_glyphs,1024*1088);hud_strings=hud_release(hud_strings,4096);
     hud_shapes=ts_context_free(hud_shapes);hud_fonts=tf_context_free(hud_fonts);return 0;
 }
@@ -108,11 +115,30 @@ fn hud_rect(x,y,w,h,c){
     while y<bottom{bytes_copy(row,first,w*4);row=row+hud_w*4;y=y+1;}return 1;
 }
 fn hud_tint(x,y,w,h,c,alpha){
+    if alpha<=0{return 1;}
+    if alpha>=255{hud_rect(x,y,w,h,c);return 1;}
     let right=label_min(x+w,hud_clip_r);let bottom=label_min(y+h,hud_clip_b);
     x=label_max(x,hud_clip_l);y=label_max(y,hud_clip_t);
+    // Two pixels at a time in independent 16-bit lanes. For each
+    // weighted sum s, (s+128+((s+128)>>8))>>8 rounds s/255 exactly.
+    // Preserve the source alpha bytes, just as hud_blend does.
+    let inv=255-alpha;let lanes=0x00ff00ff00ff00ff;
+    let greens=0x000000ff000000ff;
+    let color=hud_pack(c);color=color|(color<<32);
+    let rb0=(color&lanes)*alpha+0x0080008000800080;
+    let g0=((color>>8)&greens)*alpha+0x0000008000000080;
     while y<bottom{
         let col=x;let p=hud_pixels+(y*hud_w+x)*4;
-        while col<right{hud_blend(p,c,alpha);p=p+4;col=col+1;}y=y+1;
+        while col+1<right{
+            let pair=load64(p);
+            let rb=(pair&lanes)*inv+rb0;
+            let g=((pair>>8)&greens)*inv+g0;
+            rb=((rb+((rb>>8)&lanes))>>8)&lanes;
+            g=(g+((g>>8)&greens))&0x0000ff000000ff00;
+            store64(p,(pair&0xff000000ff000000)|rb|g);
+            col=col+2;p=p+8;
+        }
+        if col<right{hud_blend(p,c,alpha);}y=y+1;
     }return 1;
 }
 fn hud_panel(x,y,w,h,r,c){

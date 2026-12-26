@@ -1,14 +1,36 @@
 # Native Flexscript video
 
-Import [video.flex](../video.flex) to read MP4 and MOV files, process individual
-packets, or record H.264 MP4, raw H.264 and QuickTime movies. The codecs and
-containers use ordinary Flexscript. File I/O targets Linux x86-64. No external
-codec library or subprocess is required.
+Import [video.flex](../video.flex) to read or write MP4 and MOV files,
+process individual packets or play a live stream. The codecs and containers
+use ordinary Flexscript on Linux x86-64. No external codec library or
+subprocess is required.
+
+| Task | Start here |
+| --- | --- |
+| Record H.264 or HEVC with AAC-LC, target a bitrate or supply live PCM | [Export sessions and CLI](export.md) |
+| Choose low latency, B pictures or HEVC Main | [Baseline](#native-h264-export), [High Profile](avc-high.md), [HEVC](hevc-encoding.md) |
+| Encode raw mono or stereo AAC-LC packets | [Audio encoder](aac-encoding.md) |
+| Record while rendering the next picture | [Async queue](async.md), [RDNA H.264](rdna-encode.md) |
+| Send or receive live MP4, or keep a replay buffer | [Streaming and instant replay](streaming.md) |
+| Decode a file or sample it on a mesh | [MP4 reader](#opening-an-mp4), [fragmented files](fragments-read.md), [GPU textures](#rdna-video-textures) |
+
+Build a freestanding command-line tool with a local compiler. This example
+feeds raw RGBA8 pictures from stdin, trims or pads the WAV to match and
+publishes a synchronized High Profile movie on clean EOF.
+
+```sh
+mkdir -p build/video
+build/orbit/flexscript scripts/flexvideo-static.flex -o build/video/flexvideo-static
+build/video/flexvideo-static encode --width 1280 --height 720 --fps 24 \
+  --codec high --bframes 2 --audio score.wav --async 3 --output film.mp4 < film.rgba
+build/video/flexvideo-static info film.mp4
+```
 
 ## Native H.264 export
 
-The [encoder](avc_encode.flex) and [MP4 writer](mp4_encode.flex) run on the
-CPU. A renderer can submit its final RGBA framebuffer and reuse it immediately
+The compact [Baseline encoder](avc_encode.flex) and video-only
+[MP4 writer](mp4_encode.flex) run on the CPU. A renderer can submit its
+final RGBA framebuffer and reuse it immediately
 after each call. This example saves a contiguous array of frames at 24 fps.
 
 ```flex
@@ -43,7 +65,8 @@ Each MP4 can contain up to 1,000,000 frames and 4,294,967,295 media ticks.
   pictures between independently decodable IDRs. Set it to one for all-intra.
 - `qp` sets constant quantization from 0 to 51. Lower values retain more
   detail and usually cost more bytes. Even QP 0 can lose information.
-  The encoder has no target bitrate or VBV rate control. It chooses the
+  For an average bitrate target use [an export session](export.md).
+  There is no VBV guarantee. The compact writer chooses the
   initial level by dimensions and timing. At close the integrated MP4
   writer can raise the level based on the actual average rate and bursts,
   up to Level 6.2. This does not guarantee conformance for arbitrary input.
@@ -124,6 +147,14 @@ dense blocks can use I_PCM. Decode order is display order.
   slice is assembled in raster order, preserving byte-for-byte output.
 
 ### Capture from an RDNA surface
+
+For device-side motion estimation, transforms, quantization, packing
+and filtering, use [the RDNA encoder](rdna-encode.md) with
+`video_export_rdna` or `--rdna DIR`. A renderer can draw directly into
+`video_async_target(queue)` and hand the slot to `video_async_surface`
+without a full-frame copy. It can also submit an existing texture for a
+device-side copy and reuse it immediately. See the [game example and
+ownership rules](rdna-encode.md#recording-from-a-game).
 
 The optional [capture adapter](rdna_capture.flex) converts a display RGBA8
 surface in VRAM to planar BT.709 on the GPU. It writes 1.5 bytes per pixel
@@ -265,7 +296,7 @@ There is no HDR tone mapping or colour management.
 
 Import [video/rdna.flex](rdna.flex) for a video texture that can stay bound to
 a material as the movie plays. It shares the renderer's Linux AMD HSA session.
-The [ten Flexscript kernels](rdna/) compile directly to `gfx1201` code objects.
+The [Flexscript kernels](rdna/) compile directly to `gfx1201` code objects.
 This path needs a compatible RDNA 4 device, access to the GPU and the existing
 [ROCr adapter](../../lib/hsa.flex). No external codec library, OpenGL context
 or subprocess is used for playback. The CPU-only `libs/video.flex` import
@@ -290,6 +321,8 @@ and path tracing. It records the rendered viewport at 960×540 using the
 first selected sample's rate. Choose `.mp4` for native H.264 at QP 19 or
 `.mov` for lossless Animation. MP4 uses [GPU colour conversion](#capture-from-an-rdna-surface)
 when available. The default is raster preview for up to 48 frames.
+For [live input](streaming.md#live-rdna-textures), use `-` and a first
+frame of zero. The same material can play a pipe or a TCP stream.
 
 ```flex
 import "libs/video/rdna.flex";
@@ -506,9 +539,12 @@ movie via a rename beside the destination.
 
 ## Scope and tests
 
-The writers produce constant-rate, video-only MP4 and MOV files. The reader needs
-a seekable, non-fragmented file with one sample description for the selected
-video track, a single `mdat` and at most 32 MiB of movie metadata. It reads
+The [export session](export.md) produces constant-rate video with optional
+AAC in ordinary or fragmented MP4. The compact MP4 and MOV writers are
+video-only. For pipes and TCP, use [live playback](streaming.md).
+The seekable reader accepts [fragmented MP4](fragments-read.md) or a flat
+movie with one sample description for the selected track, a single `mdat`
+and at most 32 MiB of movie metadata. It reads
 `stco` or `co64` offsets, multiple chunks, `stsz` sizes, `stts` and `ctts` timing
 and optional `stss` sync samples. It supports metadata before or after media
 and interleaved audio. It does not apply video edit lists or display rotation.
@@ -517,20 +553,24 @@ at 256 MiB for AVC and 512 MiB for HEVC. The presentation queue holds up to 16 p
 a separate 256 MiB budget. Only pictures decoded ahead of display are copied.
 
 Dimensions are limited to 16,384 per axis and 16,777,216 pixels. For RPZA
-the worst-case packet must also fit its 24-bit length field. Movies support
-up to one million frames. The writer requires the frame count times scale
+the worst-case packet must also fit its 24-bit length field. Seekable files support
+up to one million frames. The file writer requires the frame count times scale
 to fit 32 bits. Memory use grows with frame size and sample table length.
+For long captures, [streaming and replay-only recording](streaming.md)
+use a rolling index and wider clocks.
 
 Run `tests/video/run.sh` for native checks and bidirectional interoperability
 tests with Python 3.9+, FFmpeg with libx264, libx265 and AAC, and ffprobe.
-Use `INTEROP=0` for native tests alone or `FLEXSCRIPT=/path/to/flexscript`
-to choose a compiler.
+Use `INTEROP=0` for native tests alone, `NETWORK=1` to include loopback
+TCP streaming, or `FLEXSCRIPT=/path/to/flexscript` to choose a compiler.
 
 Run `tests/video/rdna.sh` on gfx1201 for the hardware suite, or set `RDNA=1`
 when running the main suite. The hardware script accepts extra movie paths.
 It checks motion, transforms, filters, uncropped YUV samples, colour precision, presentation order,
 seeking, fallback, borrowed targets and both renderers. It also checks
-GPU capture against CPU conversion of the same pixels. With `INTEROP=0`
+GPU capture against CPU conversion of the same pixels, deblocked device
+references, queued capture and mixed PCM, RGBA, YUV and VRAM input.
+With `INTEROP=0`
 it assembles short AVC High and HEVC Main 10 movies from built-in packets
 and runs the native fixtures without FFmpeg. For end-to-end timings, build
 the example as above and run

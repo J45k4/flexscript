@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../.."
 export FLEXSCRIPT=${FLEXSCRIPT:-build/orbit/flexscript}
 unset DISPLAY WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=invalid SDL_VIDEODRIVER=invalid
+mkdir -p build/orbit
 d=$(mktemp -d "$PWD/build/orbit/headless.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 function programs {
@@ -31,6 +32,8 @@ examples/orbit/build.sh "$d/playback" breach
 examples/orbit/build.sh "$d/flight" game orbit export
 [[ $(programs "$d/flight") == $'export\ngame\norbit' ]]
 "$FLEXSCRIPT" scripts/flexvideo.flex -o "$d/flexvideo"
+"$FLEXSCRIPT" scripts/bench-video-game.flex -o "$d/bench-game"
+"$FLEXSCRIPT" examples/orbit/flight-score.flex -o "$d/flight-score"
 for target in unknown editor tide-project; do
     if examples/orbit/build.sh "$d/bad" "$target" 2>/dev/null; then exit 1; fi
     [[ ! -e "$d/bad" ]]
@@ -66,3 +69,57 @@ cmp "$d/game.mp4" "$d/open.mp4"
 "$d/flexvideo" "${encode[@]}" --fps 24 --frames 12 --output "$d/fixed.mp4" <"$d/game.rgba"
 cmp "$d/orbit.mp4" "$d/fixed.mp4"
 echo 'Open-ended game and fast-start Orbit MP4 match serial CPU encoding.'
+
+# The clean renderer exposes a reusable VRAM surface. An async capture
+# and a CLI re-encode of the same pixels must produce the identical
+# fragmented recording, including the final audio-only fragment.
+"$d/flight-score" --flight "$d/take.fxrp" --output "$d/flight.wav" > "$d/cuts"
+bench=("$d/bench-game" "${settings[@]}" --rdna-encode --async 4 --frames 12 --keyint 5 --unpaced --audio "$d/flight.wav")
+"${bench[@]}" --capture "$d/direct.mp4" > "$d/direct.log"
+"${bench[@]}" --copy --capture "$d/copied.mp4" > "$d/copied.log"
+grep -Eq 'direct frames=[1-9][0-9]* ' "$d/direct.log"
+grep -Fq 'direct frames=0  copied frames=12' "$d/copied.log"
+cmp "$d/direct.mp4" "$d/copied.mp4"
+"$d/flight/game" --playback "$d/take.fxrp" --ticks 5 --frames 12 --clean --keyint 5 \
+    --rdna-encode --async 3 --bitrate 2000000 --fragment 3 --capture "$d/device.mp4" \
+    --audio "$d/flight.wav" --instant-replay "$d/tail.mp4" --replay-frames 8 "${settings[@]}"
+head -c "$((12*frame_size))" "$d/game.rgba" | "$d/flexvideo" "${encode[@]}" \
+    --fps 120 --scale 5 --rdna "$d/flight" --bitrate 2000000 --fragment 3 \
+    --audio "$d/flight.wav" --output "$d/stream.mp4"
+cmp "$d/device.mp4" "$d/stream.mp4"
+# A separate presentation can read the same slot before submission
+# without changing either the movie or the preview.
+"$d/flight/game" --playback "$d/take.fxrp" --ticks 5 --frames 12 --clean --raw --keyint 5 \
+    --rdna-encode --async 3 --bitrate 2000000 --fragment 3 --capture "$d/preview.mp4" \
+    --audio "$d/flight.wav" "${settings[@]}" > "$d/preview.rgba"
+head -c "$((12*frame_size))" "$d/game.rgba" | cmp - "$d/preview.rgba"
+cmp "$d/device.mp4" "$d/preview.mp4"
+# Both the raster draw and the film shutter can render straight into a
+# recorder slot. A one-slot queue exercises reuse after every handoff.
+for mode in raster film; do
+    flags=(--samples 2 --shutter 180 --depth 1)
+    if [[ $mode == raster ]]; then flags=(--raster); fi
+    for slots in 0 1 4; do
+        "$d/flight/orbit" --flight "$d/take.fxrp" --start 1 --fps 24 --frames 5 --keyint 3 \
+            --rdna-encode --async "$slots" --capture "$d/$mode-$slots.mp4" "${flags[@]}" "${settings[@]}"
+    done
+    cmp "$d/$mode-0.mp4" "$d/$mode-1.mp4"
+    cmp "$d/$mode-0.mp4" "$d/$mode-4.mp4"
+done
+for cmd in yuv pcm; do
+    "$d/flexvideo" live "$cmd" < "$d/device.mp4" > "$d/all.$cmd"
+    "$d/flexvideo" "$cmd" "$d/device.mp4" | cmp - "$d/all.$cmd"
+    "$d/flexvideo" "$cmd" "$d/tail.mp4" > "$d/tail.$cmd"
+    tail -c "$(stat -c %s "$d/tail.$cmd")" "$d/all.$cmd" | cmp - "$d/tail.$cmd"
+done
+test "$(stat -c %s "$d/tail.pcm")" -eq $((7*2000*4))
+test "$(stat -c %s "$d/tail.yuv")" -eq $((7*520*260*3/2))
+# No primary destination. An incomplete B group must drain to the replay.
+"$d/flight/orbit" --flight "$d/take.fxrp" --start 1 --fps 24 --frames 12 --raster \
+    --keyint 5 --async 2 --codec high --bframes 3 --instant-replay "$d/only.mp4" \
+    --replay-frames 8 "${settings[@]}"
+"$d/flexvideo" info "$d/only.mp4" > "$d/only.info"
+grep -Fxq 'frames=7' "$d/only.info"
+grep -Fxq 'avc_profile_idc=100' "$d/only.info"
+"$d/flexvideo" yuv "$d/only.mp4" > /dev/null
+echo 'Queued GPU recording, audio, live decoding and instant replay passed.'

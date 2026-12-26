@@ -46,6 +46,22 @@ fn screen_verify(d,w,rgba,ids,frame,capture) {
     let surface=rdna_draw_surface(d,w,160,90);
     let yuv=video_rdna_capture_yuv(capture,surface,n*4);
     h_assert(yuv && bytes_common_prefix(yuv,expected,n*3/2)==n*3/2,"display surface vs readback");
+    let target=hsa_alloc_gpu(n*4);let pixels=h_take(n*4);
+    h_assert(target && !rdna_draw_into(d,w,160,90,target,n*4-1) &&
+             !rdna_draw_into(d,w,160,90,target+1,n*4) &&
+             !rdna_draw_into(d,w,160,90,0,n*4),"invalid external target");
+    h_assert(rdna_draw_into(d,w,160,90,target,n*4)==target && !hsa_download(pixels,target,n*4) &&
+             h_bytes(pixels,rgba,n*4),"device destination vs RGBA readback");
+    yuv=video_rdna_capture_yuv(capture,target,n*4);
+    h_assert(yuv && h_bytes(yuv,expected,n*3/2),"device destination vs encoder input");
+    if rdna_mode(d)==RDNA_FILM {
+        h_assert(!hsa_upload(target,h_zero(pixels,n*4),n*4) && rdna_begin(d,160,90,0) && rdna_sample(d,w) &&
+                 !rdna_resolve_into(d,0,0,4096,target,n*4-1) &&
+                 rdna_resolve_into(d,0,0,4096,target,n*4)==target &&
+                 !hsa_download(pixels,target,n*4) && h_bytes(pixels,rgba,n*4),"retry manual film resolve");
+    }
+    hsa_free(target);
+    h_assert(rdna_draw_surface(d,w,160,90)==surface,"renderer retains its own allocation");
     h_reset(mark);return 1;
 }
 fn main(argc,argv) {

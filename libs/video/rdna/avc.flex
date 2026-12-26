@@ -1,7 +1,7 @@
 // Optional synchronous deblocking stage for the caller's HSA queue.
 // The context owns two modules, staging and device memory. The decoder
 // and its rotating picture and motion slots are borrowed for one call.
-import "module.flex";
+import "queue.flex";
 import "../avc.flex";
 
 fn vid_avc_gpu_close(g) {
@@ -59,6 +59,11 @@ fn avcg_table(g,alpha,beta) {
 // Queue barriers order the strength pass, seven sample passes and the
 // copy back to mapped memory. See avc_filter.flex for strip dependencies.
 fn avcg_run(g,cols,rows,first,end,cut,staging,result,readback) {
+    return avcg_run_queue(g,cols,rows,first,end,cut,staging,result,readback,0);
+}
+// The recording worker's private queue leaves the final batch in flight
+// until vq_wait. The decoder always uses the synchronous default queue.
+fn avcg_run_queue(g,cols,rows,first,end,cut,staging,result,readback,queue) {
     let n=cols*rows;let a=load64(g+40);
     let b=a+n*768;let params=b+n*384;
     if result {b=result;}
@@ -67,20 +72,21 @@ fn avcg_run(g,cols,rows,first,end,cut,staging,result,readback) {
     store64(w+32,staging);store64(w+40,b);
     let limit=vid_min(hsa_kernarg_slots,hsa_queue_size);
     if limit<1 {return 0;}
-    if hsa_dispatch_3d(load64(g+16),cols,rows,1,32,1,1,0,load64(g+32),params,n*32,w,limit==1) {return 0;}
+    if vq_dispatch(queue,load64(g+16),cols,rows,32,0,load64(g+32),params,n*32,w,limit==1) {return 0;}
     store64(w+8,b);
     let pass=0;
     while pass<7 {
         if pass==4 {a=a+n*384;} // restart from the unfiltered image
         store64(w+16,pass);
         let sync=(pass+2)%limit==0 || (!readback && pass==6);
-        if hsa_dispatch_3d(load64(g+24),cols,rows,1,32,1,1,0,params,a,n*32,w,sync) {return 0;}
+        if queue && !readback && pass==6 {sync=2;}
+        if vq_dispatch(queue,load64(g+24),cols,rows,32,0,params,a,n*32,w,sync) {return 0;}
         pass=pass+1;
     }
     if !readback {return 1;}
     store64(w+16,7);
     let words=n*48;
-    return !hsa_dispatch_3d(load64(g+24),(words+255)>>8,1,1,256,1,1,0,b,staging,words,w,1);
+    return !vq_dispatch(queue,load64(g+24),(words+255)>>8,1,256,0,b,staging,words,w,1);
 }
 
 // Copy complete coded rows, including the preceding row only when this

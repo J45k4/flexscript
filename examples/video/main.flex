@@ -31,34 +31,56 @@ fn screen_stage(world,movie,mesh) {
 // Check device and inode so a relative path alias cannot replace the input.
 fn screen_distinct(input,output) {
     let a=h_take(144);let b=h_take(144);
-    if syscall(4,input,a,0,0,0,0) {return 0;}
+    if h_equal(input,"-") {
+        if syscall(5,0,a,0,0,0,0) {return 0;}
+    }else if syscall(4,input,a,0,0,0,0) {return 0;}
     let rc=syscall(4,output,b,0,0,0,0);
     return rc== -2 || (!rc && (load64(a)!=load64(b) || load64(a+8)!=load64(b+8)));
 }
+// The display demo is silent. Applications with a mixer can consume
+// the PCM events here while the last texture stays bound to the mesh.
+fn screen_picture(g,stream) {
+    if !stream {return video_rdna_next(g);}
+    let event=video_rdna_live_next(g);
+    while event==VIDEO_LIVE_SOUND {event=video_rdna_live_next(g);}
+    if event!=VIDEO_LIVE_PICTURE {return 0;}
+    return video_rdna_texture(g);
+}
 
 fn main(argc,argv) {
-    h_assert(argc>=4 && argc<=7,"screen KERNEL_DIR INPUT OUTPUT.mp4|OUTPUT.mov [FIRST [COUNT [film]]]");
+    h_assert(argc>=4 && argc<=7,"screen KERNEL_DIR INPUT|- OUTPUT.mp4|OUTPUT.mov [FIRST [COUNT [film]]]");
     let dir=load64(argv+8);let input=load64(argv+16);let output=load64(argv+24);
     h_assert(screen_distinct(input,output),"use a separate recording path");
-    let r=video_open(input);h_assert(r && video_decoder_ready(r),"video input");
+    let r=0;let stream=0;
+    if h_equal(input,"-") {
+        stream=video_live_open(0,0);h_assert(stream,"fragmented MP4 input");
+        r=vl_video(stream);
+    }else {r=video_open(input);}
+    h_assert(r && video_decoder_ready(r),"video input");
     let first=0;if argc>=5 {first=h_number(load64(argv+32));}
-    let count=vid_min(48,video_frames(r)-first);
+    let total=video_frames(r);if stream {total=video_live_frames(stream);}
+    let count=48;if total {count=vid_min(count,total-first);}
     if argc>=6 {count=h_number(load64(argv+40));}
-    h_assert(first<video_frames(r) && count>0 && count<=video_frames(r)-first,"frame range");
+    h_assert(count>0 && (!stream || !first) && (!total || count<=total-first),"frame range");
     let mode=RDNA_PREVIEW;
     if argc==7 {h_assert(h_equal(load64(argv+48),"film"),"expected film");mode=RDNA_FILM;}
     if !hsa_open() {h_die(hsa_error());}
-    let g=video_rdna_open(r,dir,VIDEO_RDNA_LINEAR);h_assert(g,"video kernels");
+    let g=0;
+    if stream {g=video_rdna_live_open(stream,dir,VIDEO_RDNA_LINEAR);}
+    else {g=video_rdna_open(r,dir,VIDEO_RDNA_LINEAR);}
+    h_assert(g,"video kernels");
     let renderer=rdna_create(dir,mode);h_assert(renderer,"renderer kernels");
     if mode==RDNA_FILM {rdna_quality(renderer,4,1,1,4096);}
     let mesh=screen_mesh(r);let world=scene_new(7,6,3);
     h_assert(mesh && world,"screen scene");let mat=screen_stage(world,r,mesh);
     if first {h_assert(video_rdna_seek(g,first),"video seek");}
-    let tex=video_rdna_next(g);
+    let tex=screen_picture(g,stream);
     h_assert(tex && video_rdna_bind(g,world,mat),"first texture");
     let width=960;let height=540;
     // Record a constant-rate excerpt using the first sample's duration.
-    let scale=video_sample_duration(r,video_sample_index(r,first));
+    let scale=0;
+    if stream {scale=video_live_scale(stream);}
+    else {scale=video_sample_duration(r,video_sample_index(r,first));}
     let mp4=vid_mp4_suffix(output);let out=0;
     if mp4 {out=video_mp4_open(output,width,height,video_timescale(r),scale,48,count,19);}
     else {out=video_mov_open(output,VIDEO_QTRLE,width,height,video_timescale(r),scale,48,count);}
@@ -68,7 +90,7 @@ fn main(argc,argv) {
     if !capture {rgba=h_take(width*height*4);}
     let i=0;let ok=1;
     while i<count && ok {
-        if i {ok=video_rdna_next(g)==tex;}
+        if i {ok=screen_picture(g,stream)==tex;}
         let t=32768;if count>1 {t=i*65536/(count-1);}
         let eased=((t*t>>16)*(196608-2*t))>>16;
         let x=114688-(eased*7>>1);
@@ -85,12 +107,23 @@ fn main(argc,argv) {
         }
         if ok {i=i+1;}
     }
+    if stream && count==total && ok {
+        // A declared cut may have a final audio-only fragment. Consume
+        // it and verify clean EOF before publishing this recording.
+        let event=video_rdna_live_next(g);
+        while event==VIDEO_LIVE_SOUND {event=video_rdna_live_next(g);}
+        ok=!event;
+    }
     let complete=0;
-    if mp4 {complete=video_mp4_close(out);}else {complete=video_mov_close(out);}
+    if !ok {
+        if mp4 {video_mp4_abort(out);}else {video_mov_abort(out);}
+    }else if mp4 {complete=video_mp4_close(out);}else {complete=video_mov_close(out);}
     video_rdna_capture_close(capture);
     video_rdna_unbind(g,world,mat);
     rdna_destroy(renderer);scene_drop(world);path_mesh_drop(mesh);
-    video_rdna_close(g);video_close(r);hsa_close();
+    video_rdna_close(g);
+    if stream {video_live_close(stream);}else {video_close(r);}
+    hsa_close();
     h_assert(complete,"incomplete recording");
     h_print(1,h_cat3(h_int(i)," frames written to ",h_cat(output,"\n")));
     return 0;

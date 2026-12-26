@@ -24,6 +24,15 @@ fn video_h264_set_threads(e,limit) {
     let b=load64(e+8);avce_workers_close(load64(e+88));
     store64(e+88,avce_workers_open(load64(b+48),load64(b+56),limit));return 1;
 }
+// Between pictures, update every QP-dependent encoder decision together.
+// The slice header carries the new QP. Parameter sets remain unchanged.
+fn video_h264_qp(e,qp) {
+    if e<=0 || load64(e+112) || qp<0 || qp>51 {return 0;}
+    store64(e+16,qp);store64(e+96,avce_me_lambda(qp));
+    let step=avc_res_scale(qp,0);store64(e+104,(step*step+4)>>3);
+    avce_quant_table(e+384,qp);avce_quant_table(e+448,avc_chroma_qp(qp));
+    return 1;
+}
 fn video_h264_open(width,height,rate,scale,interval,qp) {
     if width<2 || height<2 || width>16384 || height>16384 || ((width|height)&1) ||
        rate<1 || rate>2147483647 || scale<1 || scale>4294967295 ||
@@ -35,15 +44,13 @@ fn video_h264_open(width,height,rate,scale,interval,qp) {
     // syntax. Leave space for a dense trial and emulation prevention.
     let cap=400*cols*rows+4096;let total=18432+cap+8+3*cap/2;
     let e=alloc(total);if e<=0 {return 0;}
-    store64(e,total);store64(e+16,qp);store64(e+24,interval);
+    store64(e,total);store64(e+24,interval);
     let rbsp=e+18432;store64(e+64,rbsp);store64(e+72,cap);store64(e+80,rbsp+cap);
-    store64(e+96,avce_me_lambda(qp));
-    let step=avc_res_scale(qp,0);store64(e+104,(step*step+4)>>3);
     let w=e+512;avce_codes(w);
     let n=avce_config(w,e+128,rbsp,width,height,rate,scale,level);
     let b=avc_open(e+128,n,width,height);if !b {return video_h264_close(e);}
     store64(e+8,b);store64(e+56,n);
-    avce_quant_table(e+384,qp);avce_quant_table(e+448,avc_chroma_qp(qp));
+    video_h264_qp(e,qp);
     video_h264_set_threads(e,0);
     return e;
 }

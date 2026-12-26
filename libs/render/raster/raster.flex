@@ -239,13 +239,18 @@ fn raster_render(c,w,width,height,rgba,ids) {
     bytes_copy(rgba,pixels,width*height*4);return 1;
 }
 fn raster_surface(c,w,width,height,ids,device) {
+    return raster__surface(c,w,width,height,ids,device,0);
+}
+// A caller-supplied target is borrowed for this render only. Keep the
+// renderer's saved allocations untouched when drawing into a queue slot.
+fn raster__surface(c,w,width,height,ids,device,external) {
     if !c || !w || !hsa_is_open || width<1 || height<1 || width>8192 || height>8192 ||
        width*height>16777216 || load64(w+96)<=0 || load64(w+96)>8388608 {return 0;}
     let n=width*height;let bins=raster_bins(width,height);let a=c+256;
     if !raster_submit(c,w,width,height) {return 0;}
     let target=c+96;if device {target=c+536;}
     if !raster_reserve(c+48,(bins+1)*16,0) || !raster_reserve(c+80,n*8,0) ||
-       !raster_reserve(target,n*4,!device) {return 0;}
+       (!external && !raster_reserve(target,n*4,!device)) {return 0;}
     store64(a+48,0);
     if ids {
         if !raster_reserve(c+112,n*8,1) {return 0;}
@@ -254,7 +259,7 @@ fn raster_surface(c,w,width,height,ids,device) {
     store64(a,width);store64(a+8,height);store64(a+16,load64(c+16));
     store64(a+24,load64(c+48));store64(a+56,load64(c+136));
     if !raster_prepare(c,bins) {return 0;}
-    let vis=load64(c+80);let pixels=load64(target);
+    let vis=load64(c+80);let pixels=external;if !pixels {pixels=load64(target);}
     if !raster_pixels(c,192,width,height,0,vis,0) {return 0;}
     let linear=load64(load64(c)+568);let dst=pixels;if linear {dst=linear;}
     if !raster_atmosphere(c,w,width,height) {return 0;}

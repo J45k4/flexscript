@@ -90,21 +90,33 @@ fn rdna__sample(d,world,preview) {
 // export instead ranks object coverage across the entire exposure.
 fn rdna_resolve(d,rgba,ids,bits,look,cut,gain) {
     if !rgba {return 0;}
-    return rdna__resolve(d,rgba,ids,bits,look,cut,gain);
+    return rdna__resolve(d,rgba,ids,bits,look,cut,gain,0);
 }
 // Return the resolved RGBA8 device address without downloading the image.
 // The renderer owns this surface until the next render or destruction.
 fn rdna_resolve_surface(d,look,cut,gain) {
-    if !rdna__resolve(d,0,0,8,look,cut,gain) {return 0;}
+    if !rdna__resolve(d,0,0,8,look,cut,gain,0) {return 0;}
     return load64(load64(d+16)+72);
 }
-fn rdna__resolve(d,rgba,ids,bits,look,cut,gain) {
+fn rdna__target(width,height,dst,bytes) {
+    return width>=1 && width<=8192 && height>=1 && height<=8192 &&
+           width*height<=16777216 && dst>0 && !(dst&3) && bytes>=width*height*4 &&
+           dst<=9223372036854775807-(width*height*4-1);
+}
+// Resolve directly to caller-owned RGBA8 device memory. Validate the
+// destination before consuming the shutter, so a failed check can be retried.
+fn rdna_resolve_into(d,look,cut,gain,dst,bytes) {
+    if !d || !rdna__target(load64(d+96),load64(d+104),dst,bytes) ||
+       !rdna__resolve(d,0,0,8,look,cut,gain,dst) {return 0;}
+    return dst;
+}
+fn rdna__resolve(d,rgba,ids,bits,look,cut,gain,target) {
     if !d || (bits!=8 && bits!=16) || gain<0 || gain>1048576 ||
        load64(d+88)!=load64(d+40) || load64(d+136) {return 0;}
     store64(d+88,-1);
-    return rdna__display(d,rgba,ids,bits,look,cut,gain);
+    return rdna__display(d,rgba,ids,bits,look,cut,gain,target);
 }
-fn rdna__display(d,rgba,ids,bits,look,cut,gain) {
+fn rdna__display(d,rgba,ids,bits,look,cut,gain,target) {
     let path=load64(d+16);let n=load64(d+96)*load64(d+104);
     let denoise=load64(d+56);
     if denoise==RDNA_LEARNED {
@@ -115,7 +127,8 @@ fn rdna__display(d,rgba,ids,bits,look,cut,gain) {
         if !path_variance(path) {return 0;}
     }else {path_filter(path,denoise);}
     if look && !path_look_apply(look,path,cut) {return 0;}
-    path_precision(path,bits);path_display(path,load64(d+64)*gain>>12);
+    if !target {target=load64(path+72);}
+    path_precision(path,bits);path__display(path,load64(d+64)*gain>>12,target);
     if rgba {path_read(path,rgba);}
     if ids && hsa_download(ids,load64(path+32)+3*n*8,n*8) {return 0;}
     store64(d+120,1);return 1;
@@ -141,7 +154,7 @@ fn rdna_refine(d,world,width,height,rgba,ids) {
 fn rdna_refine_next(d,world,width,height,rgba,ids) {
     if rdna_mode(d)!=RDNA_FILM || !rgba || !load64(d+136) ||
        width!=load64(d+96) || height!=load64(d+104) {return 0;}
-    if !rdna__sample(d,world,1) || !rdna__display(d,rgba,ids,8,0,0,4096) {
+    if !rdna__sample(d,world,1) || !rdna__display(d,rgba,ids,8,0,0,4096,0) {
         rdna_cancel(d);return 0;
     }
     let count=load64(d+88);
@@ -162,6 +175,14 @@ fn rdna_draw_surface(d,world,width,height) {
     if rdna_mode(d)==RDNA_PREVIEW {return raster_surface(load64(d+8),world,width,height,0,1);}
     if !rdna__static(d,world,width,height) {return 0;}
     return rdna_resolve_surface(d,0,0,4096);
+}
+// Borrow a tightly packed RGBA8 GPU allocation for one completed draw.
+// The caller retains ownership. No renderer buffer aliases the result.
+fn rdna_draw_into(d,world,width,height,dst,bytes) {
+    if !d || !world || !rdna__target(width,height,dst,bytes) {return 0;}
+    if rdna_mode(d)==RDNA_PREVIEW {return raster__surface(load64(d+8),world,width,height,0,1,dst);}
+    if !rdna__static(d,world,width,height) {return 0;}
+    return rdna_resolve_into(d,0,0,4096,dst,bytes);
 }
 fn rdna__static(d,world,width,height) {
     if !rdna_begin(d,width,height,0) {return 0;}

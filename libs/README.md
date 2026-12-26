@@ -20,11 +20,11 @@ low-level adapters in `lib/` remain available and can be imported directly.
   deadlines and cancellation, with verified OpenSSL TLS and no libcurl.
 - [`websocket`](websocket/README.md): native RFC 6455 framing and upgrades, with
   incremental client/server codecs and verified TCP/TLS/mTLS stream helpers.
-- [`video`](video/README.md) reads MP4, M4A and MOV, decodes H.264, HEVC and AAC-LC,
-  and [encodes H.264](video/README.md#native-h264-export) to MP4 or Annex B.
-  The `flexvideo` CLI also records QuickTime Animation and Apple Video in MOV.
-  Optional [RDNA acceleration](video/README.md#rdna-video-textures) writes
-  frames directly into GPU textures for raster and path tracing.
+- [`video`](video/README.md) reads MP4, M4A and MOV and [encodes and decodes](video/export.md)
+  H.264, HEVC and AAC-LC. It supports queued recording, [live fragmented MP4
+  and instant replay](video/streaming.md), Annex B and QuickTime movies.
+  Optional RDNA kernels [encode GPU surfaces](video/rdna-encode.md)
+  and [play video on textures](video/README.md#rdna-video-textures).
 - [`image`](image/README.md): owned RGBA images, EXIF orientation, alpha-correct
   area/linear resizing and bounded previews, with direct PNG/JPEG/WebP adapters.
 - [`unicode`](unicode/README.md): strict UTF-8, paragraph bidirectional layout and

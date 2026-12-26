@@ -10,7 +10,7 @@ if [[ -z ${FLEXSCRIPT:-} && ! -x "$compiler" ]]; then compiler=flexscript; fi
 export FLEXSCRIPT="$compiler"
 kernels="$work/kernels"
 examples/video/build.sh "$kernels"
-for test in pictures mp4_encode rdna rdna_capture rdna_coded rdna_avc rdna_avc_motion rdna_hevc rdna_hevc_motion rdna_hevc_transform rdna_scene; do
+for test in pictures mp4_encode rdna rdna_capture rdna_encode rdna_export rdna_live rdna_coded rdna_avc rdna_avc_motion rdna_hevc rdna_hevc_motion rdna_hevc_transform rdna_scene; do
     "$compiler" "tests/video/$test.flex" -o "$work/$test"
 done
 
@@ -54,6 +54,46 @@ avc+=("$work/red-high.mp4" "$work/native.mp4")
 hevc+=("$work/red-main10.mp4")
 "$work/rdna_avc_motion" "$kernels"
 "$work/rdna_capture" "$kernels"
+"$work/rdna_encode" "$kernels" "$work/rdna-encode.mp4" "$work/rdna-encode.yuv"
+"$work/rdna_export" "$kernels" "$work/device.mp4" "$work/queued.mp4"
+for codec in h264 high hevc; do
+    stream="$work/live-$codec.mp4"
+    "$work/rdna_live" make "$stream" "$codec"
+    cat "$stream" | "$work/rdna_live" "$kernels" "$stream" 0 1
+    cat "$stream" | "$work/rdna_live" "$kernels" "$stream" 1 2
+    cat "$stream" | "$work/rdna_live" "$kernels" "$stream" 0 0
+done
+# The material must sample the same frames across fMP4 boundaries,
+# including a future reference decoded before the B pictures.
+"$kernels/screen" "$kernels" "$work/live-high.mp4" "$work/from-file.mp4" 0 23
+cat "$work/live-high.mp4" | "$kernels/screen" "$kernels" - "$work/from-pipe.mp4" 0 23
+cmp "$work/from-file.mp4" "$work/from-pipe.mp4"
+# Reusing a short fixture exercises the benchmark's duration and rate
+# calculation without timing assertions on shared or power-limited GPUs.
+"$kernels/bench-encode" "$kernels" "$work/device.mp4" 7 26 10 paced "$work/paced.mp4" \
+    1800000 --repeat 3 --slots 2 > "$work/benchmark.log"
+grep -q 'total frames=21$' "$work/benchmark.log"
+grep -q 'queue slots=2$' "$work/benchmark.log"
+grep -Eq 'p99 us=[0-9]+' "$work/benchmark.log"
+grep -Eq 'peak pending=[0-2] ' "$work/benchmark.log"
+grep -q 'missed 60 Hz producer deadlines=' "$work/benchmark.log"
+"$kernels/flexvideo-static" info "$work/paced.mp4" | grep -Fx 'frames=21'
+"$kernels/bench-encode" "$kernels" "$work/device.mp4" 7 26 10 queued "$work/deep.mp4" \
+    1800000 --slots 16 --repeat 3 > "$work/deep.log"
+grep -q 'queue slots=16$' "$work/deep.log"
+cmp "$work/paced.mp4" "$work/deep.mp4"
+for slots in 0 65; do
+    if "$kernels/bench-encode" "$kernels" "$work/device.mp4" 7 26 10 queued \
+        "$work/bad.mp4" --slots "$slots" 2>/dev/null; then exit 1; fi
+done
+if [[ ${INTEROP:-1} == 1 ]]; then
+    rate=$(ffprobe -v error -select_streams v:0 -show_entries stream=bit_rate -of csv=p=0 "$work/paced.mp4")
+    grep -Fq "video kb/s=$(((rate+500)/1000))  target kb/s=1800" "$work/benchmark.log"
+    ffmpeg -v error -xerror -i "$work/rdna-encode.mp4" -pix_fmt yuv420p -f rawvideo - | cmp "$work/rdna-encode.yuv" -
+    "$kernels/flexvideo-static" yuv "$work/queued.mp4" > "$work/queued.yuv"
+    ffmpeg -v error -xerror -i "$work/queued.mp4" -map 0:v:0 -f rawvideo - | cmp "$work/queued.yuv" -
+fi
+avc+=("$work/rdna-encode.mp4" "$work/queued.mp4")
 "$work/rdna_avc" "$kernels" "${avc[@]}"
 "$work/rdna_hevc_transform" "$kernels"
 "$work/rdna_hevc_motion" "$kernels"

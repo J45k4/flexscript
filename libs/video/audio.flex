@@ -20,6 +20,7 @@ fn video_audio_open(path) {
     let i=0;
     while i<video_frames(a) {
         let n=video_sample_duration(a,i);
+        if !i {n=n-load64(a+184);}
         if n<1 || n>1024 || (i+1<video_frames(a) && n!=1024) {
             video_audio_close(a);return 0;
         }
@@ -52,6 +53,7 @@ fn video_audio_read(a) {
         let pcm=aac_decode(load64(a+128),p,video_sample_size(a,i));
         if !pcm {return 0;}
         let at=video_dts(a,i);let end=vid_min(at+video_sample_duration(a,i),load64(a+176));
+        if !i {at=at+load64(a+184);}
         let begin=load64(a+168)+video_audio_position(a);if begin<at {begin=at;}
         i=i+1;store64(a+40,i);
         if end>begin {

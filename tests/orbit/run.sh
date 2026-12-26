@@ -12,7 +12,7 @@ trap 'rm -rf -- "$d"' EXIT
 app=$b/orbit
 grade=$b/grade
 tests/orbit/headless.sh
-for test in scene shot take flight-camera trace materials optics caustics room asset impact bridge tide rail variance spectrum medium; do
+for test in scene shot take flight-camera trace materials optics caustics room asset impact bridge tide rail variance spectrum medium overlay; do
     echo "Orbit test $test"
     "$FLEXSCRIPT" "tests/orbit/$test.flex" -o "$d/$test"
     case "$test" in
@@ -64,6 +64,16 @@ done
 export SDL_VIDEO_DRIVER=dummy SDL_VIDEODRIVER=dummy
 "$FLEXSCRIPT" tests/orbit/present.flex -o "$d/present"
 "$d/present" dummy
+# The operator can fly with instruments while a private GPU queue records
+# the scene underneath. Verify both the clean movie and displayed HUD.
+record=(--playback "$flight" --ticks 2 --width 592 --height 306 --frames 12 --rdna-encode --async 3)
+"$b/game" "${record[@]}" --clean --capture "$d/camera.mp4"
+"$b/game" "${record[@]}" --window --capture-clean --capture "$d/window.mp4"
+cmp "$d/camera.mp4" "$d/window.mp4"
+"$b/game" "${record[@]}" --capture-clean --raw --capture "$d/preview.mp4" > "$d/hud.rgba"
+cmp "$d/camera.mp4" "$d/preview.mp4"
+"$b/game" "${record[@]}" --raw --capture "$d/instruments.mp4" | cmp - "$d/hud.rgba"
+if cmp -s "$d/camera.mp4" "$d/instruments.mp4"; then exit 1; fi
 if [[ ${WAYLAND_TEST:-0} == 1 ]]; then python3 tests/orbit/wayland.py "$d/present"; fi
 # A saved timeline must reproduce the film and all of its linear passes.
 shot=(--time 1700 --width 920 --height 574 --grid 48 --samples 3 --compress-exr)

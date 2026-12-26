@@ -34,16 +34,16 @@ fn vid_mp4_config(v,w,h,p,n) {
 
 // Only inspect the slice prefix through picture identity. The caller owns
 // the compressed macroblock data. Keep at most 64 bytes of unescaped syntax.
-fn vid_mp4_slice(v,p,n,key,next) {
+fn vid_mp4_slice(v,p,n,key,next,reorder) {
     let b=v+8320;let k=vid_min(n,64);
     // Avoid ending a partial prefix at an emulation prevention byte.
     if n>64 && !vid_u16(p+61) && load8(p+63)==3 {k=63;}
     if !avc_rbsp(b,b+32,p,k) {return 0;}
     let first=avc_ue(b);let t=avc_ue(b);
     if (!next && first) || first<next || first>=load64(v+80) {return 0;}
-    // I slices (2/7) are legal in either picture type. P slices (0/5)
-    // must use a non-IDR NAL. Reject B, SP, SI and reserved slice types.
-    if t!=2 && t!=7 && (key || (t!=0 && t!=5)) {return 0;}
+    // Only the timestamped muxer accepts B slices. Neither inter type
+    // is legal in an IDR. Reject SP, SI and reserved slice types.
+    if t!=2 && t!=7 && (key || (t!=0 && t!=5 && !(reorder && (t==1 || t==6)))) {return 0;}
     if avc_ue(b)!=load64(v+88) {return 0;}
     let num=avc_bits(b,load64(v+96));let id=0;
     if key {id=avc_ue(b);if num || id>65535 {return 0;}}
@@ -58,7 +58,7 @@ fn vid_mp4_slice(v,p,n,key,next) {
     }
     return first+1;
 }
-fn vid_mp4_access(v,packet,bytes,key) {
+fn vid_mp4_access(v,packet,bytes,key,reorder) {
     let p=packet;let end=p+bytes;let next=0;let ref=0;let done=0;
     while p<end {
         if end-p<5 {return 0;}
@@ -68,7 +68,7 @@ fn vid_mp4_access(v,packet,bytes,key) {
         if h&128 {return 0;}
         if t==1 || t==5 {
             if done || (t==5)!=key || (key && !reference) || (next && ref!=reference) {return 0;}
-            ref=reference;next=vid_mp4_slice(v,p+1,n-1,key,next);
+            ref=reference;next=vid_mp4_slice(v,p+1,n-1,key,next,reorder);
             if !next {return 0;}
         }else {
             // avc1 carries the parameter sets exclusively in avcC.
@@ -147,7 +147,7 @@ fn video_mp4_sample(v,packet,bytes,key) {
     if v<=0 || load64(v+72) {return 0;}
     let i=load64(v+24);store64(v+72,1);
     if i>=load64(v+16) || packet<=0 || bytes<6 || bytes>67108864 ||
-       (key!=0 && key!=1) || (!i && !key) || !vid_mp4_access(v,packet,bytes,key) ||
+       (key!=0 && key!=1) || (!i && !key) || !vid_mp4_access(v,packet,bytes,key,0) ||
        !file_atomic_write(load64(v+8),packet,bytes) {return 0;}
     vid_put32(load64(v+56)+4*i,bytes);
     if key {

@@ -1,8 +1,7 @@
 import "../../libs/gui/overlay.flex";
 import "../../libs/render/rdna.flex";
 import "../../libs/render/rdna_film/present.flex";
-import "../../libs/video/mp4_encode.flex";
-import "../../libs/video/rdna_capture.flex";
+import "capture.flex";
 import "options.flex";
 import "take.flex";
 
@@ -44,12 +43,12 @@ fn pilot_hud(s,w) {
     }
     return 0;
 }
-fn pilot_draw(device,w,show,s,quality,hud,rig,capture) {
+fn pilot_draw(device,w,show,s,quality,hud,rig,capture,target) {
     let t=load64(s+48)*1000/120;
     pilot_scene_at(s,show,w,quality,s,t,t,rig);
     if capture {
-        let surface=rdna_draw_surface(device,w,hud_w,hud_h);
-        return video_rdna_capture_yuv(capture,surface,hud_w*hud_h*4);
+        if target {return rdna_draw_into(device,w,hud_w,hud_h,target,hud_w*hud_h*4);}
+        return rdna_draw_surface(device,w,hud_w,hud_h);
     }
     if !rdna_draw(device,w,hud_w,hud_h,hud_pixels,0) {return 0;}
     if hud {pilot_hud(s,w);}return hud_pixels;
@@ -77,13 +76,24 @@ fn main(argc,argv) {
     let quality=orb_arg(argc,argv,"--quality","1");let shot=b_option(argc,argv,"--capture",0);
     let hud=!orb_flag(argc,argv,"--clean");let stride=orb_arg(argc,argv,"--ticks","2");
     h_assert(width>=520 && height>=260 && width<=4096 && height<=4096 && stride>0 && stride<=240,"invalid game settings");
-    let mp4=vid_mp4_suffix(shot);let movie=0;let capture=0;
+    let mp4=orb_record_requested(argc,argv,shot);let movie=0;let capture=0;
+    let replay_path=b_option(argc,argv,"--instant-replay",0);
+    let clean_record=mp4 && (!hud || orb_flag(argc,argv,"--capture-clean"));
+    if clean_record && !raw && !display {hud=0;}
     if mp4 {
         h_assert(!((width|height)&1),"MP4 requires even dimensions");
-        h_assert((!output || !h_equal(shot,output)) && (!playback || !h_equal(shot,playback)),
+        h_assert((!output || (!h_equal(shot,output) && !h_equal(replay_path,output))) &&
+                 (!playback || (!h_equal(shot,playback) && !h_equal(replay_path,playback))),
                  "use separate movie and flight paths");
     }
-    h_assert(hsa_open() && (!hud || hud_paint_open()) && hud_canvas(width,height),"game initialization");
+    h_assert(hsa_open() && (!hud || hud_paint_open()),"game initialization");
+    // Let the display copy land directly in the HUD canvas. The recorder
+    // consumes the untinted VRAM surface on its own queue.
+    let screen=0;
+    if clean_record && (display || raw) && orb_flag(argc,argv,"--rdna-encode") {
+        screen=hsa_alloc_host(width*height*4);
+    }
+    h_assert(hud_canvas_from(width,height,screen),"game canvas");
     let dir=b_option(argc,argv,"--kernels","build/orbit/");
     let mode=RDNA_PREVIEW;if orb_flag(argc,argv,"--path") {mode=RDNA_FILM;}
     let device=rdna_create(dir,mode);let w=orbit_world();
@@ -99,12 +109,12 @@ fn main(argc,argv) {
         getkeys=film_sdl(load64(win),"SDL_GetKeyboardState");
     }
     if mp4 {
-        // A live flight can stop or restart at any tick. Keep the screen
-        // overlays when present and only bypass RGBA for a clean replay.
-        if !hud && !display && !raw {capture=video_rdna_capture_open(dir,width,height);}
-        movie=video_mp4_record(shot,width,height,120,stride,orb_arg(argc,argv,"--keyint","48"),
-                               orb_arg(argc,argv,"--qp","19"));
-        h_assert(movie,"MP4 output path or video format");
+        // A clean recording can take the device surface before drawing
+        // the player's HUD. Only presentation then needs an RGBA download.
+        let surface=clean_record && ((!display && !raw) || orb_flag(argc,argv,"--rdna-encode"));
+        movie=orb_record_open(argc,argv,dir,shot,width,height,120,stride,0,surface,display);
+        h_assert(movie,"MP4 recording options, format, kernels or destination");
+        capture=surface && orb_record_device(movie);
     }
     let f=0;let start=net_now();let then=start;let accumulator=0;let pending=stride;
     let running=1;let held=0;let cursor=0;
@@ -112,10 +122,14 @@ fn main(argc,argv) {
         let keys=0;
         if win {
             keys=ffi_call(getkeys,0,0,0,0,0,0);
-            let down=(load8(keys+25)!=0)|((load8(keys+19)!=0)<<1);
+            let down=(load8(keys+25)!=0)|((load8(keys+19)!=0)<<1)|((load8(keys+66)!=0)<<2);
             if (down&1) && !(held&1) {rig=(rig+1)%3;}
             if (down&2) && !(held&2) {
                 h_assert(rdna_select(device,1-rdna_mode(device)),"renderer switch");then=net_now();
+            }
+            if replay_path && (down&4) && !(held&4) {
+                if orb_record_snapshot(movie) {h_print(2,h_cat3("Saved replay ",replay_path,"\n"));}
+                else {h_print(2,"No complete replay available\n");}
             }
             held=down;
         }
@@ -136,21 +150,28 @@ fn main(argc,argv) {
                 if recorder {h_assert(pilot_record_step(recorder,s),"record tick");}
             }
         }
-        let pixels=pilot_draw(device,w,show,s,quality,hud,rig,capture);
-        if !pixels {video_mp4_abort(movie);h_die("game renderer");}
+        // A replay advances once per frame. A live frame can cover multiple
+        // ticks, so keep duplicates on a reusable renderer-owned surface.
+        if play {pending=stride;}
+        let target=0;
+        if capture && pending>=stride && pending<2*stride {target=orb_record_target(movie);}
+        let pixels=pilot_draw(device,w,show,s,quality,hud && !clean_record,rig,capture,target);
+        if !pixels {orb_record_abort(movie);h_die("game renderer");}
         f=f+1;
+        // Finish reading the slot for the display before handing it off.
+        if capture && (win || raw) {
+            let err=0;
+            if screen {err=hsa_call("hsa_memory_copy",screen,pixels,width*height*4,0,0,0);}
+            else {err=hsa_download(hud_pixels,pixels,width*height*4);}
+            if err {orb_record_abort(movie);h_die("game display readback");}
+        }
         if movie {
-            // Replay advances exactly once per output frame. Live capture
-            // follows the simulation clock, including across restarts.
-            if play {pending=stride;}
             while pending>=stride {
-                let ok=0;
-                if capture {ok=video_mp4_yuv(movie,pixels);}
-                else {ok=video_mp4_frame(movie,pixels);}
-                if !ok {video_mp4_abort(movie);h_die("game MP4 frame");}
+                if !orb_record_picture(movie,pixels,capture) {orb_record_abort(movie);h_die("game MP4 frame");}
                 pending=pending-stride;
             }
         }
+        if hud && clean_record {pilot_hud(s,w);}
         if raw {h_assert(h_write(1,hud_pixels,width*height*4)==width*height*4,"game RGBA pipe");}
         if win && !film_present(win) {running=0;}
         if win && play {
@@ -162,13 +183,12 @@ fn main(argc,argv) {
     let elapsed=gas_max(1,net_now()-start);
     h_print(2,h_cat3("checkpoints ",h_int(pilot_checkpoints(s))," / 8\n"));
     h_print(2,h_cat3("frames ",h_int(f),"\n"));h_print(2,h_cat3("elapsed (ms) ",h_int(elapsed),"\n"));
-    if movie {h_assert(video_mp4_close(movie),"game MP4 publication");}
+    if movie {h_assert(orb_record_close(movie),"game MP4 publication");}
     else if shot {h_assert(path_png(shot,hud_pixels,width,height),"game capture");}
-    video_rdna_capture_close(capture);
     if play && !take && !limit && !win {h_assert(pilot_state(s)==1,"flight trial failed");}
     if recorder && game_replay_recorded(recorder) {h_assert(pilot_record_save(recorder,output),"save recording");}
     pilot_record_close(recorder);pilot_take_close(take);
     film_window_close(win);
     pilot_close(s);orbit_close(show);scene_drop(w);rdna_destroy(device);
-    hud_paint_close();hsa_close();return 0;
+    hud_paint_close();hsa_free(screen);hsa_close();return 0;
 }
