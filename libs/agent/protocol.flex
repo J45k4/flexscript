@@ -19,8 +19,13 @@ fn agl_call(o,item) {
     }else if agj_is(item,"type","custom_tool_call") {kind="custom";}
     else if !agj_is(item,"type","function_call") {return 0;}
     let name=agent_text(item,"name");let input=agent_text(item,"arguments");
-    if agj_eq(kind,"custom") {input=agent_text(item,"input");}
-    if !agj_id(id) || !agj_id(name) || !agj_word(input) {return 0;}
+    if agj_eq(kind,"custom") {
+        // Raw text may be empty. A host can reject it as a tool result so
+        // the model gets a chance to correct the input on the next round.
+        if agj_kind(agj_get(item,"input"))!=2 {return 0;}
+        input=agent_text(item,"input");
+    }else if !agj_word(input) {return 0;}
+    if !agj_id(id) || !agj_id(name) {return 0;}
     let call=j_object();agj_put(call,"type",kind);agj_put(call,"call_id",id);
     agj_put(call,"name",name);agj_put(call,"input",input);return call;
 }

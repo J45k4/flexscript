@@ -106,7 +106,8 @@ or compaction request copy. Tool commands still include their input.
 
 For a `function` tool, `input` is the provider's JSON argument **string**.
 Parse it and validate against the tool's requirements before execution.
-For a `custom` tool, `input` is raw text. A known tool failure, including a
+For a `custom` tool, `input` is raw text, including a possible empty string.
+Validate it before execution. A known tool failure, including a
 permission denial, can be returned as ordinary tool output. For structured
 output, encode a JSON value to text first.
 

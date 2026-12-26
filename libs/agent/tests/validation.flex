@@ -44,6 +44,15 @@ fn ac_bad_calls() {
     ft_require(!agent_reply(s,cmd,ac_code()),"valid call accepted after rejections");
     ft_require(!agent_result(s,ac_next(s,"tool"),"ok"),"result");
     cmd=ac_next(s,"model");ac_reject(s,cmd,ac_code(),"reused ID in another round");
+    r=j_parse("{\"status\":\"completed\",\"output\":[{\"type\":\"custom_tool_call\",\"name\":\"flexscript\",\"call_id\":\"empty\"}]}");
+    let custom=agj_at(agj_items(j_get(r,"output")),0);
+    ac_reject(s,cmd,r,"missing raw input");
+    agj_set(custom,"input",agj_num(1));ac_reject(s,cmd,r,"non-text raw input");
+    agj_put(custom,"input","");
+    ft_require(!agent_reply(s,cmd,r),"empty text reaches the host validator");
+    let job=ac_next(s,"tool");ft_str_eq(agent_text(job,"input"),"","preserve empty text");
+    ft_require(!agent_result(s,job,"Empty source rejected."),"record host rejection");
+    ac_next(ac_roundtrip(o,s),"model");
     return 0;
 }
 fn ac_phases() {
