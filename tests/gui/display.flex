@@ -42,20 +42,15 @@ fn gd_image(path) {
     let image=h_ffi8(x_symbol("XGetImage"),x_display,x_window,0,0,w,h,-1,2);h_assert(image,"window readback");
     let raw=load64(image+16);let stride=load64(image+40)>>32;let bits=load64(image+48)&0xffffffff;
     h_assert(bits==32 && (load64(image+24)&0xffffffff)==0,"XImage pixel format");
-    let rgb=h_take(w*h*3);let count=0;let sum=0;let y=0;
+    let count=0;let sum=0;let y=0;
     while y<h {let x=0;while x<w {
-        let source=raw+y*stride+x*4;let dest=rgb+(y*w+x)*3;
+        let source=raw+y*stride+x*4;
         let r=load8(source+2);let g=load8(source+1);let b=load8(source);
-        store8(dest,r);store8(dest+1,g);store8(dest+2,b);
         if r>=gd_red-1 && r<=gd_red+1 && g>=gd_green-1 && g<=gd_green+1 && b>=gd_blue-1 && b<=gd_blue+1 {count=count+1;sum=sum+x;}
         x=x+1;
     }y=y+1;}
     h_assert(count>2500,"visible colored geometry is missing");
-    if path {
-        let png=ffi_open("libpng16.so.16");h_assert(png,"libpng for GUI capture");let info=h_zero(h_take(104),104);
-        store64(info+8,1|(w<<32));store64(info+16,h|(2<<32));
-        h_assert(ffi_call_i32(ffi_symbol(png,"png_image_write_to_file"),info,path,0,rgb,w*3,0)==1,"GUI PNG capture");
-    }
+    if path {x_save_png(path,raw,w,h,stride);}
     ffi_call(x_symbol("XDestroyImage"),image,0,0,0,0,0);return sum/count;
 }
 fn gd_stop() {x_close_window();h_check(h_wait(gd_child),0,0);h_assert(!gd_find(x_root,0),"closed test window remained mapped");return 0;}

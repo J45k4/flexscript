@@ -103,7 +103,7 @@ Host verification needs bubblewrap, OpenSSL 3 libraries and the OpenSSL CLI,
 Git and ordinary filesystem utilities. A C compiler builds only the independent
 ABI test fixture; no C code generates or implements the Flexscript compiler or
 host harness. Tetris tests use a private PTY. Optional Todo GUI tests call Xlib
-and libpng through Flexscript FFI and save only their synthetic window.
+through FFI and save their synthetic window with the native PNG encoder.
 
 The report records the source revision and every source file hash, seed/core/
 stage hashes and suite results. Packaging requires a clean committed tree and

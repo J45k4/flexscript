@@ -293,7 +293,7 @@ applications need none of those headers or tools.
 `--gui` additionally verifies independent OpenGL contexts, cached symbol ownership,
 shader compile/link failures and recovery, context reuse, mapped/viewable X11 windows,
 keyboard movement, mouse clicks, real visible pixels and WM close. It requires
-X11/Xwayland, OpenGL 3.3, XTest and libpng. Keyboard/mouse tests briefly focus their
+X11/Xwayland, OpenGL 3.3 and XTest. Keyboard/mouse tests briefly focus their
 own example window and restore previous focus/pointer position. Captures contain
 only the examples: `build/gui-window.png`, `build/gui-input.png` and
 `build/gui-opengl.png`. Use Xvfb with Mesa software GL for isolated CI acceptance.

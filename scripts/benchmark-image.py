@@ -100,7 +100,7 @@ report=dict(platform=platform.platform(),cpu=cpu,cpu_model=next((x.split(':',1)[
             compiler_sha256=digest(compiler),driver_sha256=digest(driver),gdk_pixbuf_version=subprocess.check_output(['pkg-config','--modversion','gdk-pixbuf-2.0'],text=True).strip(),
             samples=a.samples,rounds=a.rounds,order='alternating backend order each paired sample; equal warmups; one pinned CPU; same process',
             fixture_scope='one repository image plus deterministic procedural fixtures; no claim about all photographs or codec implementations',
-            codec_backends=dict(png='libpng16',jpeg='libturbojpeg',webp='libwebp / libwebpdemux for first animated frame'),
+            codec_backends=dict(png='Flexscript DEFLATE',jpeg='Flexscript DCT',webp='Flexscript VP8/VP8L and RIFF'),
             aggregate_scope='only successful previews with matched JPEG quality; differing success/quality and rejected cases remain in rows but are excluded',
             preview_geomean_speedup=math.exp(sum(math.log(r['speedup']['preview']) for r in successful)/len(successful)),
             preview_wins=sum(r['speedup']['preview']>1 for r in successful),preview_cases=len(successful),rows=rows)

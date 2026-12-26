@@ -1,5 +1,6 @@
 import "../../libs/image.flex";
 import "../../scripts/lib/json.flex";
+import "../../lib/ffi.flex"; // Test-only C benchmark oracle.
 fn id_n(o,key,fallback){let p=j_get(o,key);if p{return j_value(p);}return fallback;}
 fn id_time(clock){syscall(228,1,clock,0,0,0,0);return load64(clock)*1000000000+load64(clock+8);}
 fn main(argc,argv){

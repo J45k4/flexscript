@@ -17,6 +17,7 @@ subprocess is required.
 | Edit a rolling replay or play from a browser | [Replay director](../../examples/orbit/director.md), [Remote play](../../examples/orbit/remote.md) |
 | Send or receive live MP4, or keep a replay buffer | [Streaming and instant replay](streaming.md) |
 | Decode a file or sample it on a mesh | [MP4 reader](#opening-an-mp4), [fragmented files](fragments-read.md), [GPU textures](#rdna-video-textures) |
+| Stabilize, interpolate, denoise or upscale a movie while keeping AAC | [Image and video examples](../../examples/image/README.md#movies), [AAC packet copy](export.md#copying-an-existing-aac-track) |
 
 Build a freestanding command-line tool with a local compiler. This example
 feeds raw RGBA8 pictures from stdin, trims or pads the WAV to match and

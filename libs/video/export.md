@@ -164,6 +164,30 @@ sent socket or pipe data cannot be retracted. `video_export_finish(x)`
 drains pictures and sound without freeing the session. Use this before
 saving the last replay. Close or abort is still required.
 
+### Copying an existing AAC track
+
+Import [copy_audio.flex](copy_audio.flex) when re-encoding pictures while
+keeping an existing mono or stereo AAC-LC track. Use a synchronous regular
+MP4 export. The caller owns the video reader, audio reader and export.
+
+1. Check `video_has_audio_track(r)` on the video reader. If true, open
+   `a=video_audio_open(path)` on the same file. A zero result means the
+   first audio track is unsupported.
+2. Call `video_export_aac_begin(x,a)` before `video_export_file(x,path,0)`.
+   Use this instead of attaching a PCM or WAV encoder.
+3. After each submitted picture call `video_export_aac_sync(x,a,0)` to
+   interleave complete packets through the current video time.
+4. Call `video_export_aac_sync(x,a,1)` before `video_export_close(x)` to
+   include the remaining audio through its original edit end. Check every
+   return value. Abort an open export on failure. Close the audio reader
+   with `video_audio_close(a)`.
+
+Use the same audio handle throughout. Packet reads leave the PCM cursor
+unchanged. This preserves the compressed bytes, configuration, supported
+encoder delay and audio length, even when the audio ends before or after
+the video. It does not stretch sound to a new duration. See the
+[movie adapters](../image/video-output.flex) for a complete example.
+
 ### Supplying live PCM
 
 Instead of a WAV, use `video_export_audio(x,hz,channels,bps,samples)` before

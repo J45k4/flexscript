@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='image-',dir=ROOT/'build') as directory:
         if channels==1:expected=b''.join(bytes([v//257]*3+[255]) for v in values)
         else:expected=bytes(v//257 for v in values)
         assert max(abs(a-b) for a,b in zip(data,expected))<=1,(channels,data,expected)
-    print('PASS scalar/native RGB expansion tails and 16-bit grayscale/RGBA PNG samples',flush=True)
+    print('PASS packed RGB expansion tails and 16-bit grayscale/RGBA PNG samples',flush=True)
 
     p=work/'RGBA.png'
     for orientation in range(1,9):

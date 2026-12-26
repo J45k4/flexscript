@@ -1,7 +1,7 @@
 // Optional SDL canvas resources: Unicode fonts, text layers and local images.
 // All FFI remains here; callers own and release each font/texture handle.
 import "canvas.flex";
-import "../image.flex";
+import "../image/io.flex";
 import "text/bitmap-size.flex";
 global gui__ttf=0;
 global gui__fc=0;
@@ -99,15 +99,9 @@ fn gui__text_draw(window,font,text,rgb,x,y,text_layer){
 fn gui_image_decoder_close(){image_context_free(gui__image_decoder);gui__image_decoder=0;return 0;}
 fn gui_image_load(window,path,dimensions){
     let p=gui__canvas(window);if !p{return 0;}
-    if !gui__image_decoder{gui__image_decoder=image_context();}if !gui__image_decoder{return gui__fail("Cannot initialize image decoder");}
-    let fd=syscall(2,path,0x80800,0,0,0,0);if fd<0{return gui__fail("Cannot open local image");}
-    let st=alloc(144);let valid=st>0 && syscall(5,fd,st,0,0,0,0)==0;let n=0;
-    if valid{n=load64(st+48);valid=(load64(st+24)&61440)==32768 && n>0 && n<=67108864;}
-    if st>0{syscall(11,st,144,0,0,0,0);}if !valid{syscall(3,fd,0,0,0,0,0);return gui__fail("Choose a regular image up to 64 MiB");}
-    let data=alloc(n);if data<0{syscall(3,fd,0,0,0,0,0);return gui__fail("Cannot allocate image input");}
-    let at=0;let more=1;while at<n && more{let got=syscall(0,fd,data+at,n-at,0,0,0);if got>0{at=at+got;}else if got!=-4{more=0;}}
-    syscall(3,fd,0,0,0,0,0);let image=0;if at==n{image=image_decode(gui__image_decoder,data,n);}syscall(11,data,n,0,0,0,0);
-    if !image{return gui__fail("Cannot decode local PNG, JPEG or WebP image");}
+    if !gui__image_decoder{gui__image_decoder=image_context_scalar();}if !gui__image_decoder{return gui__fail("Cannot initialize image decoder");}
+    let image=image_load_raw(gui__image_decoder,path);
+    if !image{return gui__fail(image_error(gui__image_decoder));}
     let w=image_width(image);let h=image_height(image);let texture=0;
     if w>0 && h>0 && w<=8192 && h<=8192 && w*h<=24000000{
         if gui__native{texture=gr_texture(load64(p+8),w,h,image_pixels(image),0,1);if texture{store64(dimensions,w);store64(dimensions+8,h);}image_free(image);return texture;}

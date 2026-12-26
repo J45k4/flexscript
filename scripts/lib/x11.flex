@@ -1,5 +1,7 @@
 // Optional GUI test driver: sends events only to its newly created window.
 import "host.flex";
+import "../../libs/image/png.flex";
+import "../../libs/io/atomic.flex";
 global x_library=0;
 global x_display=0;
 global x_root=0;
@@ -130,26 +132,26 @@ fn x_screenshot(path) {
     h_assert(load8(pixel)==50 && load8(pixel+1)==61 && load8(pixel+2)==25,"Todo sidebar was not drawn");
     pixel=raw+10*stride+220*4;
     h_assert(load8(pixel)==239 && load8(pixel+1)==244 && load8(pixel+2)==244,"Todo page was not drawn");
-    let rgb=h_take(w*h*3);
-    let y=0;
+    x_save_png(path,raw,w,h,stride);
+    ffi_call(x_symbol("XDestroyImage"),image,0,0,0,0,0);
+    return 0;
+}
+// XImage stores BGRX. Keep the spare byte out of the PNG alpha plane.
+fn x_save_png(path,raw,w,h,stride) {
+    h_assert(raw>0 && im_valid(w,h) && stride>=4*w,"invalid BGRX plane");
+    let c=image_context_scalar();h_assert(c,"image context");
+    let i=image_create(c,w,h,0);h_assert(i,image_error(c));
+    let dst=image_pixels(i);let y=0;
     while y<h {
-        let x=0;
-        while x<w {
-            let source=raw+y*stride+x*4;
-            let target=rgb+(y*w+x)*3;
-            store8(target,load8(source+2));
-            store8(target+1,load8(source+1));
-            store8(target+2,load8(source));
-            x=x+1;
+        let p=raw+y*stride;let end=p+w*4;
+        while p<end {
+            store8(dst,load8(p+2));store8(dst+1,load8(p+1));
+            store8(dst+2,load8(p));store8(dst+3,255);
+            p=p+4;dst=dst+4;
         }
         y=y+1;
     }
-    let png=ffi_open("libpng16.so.16");
-    h_assert(png,"libpng is required for a GUI screenshot");
-    let info=h_zero(h_take(104),104);
-    store64(info+8,1|(w<<32));
-    store64(info+16,h|(2<<32));
-    h_assert(ffi_call_i32(ffi_symbol(png,"png_image_write_to_file"),info,path,0,rgb,w*3,0)==1,"PNG export failed");
-    ffi_call(x_symbol("XDestroyImage"),image,0,0,0,0,0);
-    return 0;
+    let png=image_encode_png(c,i);h_assert(png,image_error(c));
+    h_assert(file_atomic_save(path,image_blob_data(png),image_blob_size(png)),"PNG export failed");
+    image_blob_free(png);image_free(i);return image_context_free(c);
 }

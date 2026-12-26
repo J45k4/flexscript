@@ -28,7 +28,9 @@ low-level adapters in `lib/` remain available and can be imported directly.
   Optional RDNA kernels [encode GPU surfaces](video/rdna-encode.md)
   and [play video on textures](video/README.md#rdna-video-textures).
 - [`image`](image/README.md): owned RGBA images, EXIF orientation, alpha-correct
-  area/linear resizing and bounded previews, with direct PNG/JPEG/WebP adapters.
+  area/linear resizing, bounded previews and native PNG/JPEG/WebP codecs.
+  Includes filters, vision, tracking, learned restoration and segmentation,
+  optical flow, stabilization, interpolation and optional RDNA texture processing.
 - [`unicode`](unicode/README.md): strict UTF-8, paragraph bidirectional layout and
   Unicode extended grapheme segmentation/default line-break opportunities in
   Flexscript, with pinned property data and conformance tests.

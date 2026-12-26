@@ -101,7 +101,7 @@ created app window, and verifies saved data after adding, editing, completing,
 filtering, deleting, clearing, and scrolling. It also checks save failure and
 retry, restart, concurrent-instance locking, normal window close, and SIGTERM
 cleanup. A screenshot containing only the synthetic test window is saved to
-`build/todo.png`; no desktop screenshot is taken. The test driver is Flexscript; it calls Xlib and libpng through FFI.
+`build/todo.png`; no desktop screenshot is taken. The test driver is Flexscript; it calls Xlib through FFI and encodes PNG in Flexscript.
 
 For a direct model check:
 

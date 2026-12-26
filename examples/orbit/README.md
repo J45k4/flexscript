@@ -148,8 +148,8 @@ shot, edit the camera and actor keys in Flexscript or load a saved
   that step when pointing to a compiler already built from this checkout.
   Build into a different directory with `examples/orbit/build.sh DIR`.
   In that case pass `--kernels DIR/` to programs using the GPU.
-- The [image codecs](../../libs/image/README.md) use libpng16 for PNG,
-  libturbojpeg for JPEG and libwebp for WebP. Interactive presentation uses
+- The [image codecs](../../libs/image/README.md) read and write PNG, JPEG
+  and WebP in Flexscript. Interactive presentation uses
   SDL3 software surfaces, FreeType, Fontconfig and HarfBuzz. On Wayland,
   [presentation](../../libs/gui/sdl3-surface.flex) sends the completed image
   to the compositor via shared memory with libwayland-client 1.20 or newer.

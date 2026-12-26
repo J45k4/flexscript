@@ -32,9 +32,9 @@ fn im_plan(c,src,dst) {
     }return plan;
 }
 fn im_horizontal(c,source,destination,plan,width,alpha) {
-    if load64(c+72) {
-        let args=load64(c+48)+512;store64(args,source);store64(args+8,destination);store64(args+16,plan+32);store64(args+24,width);store64(args+32,alpha);
-        native_call1(load64(c+72),args);return 0;
+    if load64(c+16) {
+        let args=c+40;store64(args,source);store64(args+8,destination);store64(args+16,plan+32);store64(args+24,width);store64(args+32,alpha);
+        native_call1(load64(c+16),args);return 0;
     }
     let x=0;while x<width {
         let entry=plan+32+x*24;let start=load64(entry);let count=load64(entry+8);let weights=load64(entry+16);
@@ -55,7 +55,7 @@ fn im_horizontal(c,source,destination,plan,width,alpha) {
     }return 0;
 }
 fn image_resize(c,image,w,h) {
-    im_ok(c);if !im_valid(w,h) {return im_fail(c,"Invalid resize dimensions");}
+    im_ok(c);if c<=0 || !im_image_valid(image) || !im_valid(w,h) {return im_fail(c,"Invalid resize input or dimensions");}
     let sw=load64(image);let sh=load64(image+8);if sw==w && sh==h {return image_clone(c,image);}
     let out=image_create(c,w,h,load64(image+40));if !out {return 0;}
     let xp=im_plan(c,sw,w);let yp=im_plan(c,sh,h);
@@ -78,8 +78,8 @@ fn image_resize(c,image,w,h) {
             store64(rows+j*16,row);store64(rows+j*16+8,load64(weights+j*8));j=j+1;
         }
         let x=0;let dst=load64(out+24)+y*w*4;
-        if load64(c+80) {
-            let args=load64(c+48)+576;store64(args,rows);store64(args+8,dst);store64(args+16,w);store64(args+24,count);store64(args+32,alpha);native_call1(load64(c+80),args);
+        if load64(c+24) {
+            let args=c+40;store64(args,rows);store64(args+8,dst);store64(args+16,w);store64(args+24,count);store64(args+32,alpha);native_call1(load64(c+24),args);
         }else{while x<w {
             let rb=0;let ga=0;j=0;
             while j<count {let row=load64(rows+j*16)+x*4;let weight=load64(rows+j*16+8);let p=bytes_load32(row);
@@ -99,21 +99,8 @@ fn image_resize(c,image,w,h) {
     syscall(11,cache,cache_bytes,0,0,0,0);syscall(11,tags,slots*8,0,0,0,0);syscall(11,rows,slots*16,0,0,0,0);return out;
 }
 fn image_fit(c,image,side) {
-    if side<1 || side>16384 {return im_fail(c,"Invalid image fit limit");}
+    if c<=0 || !im_image_valid(image) || side<1 || side>16384 {return im_fail(c,"Invalid image or fit limit");}
     let w=load64(image);let h=load64(image+8);if w<=side && h<=side {return image_clone(c,image);}
     let nw=side;let nh=h*side/w;if h>w {nh=side;nw=w*side/h;}if nw<1 {nw=1;}if nh<1 {nh=1;}
     return image_resize(c,image,nw,nh);
-}
-fn image_preview(c,bytes,n,side,limit) {
-    if side<1 || side>16384 || limit<1 || limit>67108864 {return im_fail(c,"Invalid preview bounds");}
-    let image=image_decode(c,bytes,n);if !image {return 0;}
-    let orientation=image_orientation(bytes,n);
-    if orientation>1 {let next=image_orient(c,image,orientation);image_free(image);image=next;if !image {return 0;}}
-    if load64(image)>side || load64(image+8)>side {let next=image_fit(c,image,side);image_free(image);image=next;if !image {return 0;}}
-    let quality=85;let attempt=0;let encoded=0;
-    while attempt<3 {
-        encoded=image_encode_jpeg(c,image,quality);if !encoded {image_free(image);return 0;}
-        if load64(encoded+8)<=limit {image_free(image);return encoded;}
-        image_blob_free(encoded);encoded=0;quality=70;if attempt {quality=50;}attempt=attempt+1;
-    }image_free(image);return im_fail(c,"Normalized image exceeds snapshot limit");
 }

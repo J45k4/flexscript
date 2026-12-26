@@ -1,22 +1,22 @@
 {
-  "platform": "Linux-7.2.8-9-omarchy-x86_64-with-glibc2.44",
+  "platform": "Linux-6.18.66-1-lts-x86_64-with-glibc2.44",
   "cpu": 3,
   "cpu_model": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
-  "compiler_sha256": "94fafb1a9c9e2a8a9472bb1297192c8e76ae64186fd1d4981dca80df322bf5c5",
-  "driver_sha256": "6e9c160937c235533e8efd3caee6fa2bd60896c3cba8d702d837139c381861cc",
+  "compiler_sha256": "5565af43b6a0de539303d8e1891fb3e6d45e9d01acda6d9fa3ccf1e77322f253",
+  "driver_sha256": "d8c98c097a0ff75f0f1c729b1b1269ee282ee74c58cb3395f4115a306af82010",
   "gdk_pixbuf_version": "2.44.8",
   "samples": 5,
   "rounds": 5,
   "order": "alternating backend order each paired sample; equal warmups; one pinned CPU; same process",
   "fixture_scope": "one repository image plus deterministic procedural fixtures; no claim about all photographs or codec implementations",
   "codec_backends": {
-    "png": "libpng16",
-    "jpeg": "libturbojpeg",
-    "webp": "libwebp / libwebpdemux for first animated frame"
+    "png": "Flexscript DEFLATE",
+    "jpeg": "Flexscript DCT",
+    "webp": "Flexscript VP8/VP8L and RIFF"
   },
   "aggregate_scope": "only successful previews with matched JPEG quality; differing success/quality and rejected cases remain in rows but are excluded",
-  "preview_geomean_speedup": 1.857522594247516,
-  "preview_wins": 8,
+  "preview_geomean_speedup": 0.7911639354425957,
+  "preview_wins": 1,
   "preview_cases": 8,
   "rows": [
     {
@@ -37,83 +37,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 78740184,
-          "resize_ns": 33342435,
-          "preview_ns": 123761490
+          "decode_ns": 81254921,
+          "resize_ns": 32796385,
+          "preview_ns": 129000478
         },
         {
           "native": true,
-          "decode_ns": 105093655,
-          "resize_ns": 11844022,
-          "preview_ns": 122441991
+          "decode_ns": 169456493,
+          "resize_ns": 12327509,
+          "preview_ns": 223142408
         },
         {
           "native": true,
-          "decode_ns": 117777104,
-          "resize_ns": 18725979,
-          "preview_ns": 170095650
+          "decode_ns": 171347417,
+          "resize_ns": 13022279,
+          "preview_ns": 223133298
         },
         {
           "native": false,
-          "decode_ns": 99094275,
-          "resize_ns": 48807822,
-          "preview_ns": 162844881
+          "decode_ns": 76113381,
+          "resize_ns": 33048513,
+          "preview_ns": 122197170
         },
         {
           "native": false,
-          "decode_ns": 77585884,
-          "resize_ns": 33009876,
-          "preview_ns": 123370090
+          "decode_ns": 77606340,
+          "resize_ns": 33069362,
+          "preview_ns": 123588141
         },
         {
           "native": true,
-          "decode_ns": 100993213,
-          "resize_ns": 11737479,
-          "preview_ns": 124092192
+          "decode_ns": 169812968,
+          "resize_ns": 13049478,
+          "preview_ns": 223850575
         },
         {
           "native": true,
-          "decode_ns": 107107316,
-          "resize_ns": 11781848,
-          "preview_ns": 123036596
+          "decode_ns": 169425405,
+          "resize_ns": 12415202,
+          "preview_ns": 225562415
         },
         {
           "native": false,
-          "decode_ns": 76869487,
-          "resize_ns": 33172469,
-          "preview_ns": 123678315
+          "decode_ns": 78468219,
+          "resize_ns": 32990535,
+          "preview_ns": 124242872
         },
         {
           "native": false,
-          "decode_ns": 76696110,
-          "resize_ns": 33018911,
-          "preview_ns": 123231346
+          "decode_ns": 79351268,
+          "resize_ns": 34505476,
+          "preview_ns": 185365903
         },
         {
           "native": true,
-          "decode_ns": 104179203,
-          "resize_ns": 11194210,
-          "preview_ns": 116224613
+          "decode_ns": 186758735,
+          "resize_ns": 12648541,
+          "preview_ns": 241660869
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 105.093655,
-          "gdk_pixbuf": 77.585884
+          "flexscript": 169.812968,
+          "gdk_pixbuf": 78.468219
         },
         "resize": {
-          "flexscript": 11.781848,
-          "gdk_pixbuf": 33.172469
+          "flexscript": 12.648541,
+          "gdk_pixbuf": 33.048513
         },
         "preview": {
-          "flexscript": 123.036596,
-          "gdk_pixbuf": 123.678315
+          "flexscript": 223.850575,
+          "gdk_pixbuf": 124.242872
         }
       },
       "speedup": {
-        "decode": 0.7382546929212805,
-        "resize": 2.8155573726634393,
-        "preview": 1.0052156758303032
+        "decode": 0.46208614055906494,
+        "resize": 2.612832025448627,
+        "preview": 0.5550259229845624
       },
       "resize_quality": {
         "composite_rmse": 0.3496839276887832,
@@ -144,83 +144,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 42342818,
-          "resize_ns": 32869242,
-          "preview_ns": 89685459
+          "decode_ns": 43946663,
+          "resize_ns": 33177284,
+          "preview_ns": 89827326
         },
         {
           "native": true,
-          "decode_ns": 18206005,
-          "resize_ns": 10798752,
-          "preview_ns": 33606463
+          "decode_ns": 121356436,
+          "resize_ns": 12537003,
+          "preview_ns": 174323335
         },
         {
           "native": true,
-          "decode_ns": 18239929,
-          "resize_ns": 10927252,
-          "preview_ns": 33364350
+          "decode_ns": 118475259,
+          "resize_ns": 12640651,
+          "preview_ns": 173208207
         },
         {
           "native": false,
-          "decode_ns": 41870017,
-          "resize_ns": 33022527,
-          "preview_ns": 89335269
+          "decode_ns": 43824766,
+          "resize_ns": 32819181,
+          "preview_ns": 89639291
         },
         {
           "native": false,
-          "decode_ns": 42254130,
-          "resize_ns": 39429801,
-          "preview_ns": 89819924
+          "decode_ns": 42385660,
+          "resize_ns": 32999501,
+          "preview_ns": 89018443
         },
         {
           "native": true,
-          "decode_ns": 29150600,
-          "resize_ns": 12086248,
-          "preview_ns": 41095026
+          "decode_ns": 118474656,
+          "resize_ns": 12895761,
+          "preview_ns": 172915265
         },
         {
           "native": true,
-          "decode_ns": 22353582,
-          "resize_ns": 10753146,
-          "preview_ns": 40787693
+          "decode_ns": 124574573,
+          "resize_ns": 12557232,
+          "preview_ns": 172472110
         },
         {
           "native": false,
-          "decode_ns": 51185479,
-          "resize_ns": 41215053,
-          "preview_ns": 90706480
+          "decode_ns": 42639630,
+          "resize_ns": 32931078,
+          "preview_ns": 89321218
         },
         {
           "native": false,
-          "decode_ns": 42190273,
-          "resize_ns": 32942589,
-          "preview_ns": 91097680
+          "decode_ns": 42019154,
+          "resize_ns": 32908061,
+          "preview_ns": 88228615
         },
         {
           "native": true,
-          "decode_ns": 21662997,
-          "resize_ns": 11157074,
-          "preview_ns": 33472803
+          "decode_ns": 118560590,
+          "resize_ns": 12499480,
+          "preview_ns": 173081502
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 21.662997,
-          "gdk_pixbuf": 42.25413
+          "flexscript": 118.56059,
+          "gdk_pixbuf": 42.63963
         },
         "resize": {
-          "flexscript": 10.927252,
-          "gdk_pixbuf": 33.022527
+          "flexscript": 12.557232,
+          "gdk_pixbuf": 32.931078
         },
         "preview": {
-          "flexscript": 33.606463,
-          "gdk_pixbuf": 89.819924
+          "flexscript": 173.081502,
+          "gdk_pixbuf": 89.321218
         }
       },
       "speedup": {
-        "decode": 1.950520973621517,
-        "resize": 3.0220339935420175,
-        "preview": 2.6726979271814475
+        "decode": 0.35964421229685173,
+        "resize": 2.622479062264677,
+        "preview": 0.516064495442153
       },
       "resize_quality": {
         "composite_rmse": 0.3975575689164477,
@@ -251,83 +251,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 163410798,
-          "resize_ns": 33855060,
-          "preview_ns": 212207150
+          "decode_ns": 166339317,
+          "resize_ns": 33146394,
+          "preview_ns": 215542356
         },
         {
           "native": true,
-          "decode_ns": 75874633,
-          "resize_ns": 11393985,
-          "preview_ns": 92117341
+          "decode_ns": 313984324,
+          "resize_ns": 12493376,
+          "preview_ns": 364045444
         },
         {
           "native": true,
-          "decode_ns": 74948923,
-          "resize_ns": 11179457,
-          "preview_ns": 92701111
+          "decode_ns": 314731940,
+          "resize_ns": 12438097,
+          "preview_ns": 366512111
         },
         {
           "native": false,
-          "decode_ns": 164194545,
-          "resize_ns": 33486557,
-          "preview_ns": 213692465
+          "decode_ns": 162678580,
+          "resize_ns": 33112788,
+          "preview_ns": 208684022
         },
         {
           "native": false,
-          "decode_ns": 168244184,
-          "resize_ns": 33382129,
-          "preview_ns": 216909738
+          "decode_ns": 161422148,
+          "resize_ns": 33248855,
+          "preview_ns": 207339811
         },
         {
           "native": true,
-          "decode_ns": 91137460,
-          "resize_ns": 15437679,
-          "preview_ns": 110721302
+          "decode_ns": 309322011,
+          "resize_ns": 12506267,
+          "preview_ns": 362425403
         },
         {
           "native": true,
-          "decode_ns": 90757254,
-          "resize_ns": 13971399,
-          "preview_ns": 113801027
+          "decode_ns": 310635617,
+          "resize_ns": 12219741,
+          "preview_ns": 363279426
         },
         {
           "native": false,
-          "decode_ns": 198576303,
-          "resize_ns": 40937839,
-          "preview_ns": 254966740
+          "decode_ns": 161650402,
+          "resize_ns": 32363551,
+          "preview_ns": 205083289
         },
         {
           "native": false,
-          "decode_ns": 196180012,
-          "resize_ns": 40252801,
-          "preview_ns": 246631615
+          "decode_ns": 161401528,
+          "resize_ns": 32919582,
+          "preview_ns": 204806439
         },
         {
           "native": true,
-          "decode_ns": 75254560,
-          "resize_ns": 11430543,
-          "preview_ns": 89170434
+          "decode_ns": 308794073,
+          "resize_ns": 12362413,
+          "preview_ns": 369189215
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 75.874633,
-          "gdk_pixbuf": 168.244184
+          "flexscript": 310.635617,
+          "gdk_pixbuf": 161.650402
         },
         "resize": {
-          "flexscript": 11.430543,
-          "gdk_pixbuf": 33.85506
+          "flexscript": 12.438097,
+          "gdk_pixbuf": 33.112788
         },
         "preview": {
-          "flexscript": 92.701111,
-          "gdk_pixbuf": 216.909738
+          "flexscript": 364.045444,
+          "gdk_pixbuf": 207.339811
         }
       },
       "speedup": {
-        "decode": 2.2173970053996834,
-        "resize": 2.9618068013041903,
-        "preview": 2.339882830530478
+        "decode": 0.520385922133327,
+        "resize": 2.662206927635313,
+        "preview": 0.5695437600367278
       },
       "resize_quality": {
         "composite_rmse": 0.35195411252019554,
@@ -358,83 +358,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 10045179,
-          "resize_ns": 28328543,
-          "preview_ns": 54448039
+          "decode_ns": 10815270,
+          "resize_ns": 27801445,
+          "preview_ns": 52566864
         },
         {
           "native": true,
-          "decode_ns": 18636085,
-          "resize_ns": 11826044,
-          "preview_ns": 33626214
+          "decode_ns": 23437553,
+          "resize_ns": 12576606,
+          "preview_ns": 64518531
         },
         {
           "native": true,
-          "decode_ns": 18820150,
-          "resize_ns": 11950686,
-          "preview_ns": 33879791
+          "decode_ns": 23433846,
+          "resize_ns": 12529250,
+          "preview_ns": 64535119
         },
         {
           "native": false,
-          "decode_ns": 9942000,
-          "resize_ns": 28244665,
-          "preview_ns": 53773147
+          "decode_ns": 10400225,
+          "resize_ns": 27525572,
+          "preview_ns": 52361429
         },
         {
           "native": false,
-          "decode_ns": 10324546,
-          "resize_ns": 27992789,
-          "preview_ns": 54864793
+          "decode_ns": 10428051,
+          "resize_ns": 27559784,
+          "preview_ns": 51999457
         },
         {
           "native": true,
-          "decode_ns": 19034404,
-          "resize_ns": 12273896,
-          "preview_ns": 34372390
+          "decode_ns": 24229455,
+          "resize_ns": 12922248,
+          "preview_ns": 66265563
         },
         {
           "native": true,
-          "decode_ns": 18976051,
-          "resize_ns": 12216492,
-          "preview_ns": 33946707
+          "decode_ns": 23396967,
+          "resize_ns": 12506694,
+          "preview_ns": 64541539
         },
         {
           "native": false,
-          "decode_ns": 10837843,
-          "resize_ns": 28532402,
-          "preview_ns": 55388287
+          "decode_ns": 10260997,
+          "resize_ns": 27578385,
+          "preview_ns": 52119761
         },
         {
           "native": false,
-          "decode_ns": 10400515,
-          "resize_ns": 28564320,
-          "preview_ns": 55066422
+          "decode_ns": 10203523,
+          "resize_ns": 27561747,
+          "preview_ns": 51907140
         },
         {
           "native": true,
-          "decode_ns": 18895887,
-          "resize_ns": 12185900,
-          "preview_ns": 34178181
+          "decode_ns": 23906041,
+          "resize_ns": 12561096,
+          "preview_ns": 65056693
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 18.895887,
-          "gdk_pixbuf": 10.324546
+          "flexscript": 23.437553,
+          "gdk_pixbuf": 10.400225
         },
         "resize": {
-          "flexscript": 12.1859,
-          "gdk_pixbuf": 28.328543
+          "flexscript": 12.561096,
+          "gdk_pixbuf": 27.561747
         },
         "preview": {
-          "flexscript": 33.946707,
-          "gdk_pixbuf": 54.864793
+          "flexscript": 64.541539,
+          "gdk_pixbuf": 52.119761
         }
       },
       "speedup": {
-        "decode": 0.5463911802605509,
-        "resize": 2.324698462977704,
-        "preview": 1.61620368656082
+        "decode": 0.4437419298849159,
+        "resize": 2.194215138551604,
+        "preview": 0.8075382429291003
       },
       "resize_quality": {
         "composite_rmse": 0.5863077533889756,
@@ -465,83 +465,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 45244574,
-          "resize_ns": 37855378,
-          "preview_ns": 142627151
+          "decode_ns": 44166038,
+          "resize_ns": 33107969,
+          "preview_ns": 115850646
         },
         {
           "native": true,
-          "decode_ns": 22790248,
-          "resize_ns": 11630550,
-          "preview_ns": 70706418
+          "decode_ns": 117454561,
+          "resize_ns": 12519203,
+          "preview_ns": 206377898
         },
         {
           "native": true,
-          "decode_ns": 18555857,
-          "resize_ns": 11058681,
-          "preview_ns": 72842185
+          "decode_ns": 118912428,
+          "resize_ns": 12200636,
+          "preview_ns": 206834003
         },
         {
           "native": false,
-          "decode_ns": 45169213,
-          "resize_ns": 33837010,
-          "preview_ns": 120246659
+          "decode_ns": 43175537,
+          "resize_ns": 33467715,
+          "preview_ns": 116678251
         },
         {
           "native": false,
-          "decode_ns": 50154115,
-          "resize_ns": 41473598,
-          "preview_ns": 151368929
+          "decode_ns": 41422262,
+          "resize_ns": 32537498,
+          "preview_ns": 118917900
         },
         {
           "native": true,
-          "decode_ns": 28814682,
-          "resize_ns": 12317230,
-          "preview_ns": 78028126
+          "decode_ns": 117076650,
+          "resize_ns": 12279025,
+          "preview_ns": 206741684
         },
         {
           "native": true,
-          "decode_ns": 22540153,
-          "resize_ns": 12018479,
-          "preview_ns": 88756277
+          "decode_ns": 117513569,
+          "resize_ns": 12236485,
+          "preview_ns": 208627950
         },
         {
           "native": false,
-          "decode_ns": 43662390,
-          "resize_ns": 32850159,
-          "preview_ns": 117545786
+          "decode_ns": 42499714,
+          "resize_ns": 32862244,
+          "preview_ns": 118517271
         },
         {
           "native": false,
-          "decode_ns": 45690276,
-          "resize_ns": 34444134,
-          "preview_ns": 134399203
+          "decode_ns": 41650554,
+          "resize_ns": 32763803,
+          "preview_ns": 126640319
         },
         {
           "native": true,
-          "decode_ns": 23421353,
-          "resize_ns": 12413580,
-          "preview_ns": 79215651
+          "decode_ns": 118056857,
+          "resize_ns": 12645078,
+          "preview_ns": 206436778
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 22.790248,
-          "gdk_pixbuf": 45.244574
+          "flexscript": 117.513569,
+          "gdk_pixbuf": 42.499714
         },
         "resize": {
-          "flexscript": 12.018479,
-          "gdk_pixbuf": 34.444134
+          "flexscript": 12.279025,
+          "gdk_pixbuf": 32.862244
         },
         "preview": {
-          "flexscript": 78.028126,
-          "gdk_pixbuf": 134.399203
+          "flexscript": 206.741684,
+          "gdk_pixbuf": 118.517271
         }
       },
       "speedup": {
-        "decode": 1.9852602744823138,
-        "resize": 2.8659312047722514,
-        "preview": 1.7224456089077418
+        "decode": 0.3616579290515804,
+        "resize": 2.676290992159393,
+        "preview": 0.5732625792097157
       },
       "resize_quality": {
         "composite_rmse": 0.39794412621358116,
@@ -572,83 +572,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 4237654,
-          "resize_ns": 612361,
-          "preview_ns": 14165209
+          "decode_ns": 4214928,
+          "resize_ns": 392128,
+          "preview_ns": 12063137
         },
         {
           "native": true,
-          "decode_ns": 5746592,
-          "resize_ns": 876742,
-          "preview_ns": 7288593
+          "decode_ns": 5503203,
+          "resize_ns": 1055126,
+          "preview_ns": 20963098
         },
         {
           "native": true,
-          "decode_ns": 5408224,
-          "resize_ns": 878104,
-          "preview_ns": 6959510
+          "decode_ns": 5809888,
+          "resize_ns": 994070,
+          "preview_ns": 20334765
         },
         {
           "native": false,
-          "decode_ns": 3809068,
-          "resize_ns": 592884,
-          "preview_ns": 13420963
+          "decode_ns": 4124529,
+          "resize_ns": 295224,
+          "preview_ns": 12313351
         },
         {
           "native": false,
-          "decode_ns": 4273097,
-          "resize_ns": 491723,
-          "preview_ns": 14574519
+          "decode_ns": 3331076,
+          "resize_ns": 322697,
+          "preview_ns": 11660705
         },
         {
           "native": true,
-          "decode_ns": 6121483,
-          "resize_ns": 1273550,
-          "preview_ns": 8690821
+          "decode_ns": 5371372,
+          "resize_ns": 817566,
+          "preview_ns": 20208200
         },
         {
           "native": true,
-          "decode_ns": 5818986,
-          "resize_ns": 1226542,
-          "preview_ns": 7391213
+          "decode_ns": 5335897,
+          "resize_ns": 819993,
+          "preview_ns": 20641845
         },
         {
           "native": false,
-          "decode_ns": 4705580,
-          "resize_ns": 370409,
-          "preview_ns": 14735498
+          "decode_ns": 3814717,
+          "resize_ns": 309798,
+          "preview_ns": 13075630
         },
         {
           "native": false,
-          "decode_ns": 3256204,
-          "resize_ns": 379158,
-          "preview_ns": 12762581
+          "decode_ns": 4671784,
+          "resize_ns": 353229,
+          "preview_ns": 12377293
         },
         {
           "native": true,
-          "decode_ns": 5652701,
-          "resize_ns": 854730,
-          "preview_ns": 6928467
+          "decode_ns": 5404987,
+          "resize_ns": 818718,
+          "preview_ns": 20814184
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 5.746592,
-          "gdk_pixbuf": 4.237654
+          "flexscript": 5.404987,
+          "gdk_pixbuf": 4.124529
         },
         "resize": {
-          "flexscript": 0.878104,
-          "gdk_pixbuf": 0.491723
+          "flexscript": 0.819993,
+          "gdk_pixbuf": 0.322697
         },
         "preview": {
-          "flexscript": 7.288593,
-          "gdk_pixbuf": 14.165209
+          "flexscript": 20.641845,
+          "gdk_pixbuf": 12.313351
         }
       },
       "speedup": {
-        "decode": 0.7374203701950652,
-        "resize": 0.5599826444248062,
-        "preview": 1.943476470698803
+        "decode": 0.7630969325180615,
+        "resize": 0.39353628628537074,
+        "preview": 0.5965237603518484
       },
       "resize_quality": {
         "composite_rmse": 0.0,
@@ -679,83 +679,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 4353241,
-          "resize_ns": 420800,
-          "preview_ns": 10483988
+          "decode_ns": 3784251,
+          "resize_ns": 287401,
+          "preview_ns": 8102109
         },
         {
           "native": true,
-          "decode_ns": 1212703,
-          "resize_ns": 328611,
-          "preview_ns": 1996235
+          "decode_ns": 5783376,
+          "resize_ns": 319026,
+          "preview_ns": 13367485
         },
         {
           "native": true,
-          "decode_ns": 1199677,
-          "resize_ns": 377891,
-          "preview_ns": 2919409
+          "decode_ns": 5752650,
+          "resize_ns": 315043,
+          "preview_ns": 13382163
         },
         {
           "native": false,
-          "decode_ns": 4167142,
-          "resize_ns": 272911,
-          "preview_ns": 9493295
+          "decode_ns": 3555443,
+          "resize_ns": 277670,
+          "preview_ns": 6720207
         },
         {
           "native": false,
-          "decode_ns": 4568272,
-          "resize_ns": 316185,
-          "preview_ns": 8771160
+          "decode_ns": 3799826,
+          "resize_ns": 263644,
+          "preview_ns": 7745006
         },
         {
           "native": true,
-          "decode_ns": 1566000,
-          "resize_ns": 453375,
-          "preview_ns": 2728647
+          "decode_ns": 5758418,
+          "resize_ns": 319471,
+          "preview_ns": 13343087
         },
         {
           "native": true,
-          "decode_ns": 1206563,
-          "resize_ns": 331554,
-          "preview_ns": 2236648
+          "decode_ns": 5747267,
+          "resize_ns": 315783,
+          "preview_ns": 13408725
         },
         {
           "native": false,
-          "decode_ns": 4740865,
-          "resize_ns": 268973,
-          "preview_ns": 9098330
+          "decode_ns": 3949503,
+          "resize_ns": 266550,
+          "preview_ns": 6281782
         },
         {
           "native": false,
-          "decode_ns": 3995785,
-          "resize_ns": 366079,
-          "preview_ns": 8769728
+          "decode_ns": 2964020,
+          "resize_ns": 266277,
+          "preview_ns": 6915676
         },
         {
           "native": true,
-          "decode_ns": 1244453,
-          "resize_ns": 449003,
-          "preview_ns": 2931534
+          "decode_ns": 5805123,
+          "resize_ns": 319439,
+          "preview_ns": 13323586
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 1.212703,
-          "gdk_pixbuf": 4.353241
+          "flexscript": 5.758418,
+          "gdk_pixbuf": 3.784251
         },
         "resize": {
-          "flexscript": 0.377891,
-          "gdk_pixbuf": 0.316185
+          "flexscript": 0.319026,
+          "gdk_pixbuf": 0.26655
         },
         "preview": {
-          "flexscript": 2.728647,
-          "gdk_pixbuf": 9.09833
+          "flexscript": 13.367485,
+          "gdk_pixbuf": 6.915676
         }
       },
       "speedup": {
-        "decode": 3.5897008583305223,
-        "resize": 0.8367095273504794,
-        "preview": 3.3343741422030773
+        "decode": 0.657168513991169,
+        "resize": 0.8355118391604447,
+        "preview": 0.5173505711807419
       },
       "resize_quality": {
         "composite_rmse": 0.3087623704224478,
@@ -769,100 +769,100 @@
       }
     },
     {
-      "name": "Collie logo PNG",
-      "width": 1254,
-      "height": 1254,
-      "output_width": 1254,
-      "output_height": 1254,
-      "input_bytes": 2188434,
-      "input_sha256": "120aac901f23ecf167651d82487936429d0fa80807d7f51a2e72bb7121e05603",
+      "name": "RGBA test pattern PNG",
+      "width": 64,
+      "height": 64,
+      "output_width": 64,
+      "output_height": 64,
+      "input_bytes": 11219,
+      "input_sha256": "89a8d909072ec69be362774ddb88f28318fc0f8d2508684f46c7d1921e94d955",
       "accelerated": true,
       "reference_preview_ok": true,
-      "reference_preview_bytes": 249845,
+      "reference_preview_bytes": 1240,
       "reference_quality": 85,
       "native_preview_ok": true,
-      "native_preview_bytes": 247627,
+      "native_preview_bytes": 1240,
       "native_quality": 85,
       "measurements": [
         {
           "native": false,
-          "decode_ns": 18291753,
-          "resize_ns": 1003617,
-          "preview_ns": 45955156
+          "decode_ns": 1863092,
+          "resize_ns": 2821,
+          "preview_ns": 1628070
         },
         {
           "native": true,
-          "decode_ns": 28311555,
-          "resize_ns": 528371,
-          "preview_ns": 30316272
+          "decode_ns": 148926,
+          "resize_ns": 9194,
+          "preview_ns": 238966
         },
         {
           "native": true,
-          "decode_ns": 23892317,
-          "resize_ns": 448742,
-          "preview_ns": 27892140
+          "decode_ns": 141098,
+          "resize_ns": 9297,
+          "preview_ns": 258888
         },
         {
           "native": false,
-          "decode_ns": 15587708,
-          "resize_ns": 952878,
-          "preview_ns": 35598319
+          "decode_ns": 1082796,
+          "resize_ns": 2480,
+          "preview_ns": 1567415
         },
         {
           "native": false,
-          "decode_ns": 15574197,
-          "resize_ns": 836934,
-          "preview_ns": 34958106
+          "decode_ns": 825485,
+          "resize_ns": 2359,
+          "preview_ns": 1088860
         },
         {
           "native": true,
-          "decode_ns": 23849737,
-          "resize_ns": 439752,
-          "preview_ns": 27971356
+          "decode_ns": 147525,
+          "resize_ns": 8924,
+          "preview_ns": 237972
         },
         {
           "native": true,
-          "decode_ns": 23908900,
-          "resize_ns": 439614,
-          "preview_ns": 28042523
+          "decode_ns": 140677,
+          "resize_ns": 8885,
+          "preview_ns": 237152
         },
         {
           "native": false,
-          "decode_ns": 15589909,
-          "resize_ns": 883867,
-          "preview_ns": 34749117
+          "decode_ns": 1059496,
+          "resize_ns": 2375,
+          "preview_ns": 1871332
         },
         {
           "native": false,
-          "decode_ns": 15161266,
-          "resize_ns": 905251,
-          "preview_ns": 34723657
+          "decode_ns": 875201,
+          "resize_ns": 2816,
+          "preview_ns": 1348310
         },
         {
           "native": true,
-          "decode_ns": 23637862,
-          "resize_ns": 456496,
-          "preview_ns": 27514163
+          "decode_ns": 149023,
+          "resize_ns": 9373,
+          "preview_ns": 237871
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 23.892317,
-          "gdk_pixbuf": 15.587708
+          "flexscript": 0.147525,
+          "gdk_pixbuf": 1.059496
         },
         "resize": {
-          "flexscript": 0.448742,
-          "gdk_pixbuf": 0.905251
+          "flexscript": 0.009194,
+          "gdk_pixbuf": 0.00248
         },
         "preview": {
-          "flexscript": 27.971356,
-          "gdk_pixbuf": 34.958106
+          "flexscript": 0.237972,
+          "gdk_pixbuf": 1.567415
         }
       },
       "speedup": {
-        "decode": 0.6524150838949608,
-        "resize": 2.017308386556195,
-        "preview": 1.2497823130205057
+        "decode": 7.181806473479072,
+        "resize": 0.26974113552316725,
+        "preview": 6.586552199418419
       },
       "resize_quality": {
         "composite_rmse": 0.0,
@@ -870,9 +870,9 @@
       },
       "comparable_preview": true,
       "preview_quality": {
-        "rmse": 1.8268950958139398,
-        "psnr_db": 42.89653140949004,
-        "max_error": 144
+        "rmse": 0.09757809372497497,
+        "psnr_db": 68.34375701809185,
+        "max_error": 1
       }
     },
     {
@@ -891,83 +891,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 38463065,
-          "resize_ns": 36928558,
-          "preview_ns": 158852257
+          "decode_ns": 39470045,
+          "resize_ns": 36619683,
+          "preview_ns": 156203358
         },
         {
           "native": true,
-          "decode_ns": 34580083,
-          "resize_ns": 10097382,
-          "preview_ns": 64083127
+          "decode_ns": 84522512,
+          "resize_ns": 11132438,
+          "preview_ns": 277398335
         },
         {
           "native": true,
-          "decode_ns": 34315009,
-          "resize_ns": 10476353,
-          "preview_ns": 64015935
+          "decode_ns": 85040860,
+          "resize_ns": 10979074,
+          "preview_ns": 277870768
         },
         {
           "native": false,
-          "decode_ns": 43115641,
-          "resize_ns": 51081157,
-          "preview_ns": 159096322
+          "decode_ns": 39247237,
+          "resize_ns": 36359536,
+          "preview_ns": 155806044
         },
         {
           "native": false,
-          "decode_ns": 38820316,
-          "resize_ns": 36925449,
-          "preview_ns": 157723474
+          "decode_ns": 39167883,
+          "resize_ns": 36897279,
+          "preview_ns": 154965021
         },
         {
           "native": true,
-          "decode_ns": 34368736,
-          "resize_ns": 10252899,
-          "preview_ns": 63800480
+          "decode_ns": 84891514,
+          "resize_ns": 10813646,
+          "preview_ns": 276941989
         },
         {
           "native": true,
-          "decode_ns": 34580961,
-          "resize_ns": 10237427,
-          "preview_ns": 63837618
+          "decode_ns": 85353571,
+          "resize_ns": 10921048,
+          "preview_ns": 276574754
         },
         {
           "native": false,
-          "decode_ns": 38190564,
-          "resize_ns": 36960609,
-          "preview_ns": 157658866
+          "decode_ns": 39733714,
+          "resize_ns": 36346980,
+          "preview_ns": 154508663
         },
         {
           "native": false,
-          "decode_ns": 38025884,
-          "resize_ns": 36711647,
-          "preview_ns": 157349481
+          "decode_ns": 38630688,
+          "resize_ns": 36453146,
+          "preview_ns": 160416215
         },
         {
           "native": true,
-          "decode_ns": 34193801,
-          "resize_ns": 10141453,
-          "preview_ns": 63379660
+          "decode_ns": 84805306,
+          "resize_ns": 10869943,
+          "preview_ns": 276322163
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 34.368736,
-          "gdk_pixbuf": 38.463065
+          "flexscript": 84.891514,
+          "gdk_pixbuf": 39.247237
         },
         "resize": {
-          "flexscript": 10.237427,
-          "gdk_pixbuf": 36.928558
+          "flexscript": 10.921048,
+          "gdk_pixbuf": 36.453146
         },
         "preview": {
-          "flexscript": 63.837618,
-          "gdk_pixbuf": 157.723474
+          "flexscript": 276.941989,
+          "gdk_pixbuf": 155.806044
         }
       },
       "speedup": {
-        "decode": 1.1191294611474802,
-        "resize": 3.6072108743730236,
-        "preview": 2.470697982496778
+        "decode": 0.4623222646258847,
+        "resize": 3.3378798444984397,
+        "preview": 0.5625945150556423
       },
       "resize_quality": {
         "composite_rmse": 3.8986803344094243,
@@ -989,83 +989,83 @@
       "measurements": [
         {
           "native": false,
-          "decode_ns": 30085387,
-          "resize_ns": 2350181,
-          "preview_ns": 150507009
+          "decode_ns": 31862789,
+          "resize_ns": 2391912,
+          "preview_ns": 148058721
         },
         {
           "native": true,
-          "decode_ns": 28284462,
-          "resize_ns": 1375556,
-          "preview_ns": 59382872
+          "decode_ns": 66290420,
+          "resize_ns": 2734126,
+          "preview_ns": 340129121
         },
         {
           "native": true,
-          "decode_ns": 28049617,
-          "resize_ns": 1411752,
-          "preview_ns": 57889420
+          "decode_ns": 66019258,
+          "resize_ns": 2744956,
+          "preview_ns": 339626294
         },
         {
           "native": false,
-          "decode_ns": 30889118,
-          "resize_ns": 2361512,
-          "preview_ns": 152394948
+          "decode_ns": 31213756,
+          "resize_ns": 2354952,
+          "preview_ns": 147678691
         },
         {
           "native": false,
-          "decode_ns": 31455558,
-          "resize_ns": 2317185,
-          "preview_ns": 153113166
+          "decode_ns": 30997762,
+          "resize_ns": 2220454,
+          "preview_ns": 147379283
         },
         {
           "native": true,
-          "decode_ns": 28134821,
-          "resize_ns": 1422298,
-          "preview_ns": 58983842
+          "decode_ns": 66705548,
+          "resize_ns": 2746650,
+          "preview_ns": 358821760
         },
         {
           "native": true,
-          "decode_ns": 28411151,
-          "resize_ns": 1407508,
-          "preview_ns": 58768353
+          "decode_ns": 65990817,
+          "resize_ns": 2773666,
+          "preview_ns": 339112240
         },
         {
           "native": false,
-          "decode_ns": 30445728,
-          "resize_ns": 2298263,
-          "preview_ns": 152927622
+          "decode_ns": 31407883,
+          "resize_ns": 2223722,
+          "preview_ns": 147426989
         },
         {
           "native": false,
-          "decode_ns": 30580167,
-          "resize_ns": 2287241,
-          "preview_ns": 151525581
+          "decode_ns": 32059434,
+          "resize_ns": 2248868,
+          "preview_ns": 149685061
         },
         {
           "native": true,
-          "decode_ns": 28229571,
-          "resize_ns": 1409183,
-          "preview_ns": 58738370
+          "decode_ns": 67010984,
+          "resize_ns": 2818488,
+          "preview_ns": 339196629
         }
       ],
       "medians_ms": {
         "decode": {
-          "flexscript": 28.229571,
-          "gdk_pixbuf": 30.580167
+          "flexscript": 66.29042,
+          "gdk_pixbuf": 31.407883
         },
         "resize": {
-          "flexscript": 1.409183,
-          "gdk_pixbuf": 2.317185
+          "flexscript": 2.74665,
+          "gdk_pixbuf": 2.248868
         },
         "preview": {
-          "flexscript": 58.768353,
-          "gdk_pixbuf": 152.394948
+          "flexscript": 339.626294,
+          "gdk_pixbuf": 147.678691
         }
       },
       "speedup": {
-        "decode": 1.083267152731439,
-        "resize": 1.6443464049736618,
-        "preview": 2.593146484809605
+        "decode": 0.47379218595990197,
+        "resize": 0.8187675896091603,
+        "preview": 0.43482702490638137
       },
       "resize_quality": {
         "composite_rmse": 0.0,

@@ -81,7 +81,7 @@ a different number of shutter samples (default 2).
 | `--time` | Start in milliseconds |
 | `--width`, `--height` | 64–4096 by 64–2160, total pixel count divisible by 64 |
 | `--samples` | 1–16 temporal samples per output frame over a 1/48-second exposure |
-| `--capture` | Write one PNG using libpng, or the last frame if a count is supplied |
+| `--capture` | Write one native PNG, or the last frame if a count is supplied |
 | `--sequence` | Prefix for numbered PPM frames |
 | `--frames` | Output 1–2880 frames at 24 fps. Without a file option, pipe top-down RGBA8 from stdout |
 | `--preview 1` | Force a live SDL software preview even with a frame limit |

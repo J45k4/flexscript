@@ -209,11 +209,12 @@ and the existing GUI canvas. It creates custom drawn desktop controls; it does
 not use a webview or generate platform-specific screen code. All eleven widget
 kinds, row/column weights, stacking, clipping, scroll viewports, rounded surfaces,
 progress, rich text and local images are supported. Text uses SDL2_ttf with
-Fontconfig fallback; local PNG/JPEG/etc decoding uses GdkPixbuf. These libraries
-load lazily. The underlying GUI window/input/renderer ABI remains in `libs/gui`.
+Fontconfig fallback. The [native image library](../libs/image/README.md)
+decodes local PNG, JPEG and WebP files. The underlying GUI window, input
+and renderer ABI remains in `libs/gui`.
 
 On Debian/Ubuntu install `libsdl2-2.0-0 libsdl2-ttf-2.0-0 libfontconfig1
-libgdk-pixbuf-2.0-0 fonts-dejavu-core`; Noto fonts provide additional Unicode
+fonts-dejavu-core`. Noto fonts provide additional Unicode
 coverage. Building the C test oracle also needs SDL2 headers and a C compiler.
 The production implementation is entirely Flexscript with integer FFI calls.
 

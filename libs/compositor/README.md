@@ -4,7 +4,7 @@ Import [compositor.flex](compositor.flex) from a host program. This library runs
 on the CPU using ordinary Flexscript, byte primitives, UTF-8 validation and Linux
 x86-64 syscalls. The core has no graphics context or OCIO runtime dependency.
 The optional [scanline reader](read.flex) loads libz for ZIP and ZIPS. PNG
-export uses libpng16. The GPU bridge is separate from the CPU operations.
+export uses the [native Flexscript encoder](../image/png.md). The GPU bridge is separate from the CPU operations.
 
 ## Renderer bridge
 
