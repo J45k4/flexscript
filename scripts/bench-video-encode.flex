@@ -32,9 +32,9 @@ fn veb_load(r,frames,size,surface) {
 // Record a late submission if it consumed the following frame's budget.
 fn veb_record(dir,w,h,unique,repeat,qp,gop,output,bps,audio,mode,mem,bytes,slots) {
     let frames=unique*repeat;
-    let x=video_export_create(VIDEO_AVC,w,h,60,1,gop,frames,qp,0);
+    let x=video_export_open(video_encoder_rdna(),dir,VIDEO_AVC,w,h,60,1,gop,frames,qp,0);
     h_assert(x && (!bps || video_export_bitrate(x,bps)) && (!audio || video_export_wav(x,audio,0)) &&
-             video_export_rdna(x,dir) && video_export_file(x,output,0),"export session");
+             video_export_file(x,output,0),"export session");
     let paced=h_equal(mode,"paced");let queue=0;
     if !h_equal(mode,"record") {
         queue=video_export_queue(x,slots);h_assert(queue,"asynchronous export");

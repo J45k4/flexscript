@@ -28,6 +28,8 @@ import "common.flex";
 // 848 deferred inter prediction during slice decoding
 // 856..991 optional reference copy tags, one per DPB slot
 // 992 borrowed per-size inter transform queues, only during one decode
+// 1000..1015 VUI colour primaries and transfer characteristics
+// 1016 optional HDR preview LUT owned by the movie reader
 // 1024..1567 DPB slots (17 x 32), 1600..1855 temporary RPS lists
 // 2048..4095 weighted reference lists, 4096..8191 CABAC
 // 8192..25871 short term reference sets, 26624..34815 WPP substream sizes
@@ -47,6 +49,10 @@ fn hevc_ctb_log(b) {return load64(b+72);}
 fn hevc_max_reorder(b) {return load64(b+168);}
 fn hevc_full_range(b) {return load64(b+208);}
 fn hevc_matrix(b) {return load64(b+216);}
+fn hevc_is_hdr10(b) {
+    return hevc_depth(b)==10 && !hevc_full_range(b) && hevc_matrix(b)==9 &&
+           load64(b+1000)==9 && load64(b+1008)==16;
+}
 fn hevc_hide_sign(b) {return load64(b+288);}
 fn hevc_skip_enabled(b) {return load64(b+336);}
 fn hevc_pps_offset(b,c) {return load64(b+344+8*c);}

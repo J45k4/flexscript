@@ -10,9 +10,30 @@ if [[ -z ${FLEXSCRIPT:-} && ! -x "$compiler" ]]; then compiler=flexscript; fi
 export FLEXSCRIPT="$compiler"
 kernels="$work/kernels"
 examples/video/build.sh "$kernels"
-for test in pictures mp4_encode rdna rdna_capture rdna_encode rdna_export rdna_live rdna_coded rdna_avc rdna_avc_motion rdna_hevc rdna_hevc_motion rdna_hevc_transform rdna_scene; do
+for test in pictures mp4_encode rdna rdna_capture rdna_hdr10 rdna_encode rdna_export rdna_live rdna_coded rdna_avc rdna_avc_motion rdna_hevc rdna_hevc_motion rdna_hevc_transform rdna_scene; do
     "$compiler" "tests/video/$test.flex" -o "$work/$test"
 done
+
+if [[ ${VCN:-0} == 1 ]]; then
+    "$compiler" tests/video/vcn.flex -o "$work/vcn"
+    "$work/vcn" "$kernels" "$work" ${VCN_DEVICE:+"$VCN_DEVICE"}
+    for profile in 0 1 2 3 4; do
+        "$kernels/flexvideo-static" yuv "$work/vcn-$profile.mp4" > "$work/vcn.yuv"
+        if [[ ${INTEROP:-1} == 1 ]]; then
+            ffmpeg -v error -xerror -threads 1 -i "$work/vcn-$profile.mp4" -f rawvideo - | cmp - "$work/vcn.yuv"
+        fi
+    done
+    "$kernels/flexvideo" encode --encoder vcn ${VCN_DEVICE:+--device "$VCN_DEVICE"} --codec high --width 322 \
+        --height 182 --input yuv420p --async 2 --output "$work/vcn-cli.mp4" < "$work/vcn.yuv"
+    "$kernels/flexvideo-static" info "$work/vcn-cli.mp4" | grep -Fx 'frames=53'
+    "$kernels/flexvideo" encode --encoder vcn ${VCN_DEVICE:+--device "$VCN_DEVICE"} --codec av1 --width 322 \
+        --height 182 --input yuv420p --async 2 --keyint 12 --output "$work/vcn-av1.ivf" < "$work/vcn.yuv"
+    "$kernels/flexvideo-static" info "$work/vcn-av1.ivf" | grep -Fx 'frames=53'
+    "$kernels/flexvideo-static" yuv "$work/vcn-av1.ivf" > "$work/vcn-ivf.yuv"
+    if [[ ${INTEROP:-1} == 1 ]]; then
+        ffmpeg -v error -xerror -threads 1 -i "$work/vcn-av1.ivf" -f rawvideo - | cmp - "$work/vcn-ivf.yuv"
+    fi
+fi
 
 avc=()
 hevc=()
@@ -54,8 +75,56 @@ avc+=("$work/red-high.mp4" "$work/native.mp4")
 hevc+=("$work/red-main10.mp4")
 "$work/rdna_avc_motion" "$kernels"
 "$work/rdna_capture" "$kernels"
+"$work/rdna_hdr10" "$kernels"
 "$work/rdna_encode" "$kernels" "$work/rdna-encode.mp4" "$work/rdna-encode.yuv"
 "$work/rdna_export" "$kernels" "$work/device.mp4" "$work/queued.mp4"
+"$kernels/flexvideo-static" yuv "$work/device.mp4" > "$work/driver.yuv"
+"$kernels/flexvideo-static" encode --codec av1 --width 322 --height 182 --input yuv420p \
+    --frames 6 --keyint 3 --fragment 2 --output "$work/native-av1.mp4" < "$work/driver.yuv"
+"$kernels/flexvideo-static" decode "$work/native-av1.mp4" | "$kernels/flexvideo-static" encode \
+    --codec hevc10 --width 322 --height 182 --keyint 3 --output "$work/native-hdr10.mp4"
+if [[ ${VCN:-0} == 1 ]]; then
+    av1=("$work/vcn-4.mp4" "$work/vcn-av1.ivf" "$work/native-av1.mp4")
+    if [[ ${INTEROP:-1} == 1 ]] && ffmpeg -hide_banner -encoders 2>/dev/null | grep -w libaom-av1 >/dev/null; then
+        # Hidden references, multiple tiles and show_existing_frame.
+        ffmpeg -v error -xerror -f lavfi -i testsrc2=size=352x288:rate=24 -frames:v 32 \
+            -c:v libaom-av1 -cpu-used 6 -threads 2 -g 16 -tiles 2x2 -lag-in-frames 16 \
+            -aq-mode 1 "$work/lookahead.mp4"
+        av1+=("$work/lookahead.mp4")
+    fi
+    "$work/rdna" "$kernels" "$work/vcn.mov" --vcn "${av1[@]}"
+    "$work/rdna_coded" "$kernels" --vcn "${av1[@]}"
+    "$kernels/bench" "$kernels" "$work/vcn-4.mp4" --vcn
+    # Decode, sample on the mesh and capture the rendered viewport.
+    # Compare identical encoders with two independent picture sources.
+    for encoder in cpu rdna vcn; do
+        for decoder in cpu vcn; do
+            "$kernels/screen" "$kernels" "$work/vcn-4.mp4" "$work/$decoder-screen.mp4" 3 4 \
+                --decoder "$decoder" --encoder "$encoder"
+        done
+        cmp "$work/vcn-screen.mp4" "$work/cpu-screen.mp4"
+        "$kernels/flexvideo-static" yuv "$work/vcn-screen.mp4" > "$work/screen.yuv"
+        test "$(wc -c < "$work/screen.yuv")" -eq $((960 * 540 * 3 / 2 * 4))
+        if [[ ${INTEROP:-1} == 1 ]]; then
+            ffmpeg -v error -xerror -threads 1 -i "$work/vcn-screen.mp4" -f rawvideo - | cmp - "$work/screen.yuv"
+        fi
+    done
+    if "$kernels/screen" "$kernels" "$work/vcn-0.mp4" "$work/vcn-screen.mp4" 0 1 --decoder vcn 2>/dev/null; then exit 1; fi
+    cmp "$work/vcn-screen.mp4" "$work/cpu-screen.mp4"
+    stream="$work/live-av1.mp4"
+    "$work/rdna_live" make "$stream" av1
+    "$work/rdna_live" early "$kernels" < "$stream"
+    for linear in 0 1; do
+        cat "$stream" | "$work/rdna_live" "$kernels" "$stream" "$linear" 3
+    done
+    cat "$stream" | "$kernels/screen" "$kernels" - "$work/pipe.mp4" 0 23 --decoder vcn --encoder vcn
+    "$kernels/screen" "$kernels" "$stream" "$work/file.mp4" 0 23 --decoder cpu --encoder vcn
+    cmp "$work/pipe.mp4" "$work/file.mp4"
+fi
+opts=(encode --width 322 --height 182 --input yuv420p --fps 60 --async 2)
+"$kernels/flexvideo" "${opts[@]}" --encoder rdna --kernels "$kernels" --output "$work/driver.mp4" < "$work/driver.yuv"
+"$kernels/flexvideo" "${opts[@]}" --rdna "$kernels" --output "$work/legacy.mp4" < "$work/driver.yuv"
+cmp "$work/driver.mp4" "$work/legacy.mp4"
 for codec in h264 high hevc; do
     stream="$work/live-$codec.mp4"
     "$work/rdna_live" make "$stream" "$codec"
@@ -106,7 +175,8 @@ done
 mkdir "$work/partial"
 cp "$kernels"/{texture,avc_filter,avc_strength,avc_mc,hevc_deblock,hevc_sao,hevc_mc}.hsaco "$work/partial"
 "$work/rdna_coded" "$kernels" "${avc[@]}" "${hevc[@]}" "$@"
-"$work/rdna" "$kernels" "$work/odd.mov" --partial "$work/partial" "${avc[@]}" "${hevc[@]}" "$@"
+"$work/rdna" "$kernels" "$work/odd.mov" --partial "$work/partial" "${avc[@]}" "${hevc[@]}" \
+    "$work/native-av1.mp4" "$work/native-hdr10.mp4" "$@"
 "$work/rdna_scene" "$kernels" "$kernels" "$work/screen.mov"
 "$kernels/screen" "$kernels" "${avc[0]}" "$work/clip.mov" 0 3
 "$kernels/flexvideo" decode "$work/clip.mov" > "$work/clip.rgba"

@@ -16,8 +16,15 @@ fn qe_pixels(p,w,h,t) {
 }
 fn qe_encode(dir,path,capacity) {
     let w=322;let h=182;let n=w*h;let bytes=n*4;
-    let x=video_export_create(VIDEO_AVC,w,h,60,1,16,49,21,0);
-    h_assert(x && video_export_rdna(x,dir) && video_export_bitrate(x,1800000) &&
+    let x=0;
+    if capacity {x=video_export_open(video_encoder_rdna(),dir,VIDEO_AVC,w,h,60,1,16,49,21,0);}
+    else {
+        x=video_export_create(VIDEO_AVC,w,h,60,1,16,49,21,0);
+        h_assert(x && !video_export_rdna(x,"") && h_equal(video_export_backend(x),"cpu") &&
+                 video_export_rdna(x,dir),"legacy attachment and failed setup rollback");
+    }
+    h_assert(x && h_equal(video_export_backend(x),"rdna") && !video_export_rdna(x,dir) &&
+             video_export_surface_type(x)==VIDEO_SURFACE_HSA_RGBA8 && video_export_bitrate(x,1800000) &&
              video_export_audio(x,48000,2,192000,49*800) &&
              video_export_file(x,path,0),"device export setup");
     let queue=0;
@@ -81,8 +88,19 @@ fn qe_encode(dir,path,capacity) {
 }
 fn main(argc,argv) {
     h_environment(argc,argv);h_assert(argc==4,"rdna_export DIR SYNC.mp4 QUEUED.mp4");
-    if !hsa_open() {h_die(hsa_error());}
     let dir=load64(argv+8);let sync=load64(argv+16);let queued=load64(argv+24);
+    let driver=video_encoder_rdna();
+    h_assert(!video_encoder_caps(driver,dir,VIDEO_AVC),"unavailable without caller's HSA session");
+    if !hsa_open() {h_die(hsa_error());}
+    let caps=video_encoder_caps(driver,dir,VIDEO_AVC);
+    h_assert((caps&VIDEO_CAP_TARGET) && (caps&VIDEO_CAP_ASYNC) && (caps&VIDEO_CAP_SURFACE) &&
+             !video_encoder_caps(driver,dir,VIDEO_HIGH) && !video_encoder_caps(driver,dir,VIDEO_HEVC) &&
+             !video_export_open(driver,dir,VIDEO_HEVC,64,64,60,1,16,1,21,0),
+             "RDNA capabilities and no implicit CPU fallback");
+    let cpu=video_export_create(VIDEO_AVC,64,64,60,1,16,1,21,0);
+    h_assert(cpu && video_export_file(cpu,queued,0) && !video_export_rdna(cpu,"/missing/kernels/") &&
+             video_export_frame(cpu,h_zero(h_take(16384),16384)) && video_export_close(cpu),
+             "missing modules leave the existing CPU recording usable");
     qe_encode(dir,sync,0);let blob=h_read(sync);let len=h_file_size;
     let i=1;
     while i<=4 {

@@ -5,9 +5,7 @@ import "common.flex";
 import "audio_index.flex";
 import "presentation.flex";
 import "fragments_read.flex";
-
-global VIDEO_AVC=3;
-global VIDEO_HEVC=4;
+import "ivf.flex";
 
 fn vid_read_at(fd,offset,dst,n) {
     while n {
@@ -72,10 +70,10 @@ fn vid_track(movie,handler_type) {
 // 96/104 MOV frames, 112/120 codec configuration and length, 128 decoder,
 // 136/144 video allocation and size or current PCM count and position,
 // 152 current RGBA, 160 presentation queue, 168/176/184 colour matrix,
-// range and override flag (audio uses 168/176/184 as edit start, end
-// and the excess duration of the first AAC packet).
-// The moov box follows this header and owns the configuration bytes.
-fn video_has_picture_track(r) {return r && vid_track(r+192,"vide")!=0;}
+// range and colour override (0 none, 1 SDR, 2 HDR10). Audio uses
+// 168/176/184 as edit start, end and the first AAC packet's excess duration.
+// The moov box or IVF state follows this header and owns the configuration.
+fn video_has_picture_track(r) {return r && (video_codec(r)==VIDEO_AV1 || vid_track(r+192,"vide")!=0);}
 fn video_width(r) {return load64(r+56);}
 fn video_height(r) {return load64(r+64);}
 fn video_frames(r) {return load64(r+32);}
@@ -139,11 +137,18 @@ fn vid_description_read(r,desc) {
     if vid_tag(s+4,"hvc1") || vid_tag(s+4,"hev1") {
         codec=VIDEO_HEVC;config=vid_find(s+86,s+len,"hvcC",31);
     }
-    if codec==VIDEO_AVC || codec==VIDEO_HEVC {
-        if config<=0 || load8(config+8)!=1 || !video_bound(VIDEO_QTRLE,w,h) {return 0;}
+    if vid_tag(s+4,"av01") {
+        codec=VIDEO_AV1;config=vid_find(s+86,s+len,"av1C",12);
+    }
+    if codec==VIDEO_AVC || codec==VIDEO_HEVC || codec==VIDEO_AV1 {
+        let version=1;if codec==VIDEO_AV1 {version=129;}
+        if config<=0 || load8(config+8)!=version || !video_bound(VIDEO_QTRLE,w,h) {return 0;}
         let color=vid_find(s+86,s+len,"colr",12);
         if color>0 && vid_u32(color)>=19 && vid_tag(color+8,"nclx") {
             store64(r+168,vid_u16(color+16));store64(r+176,load8(color+18)>>7);store64(r+184,1);
+            if vid_u16(color+12)==9 && vid_u16(color+14)==16 && load64(r+168)==9 && !load64(r+176) {
+                store64(r+184,2);
+            }
         }
         store64(r+112,config+8);store64(r+120,vid_u32(config)-8);
     }else if !video_bound(codec,w,h) {return 0;}
@@ -260,7 +265,7 @@ fn vid_read_index(r,first,last,audio,peak,tmp) {
     else {max=vid_flat_index(r,table,first,last);}
     if !max {return 0;}
     if audio && !vid_audio_edit(r,r+192,track,peak!=0) {return 0;}
-    if (video_codec(r)==VIDEO_AVC || video_codec(r)==VIDEO_HEVC) &&
+    if (video_codec(r)==VIDEO_AVC || video_codec(r)==VIDEO_HEVC || video_codec(r)==VIDEO_AV1) &&
        (peak || vid_child(table,"ctts",16)) && !vid_make_order(r) {return 0;}
     let packet=alloc(max);if packet<=0 {return 0;}
     store64(r+80,packet);store64(r+88,max);return 1;
@@ -301,10 +306,13 @@ fn vid_read_boxes(fd,bytes,tmp,audio) {
 fn vid_open_track(path,audio) {
     if path<=0 {return 0;}
     let fd=syscall(2,path,0x80800,0,0,0,0);if fd<0 {return 0;}
-    let tmp=alloc(16);let r=0;
+    let tmp=alloc(32);let r=0;
     if tmp>0 {
-        r=vid_read_boxes(fd,syscall(8,fd,0,2,0,0,0),tmp,audio);
-        syscall(11,tmp,16,0,0,0,0);
+        let bytes=syscall(8,fd,0,2,0,0,0);
+        if bytes>=32 && vid_read_at(fd,0,tmp,32) && vid_tag(tmp,"DKIF") {
+            if !audio {r=vid_read_ivf(fd,bytes,tmp);}
+        }else {r=vid_read_boxes(fd,bytes,tmp,audio);}
+        syscall(11,tmp,32,0,0,0,0);
     }
     if !r {syscall(3,fd,0,0,0,0,0);}
     return r;

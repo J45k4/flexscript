@@ -98,20 +98,34 @@ fn rdna_resolve_surface(d,look,cut,gain) {
     if !rdna__resolve(d,0,0,8,look,cut,gain,0) {return 0;}
     return load64(load64(d+16)+72);
 }
-fn rdna__target(width,height,dst,bytes) {
+// Borrow a scene-linear Rec.709 surface after grading, optics and
+// exposure. RGB occupy the low three unsigned Q12 lanes of a 64-bit
+// pixel. The next draw or destruction invalidates the device address.
+fn rdna_resolve_linear_surface(d,look,cut,gain) {
+    if !rdna__resolve(d,0,0,0,look,cut,gain,0) {return 0;}
+    return load64(load64(d+16)+72);
+}
+fn rdna__target(width,height,dst,bytes,pixel) {
     return width>=1 && width<=8192 && height>=1 && height<=8192 &&
-           width*height<=16777216 && dst>0 && !(dst&3) && bytes>=width*height*4 &&
-           dst<=9223372036854775807-(width*height*4-1);
+           width*height<=16777216 && dst>0 && !(dst&(pixel-1)) && bytes>=width*height*pixel &&
+           dst<=9223372036854775807-(width*height*pixel-1);
 }
 // Resolve directly to caller-owned RGBA8 device memory. Validate the
 // destination before consuming the shutter, so a failed check can be retried.
 fn rdna_resolve_into(d,look,cut,gain,dst,bytes) {
-    if !d || !rdna__target(load64(d+96),load64(d+104),dst,bytes) ||
+    if !d || !rdna__target(load64(d+96),load64(d+104),dst,bytes,4) ||
        !rdna__resolve(d,0,0,8,look,cut,gain,dst) {return 0;}
     return dst;
 }
+// A caller-owned linear target is eight bytes per pixel, including the
+// unused fourth lane. The encoder can own this allocation across draws.
+fn rdna_resolve_linear_into(d,look,cut,gain,dst,bytes) {
+    if !d || !rdna__target(load64(d+96),load64(d+104),dst,bytes,8) ||
+       !rdna__resolve(d,0,0,0,look,cut,gain,dst) {return 0;}
+    return dst;
+}
 fn rdna__resolve(d,rgba,ids,bits,look,cut,gain,target) {
-    if !d || (bits!=8 && bits!=16) || gain<0 || gain>1048576 ||
+    if !d || ((bits || rgba) && bits!=8 && bits!=16) || gain<0 || gain>1048576 ||
        load64(d+88)!=load64(d+40) || load64(d+136) {return 0;}
     store64(d+88,-1);
     return rdna__display(d,rgba,ids,bits,look,cut,gain,target);
@@ -128,7 +142,8 @@ fn rdna__display(d,rgba,ids,bits,look,cut,gain,target) {
     }else {path_filter(path,denoise);}
     if look && !path_look_apply(look,path,cut) {return 0;}
     if !target {target=load64(path+72);}
-    path_precision(path,bits);path__display(path,load64(d+64)*gain>>12,target);
+    if bits {path_precision(path,bits);}else {store64(path+544,2);}
+    path__display(path,load64(d+64)*gain>>12,target);
     if rgba {path_read(path,rgba);}
     if ids && hsa_download(ids,load64(path+32)+3*n*8,n*8) {return 0;}
     store64(d+120,1);return 1;
@@ -176,10 +191,33 @@ fn rdna_draw_surface(d,world,width,height) {
     if !rdna__static(d,world,width,height) {return 0;}
     return rdna_resolve_surface(d,0,0,4096);
 }
+// Both game and film renderers can provide a linear recording surface
+// and, on request, a normal RGBA8 monitor from the same scene evaluation.
+fn rdna_draw_linear_surface(d,world,width,height,monitor) {
+    return rdna__draw_linear(d,world,width,height,monitor,0);
+}
+fn rdna_draw_linear_into(d,world,width,height,monitor,dst,bytes) {
+    if !rdna__target(width,height,dst,bytes,8) {return 0;}
+    return rdna__draw_linear(d,world,width,height,monitor,dst);
+}
+fn rdna__draw_linear(d,world,width,height,monitor,dst) {
+    if !d || !world {return 0;}
+    if rdna_mode(d)==RDNA_PREVIEW {
+        let c=load64(d+8);let linear=raster__surface(c,world,width,height,0,2,dst);
+        if !linear || (monitor && hsa_download(monitor,load64(c+536),width*height*4)) {return 0;}
+        return linear;
+    }
+    if !rdna__static(d,world,width,height) {return 0;}
+    let linear=0;
+    if dst {linear=rdna_resolve_linear_into(d,0,0,4096,dst,width*height*8);}
+    else {linear=rdna_resolve_linear_surface(d,0,0,4096);}
+    if !linear || (monitor && !path__monitor(load64(d+16),monitor)) {return 0;}
+    return linear;
+}
 // Borrow a tightly packed RGBA8 GPU allocation for one completed draw.
 // The caller retains ownership. No renderer buffer aliases the result.
 fn rdna_draw_into(d,world,width,height,dst,bytes) {
-    if !d || !world || !rdna__target(width,height,dst,bytes) {return 0;}
+    if !d || !world || !rdna__target(width,height,dst,bytes,4) {return 0;}
     if rdna_mode(d)==RDNA_PREVIEW {return raster__surface(load64(d+8),world,width,height,0,1,dst);}
     if !rdna__static(d,world,width,height) {return 0;}
     return rdna_resolve_into(d,0,0,4096,dst,bytes);

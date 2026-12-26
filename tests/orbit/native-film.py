@@ -25,16 +25,21 @@ def inspect(path):
     assert v["time_base"] == "1/24" and v["duration_ts"] == 600
     assert a["time_base"] == "1/48000" and a["duration_ts"] == 1_200_000
     assert v["start_time"] == a["start_time"] == "0.000000"
-    assert v["color_range"] == "tv" and v["color_space"] == v["color_transfer"] == v["color_primaries"] == "bt709"
+    assert v["color_range"] == "tv"
+    color = (v["color_space"], v["color_transfer"], v["color_primaries"])
+    assert color == (("bt2020nc", "smpte2084", "bt2020") if v["profile"] == "Main 10" else ("bt709",) * 3)
     assert (v["codec_name"], v["profile"]) in {
-        ("h264", "Constrained Baseline"), ("h264", "High"), ("hevc", "Main")
+        ("h264", "Constrained Baseline"), ("h264", "High"), ("hevc", "Main"),
+        ("hevc", "Main 10"), ("av1", "Main")
     }
     assert (a["codec_name"], a["profile"], a["channels"]) == ("aac", "LC", 2)
     video = [p for p in report["packets"] if p["stream_index"] == 0]
     audio = [p for p in report["packets"] if p["stream_index"] == 1]
     assert sorted(p["pts"] for p in video) == list(range(600))
     assert [p["pts"] for p in video if "K" in p["flags"]] == list(range(0, 600, 48))
-    lead = int(v["profile"] == "High")
+    lead = int(video[0]["dts"] == -1)
+    if lead:
+        assert v["profile"] == "High"
     assert [p["dts"] for p in video] == list(range(-lead, 600-lead))
     assert all(p["duration"] == 1 for p in video)
     assert any(p["pts"] != i for i, p in enumerate(video)) == bool(lead)
@@ -46,9 +51,10 @@ def inspect(path):
 
 def compare_video(app, path, v):
     pixels = v["width"] * v["height"]
-    size = pixels * 3 // 2
+    hdr = v["profile"] == "Main 10"
+    size = pixels * 3 // (1 if hdr else 2)
     oracle = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", path, "-map", "0:v:0",
-              "-fps_mode", "passthrough", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"]
+              "-fps_mode", "passthrough", "-pix_fmt", "yuv420p10le" if hdr else "yuv420p", "-f", "rawvideo", "-"]
     # Bound memory to two pictures even for the full 1920 x 804 cut.
     with sp.Popen([app, "yuv", path], stdout=sp.PIPE) as native, sp.Popen(oracle, stdout=sp.PIPE) as other:
         for i in range(600):
@@ -56,10 +62,12 @@ def compare_video(app, path, v):
             assert len(frame) == size and frame == other.stdout.read(size), (path, "decode", i)
             if i in (0, 47, 48, 147, 527, 528, 562, 599):
                 assert frame == output(app, "yuv", path, str(i)), (path, "seek", i)
+            if i in (0, 147, 527, 528, 562, 599):
+                luma = memoryview(frame).cast("H" if hdr else "B")[:pixels]
             if i in (0, 527, 528, 599):
-                assert abs(sum(frame[:pixels]) / pixels - 16) < 3, (path, "fade", i)
+                assert abs(sum(luma) / pixels - (64 if hdr else 16)) < (12 if hdr else 3), (path, "fade", i)
             if i in (147, 562):
-                assert max(frame[:pixels]) > 120, (path, "camera or titles missing", i)
+                assert max(luma) > (380 if hdr else 120), (path, "camera or titles missing", i)
         assert not native.stdout.read(1) and not other.stdout.read(1)
         assert native.wait() == other.wait() == 0
 

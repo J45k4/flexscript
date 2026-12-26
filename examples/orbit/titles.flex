@@ -1,7 +1,8 @@
 // End plate. Custom vector lettering and an analytical planetary limb.
-// The pipe is display-referred RGBA64LE throughout. No font or image files.
+// The pipe carries display-referred RGBA64LE or Orbit's Q12 linear scene.
 import "../../scripts/lib/build.flex";
 import "../../libs/scene.flex";
+import "../../libs/video/hdr10.flex";
 
 fn title_limit(n,lo,hi) {if n<lo {return lo;}if n>hi {return hi;}return n;}
 fn title_smooth(n,d) {
@@ -137,6 +138,17 @@ fn title_fade(rgba,n,gain) {
     }
     return 0;
 }
+// The camera negative stays linear through fades. Map the display-referred
+// title plate into the same space with graphic white at 203 cd/m².
+fn title_scene(rgba,n,table) {
+    let p=rgba;
+    while p<rgba+n {
+        let c=load64(p);
+        store64(p,title_rgba(load64(table+8*(c&65535)),load64(table+8*((c>>16)&65535)),
+                             load64(table+8*((c>>32)&65535))));p=p+8;
+    }
+    return 1;
+}
 fn main(argc,argv) {
     h_environment(argc,argv);
     let w=h_number(b_option(argc,argv,"--width","1920"));let h=h_number(b_option(argc,argv,"--height","804"));
@@ -144,6 +156,11 @@ fn main(argc,argv) {
     let bytes=w*h*8;let mask=alloc(bytes);let rgba=alloc(bytes);let s=h_take(48);
     h_assert(mask>0 && rgba>0,"title allocation");sc_v(s,mask,w,h);
     let n=h_number(b_option(argc,argv,"--lead","0"));
+    let format=b_option(argc,argv,"--input","rgba64le");let table=0;
+    if h_equal(format,"scene-rgba64le") {
+        table=h_take(65536*8);let i=0;
+        while i<65536 {store64(table+8*i,(vh_srgb16_linear(i)+131072)>>18);i=i+1;}
+    }else {h_assert(h_equal(format,"rgba64le"),"invalid title input format");}
     let j=0;
     while j<n {
         title_input(rgba,bytes);
@@ -154,6 +171,7 @@ fn main(argc,argv) {
     if index {t=h_number(index);h_assert(t<72,"title index");}
     while t<72 {
         title_plate(s,rgba,w,h,t);
+        if table {title_scene(rgba,bytes,table);}
         h_assert(h_write(1,rgba,bytes)==bytes,"title pipe");if index {t=72;}t=t+1;
     }
     syscall(11,mask,bytes,0,0,0,0);syscall(11,rgba,bytes,0,0,0,0);return 0;

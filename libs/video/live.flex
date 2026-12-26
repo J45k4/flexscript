@@ -11,7 +11,8 @@ global VIDEO_LIVE_SOUND=2;
 // 0 fd, 8 timeout, 16 absolute byte offset, 24 end state, 32 box header,
 // 48/64/80 moov, moof and packet buffer pairs, 96 mdat end, 104 sequence,
 // 112 displayed pictures, 120 emitted audio samples, 128 event type,
-// 136 data, 144 byte count, 152 PTS, 160 last audio packet duration.
+// 136 data, 144 byte count, 152 PTS, 160 last audio packet duration,
+// 168 exclusive decoder context when references exist only on device.
 // Two 1792-byte tracks follow the header. Each starts with the 192-byte
 // reader record, then selected trex row, delta, edit, expected duration
 // and 8+24*64 bytes of fragment directory.
@@ -168,6 +169,7 @@ fn vl_picture(s,v,e,p,out,decode,ctx) {
        (!load64(e+16) && (!load64(e+40) || index)) {return -1;}
     let slot=0;let dst=out;
     if index!=want {
+        if load64(s+168) {return -1;} // no CPU copies for container reordering
         let q=load64(v+160);
         if vid_release(q,index) {return -1;} // duplicate future PTS
         slot=vid_reserve(q,video_yuv_bytes(v));if !slot {return -1;}
@@ -219,6 +221,7 @@ fn vl_next(s,out,decode,ctx) {
 fn vl_next_into(s,out,decode,ctx) {
     if s<=0 {return -1;}
     if load64(s+24) {return load64(s+128);}
+    if load64(s+168) && load64(s+168)!=ctx {return -1;}
     store64(s+136,0);store64(s+144,0);
     let event=vl_next(s,out,decode,ctx);store64(s+128,event);
     if event<=0 {store64(s+24,1);}

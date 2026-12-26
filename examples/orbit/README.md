@@ -56,12 +56,22 @@ Use even dimensions. The defaults are QP 19 and an IDR every 48 frames.
 Lower `--qp` to retain more detail. Use `--keyint 1` for independent frames.
 Choose a separate render for raw or EXR output.
 
-The renderer and game share [capture.flex](capture.flex). Both accept
-`--codec high --bframes 2` for H.264 High or `--codec hevc` for HEVC Main.
+The renderer, game and [replay director](director.md) share
+[capture.flex](capture.flex). Choose `--codec high` for H.264 High,
+`--codec hevc` for HEVC Main or `--codec av1` for AV1 Main.
+`--codec hevc10` keeps scene highlights above diffuse white and writes
+[HDR10](../../libs/video/hdr10.md) in HEVC Main 10. The window remains SDR.
+For raw HDR work use `--raw-scene` to export the linear Q12 camera image.
 Use `--audio mix.wav --audio-bitrate 256000` for stereo AAC-LC and
 `--bitrate 12000000` for an average video bitrate. WAV input starts at
 sample zero. `--async 4` moves encoding and writing to a bounded worker.
-With `--rdna-encode`, H.264 Baseline motion search, transforms,
+Select the [encoder backend](../../libs/video/encoder.md) with
+`--encoder cpu` (default), `--encoder vcn` or `--encoder rdna` (also `--rdna-encode`).
+[AMD VCN](../../libs/video/vcn.md) uses the dedicated video engine for
+all five profiles when supported, with zero B pictures. Select a render
+node with `--device` or let Orbit find the rendering GPU. CPU High defaults
+to two B pictures.
+With `--encoder rdna`, H.264 Baseline motion search, transforms,
 quantization, CAVLC packing and deblocking run on the Radeon. Use
 `--fragment 6` for fragmented MP4, or replace `--capture` with
 `--connect 127.0.0.1 --port 9048` to [stream live](../../libs/video/streaming.md).
@@ -71,6 +81,8 @@ quantization, CAVLC packing and deblocking run on the Radeon. Use
 ```sh
 examples/orbit/native-film.sh all build/orbit/native-film
 CODEC=hevc examples/orbit/native-film.sh finish build/orbit/native-film
+CODEC=av1 ENCODER=vcn examples/orbit/native-film.sh finish build/orbit/native-film
+CODEC=hevc10 examples/orbit/native-film.sh all build/orbit/hdr-negative
 CODEC=h264 RDNA=build/orbit/native-film/runtime \
     examples/orbit/native-film.sh finish build/orbit/native-film
 ```
@@ -86,9 +98,12 @@ stereo score and checks the full 600-frame and 1,200,000-sample decode.
 The default file is `Periapsis-high.mp4` with High Profile H.264 at QP 18
 and 320 kb/s AAC. Use `SOUNDTRACK=path.wav` for a prepared 48 kHz stereo
 mix, `QP=...` for a different quantizer or `BITRATE=...` for rate control.
-The CPU finish uses the static Flexscript CLI. The optional GPU finish
-writes `Periapsis-h264-rdna.mp4`. All native deliveries are 8-bit.
-The separate archival workflow below includes 10-bit delivery.
+The CPU finish uses the static Flexscript CLI. Set `ENCODER=rdna` for
+H.264 compute or `ENCODER=vcn` for fixed-function encoding with an optional
+`VCN_DEVICE` render node. The extra suffix identifies the hardware backend.
+SDR finishes can share a negative. Use a separate directory for
+`CODEC=hevc10` so 10-bit output comes from linear light throughout the
+camera, fades and titles.
 
 For an optional independent check of the default cut, run
 `python3 tests/orbit/native-film.py build/video/rdna/flexvideo-static build/orbit/native-film/Periapsis-*.mp4`.
@@ -105,6 +120,7 @@ set. Subsequent builds leave unrelated binaries in the directory alone.
 | --- | --- |
 | `minimal`, `kernels` | Small standalone program or only the shared render modules for your own host |
 | `orbit`, `game` | Film renderer and playable flight trial |
+| [`director`](director.md), [`remote`](remote.md) | Edit and render a replay, or fly from a browser with keyboard or touch |
 | `grade`, `export` | Composite saved EXRs on the CPU or export assets and evaluated scenes |
 | `layers` | Export a complete editable shot with the live simulation, two rings, flight paths and sky |
 | `breach` | Replay the saved impact from another camera with just the shared rendering kernels |
@@ -185,8 +201,27 @@ synchronous capture. A full queue waits for space to preserve the timeline.
 If rendering and recording compete for the same resources, save a take
 first and capture it with `--playback`.
 
-To reproduce the 1080p60 capture with stereo sound and a rolling
-three-second replay, build the game and score tool. Record the pilot's
+Add `--sound` to a game recording or instant replay to synthesize
+stereo engine, air, impact and gate effects as you fly. Each simulation
+tick supplies 400 stereo samples to the native 48 kHz AAC-LC encoder.
+This keeps the effects in sync across frame rates, dropped display updates
+and replays. The default audio rate is 160 kbit/s. Change it with
+`--audio-bitrate`. The flag affects the recording and leaves local speaker
+playback alone. Choose either `--sound` or `--audio FILE.wav`.
+
+Record a full AV1 flight, keep up to three seconds for instant replay and
+trigger a separate path-traced HDR10 edit at 7.5 seconds on a supported
+[AMD video engine](../../libs/video/vcn.md).
+
+```sh
+build/orbit/game --replay --ticks 2 --width 1920 --height 1080 --sound --clean \
+    --encoder vcn --codec av1 --async 4 --bitrate 20000000 --keyint 30 \
+    --capture build/orbit/Flight-60.mp4 --instant-replay build/orbit/Last-gates.mp4 \
+    --replay-frames 180 --director build/orbit/On-Exit.mp4 --director-at 450 \
+    --director-preset draft --director-encoder vcn --director-codec hevc10
+```
+
+For a prepared soundtrack, build the game and score tool. Record the pilot's
 control inputs first so the sound follows the same turns and gate crossings.
 
 ```sh
@@ -194,7 +229,7 @@ examples/orbit/build.sh build/orbit game flight-score
 build/orbit/game --replay --clean --ticks 120 --record build/orbit/Flight.fxrp
 build/orbit/flight-score --flight build/orbit/Flight.fxrp --output build/orbit/Pursuit.wav
 build/orbit/game --playback build/orbit/Flight.fxrp --clean --ticks 2 \
-    --width 1920 --height 1080 --rdna-encode --async 4 --qp 26 \
+    --width 1920 --height 1080 --encoder rdna --async 4 --qp 26 \
     --bitrate 30000000 --keyint 30 --audio build/orbit/Pursuit.wav --audio-bitrate 256000 \
     --capture build/orbit/Flight-1080.mp4 \
     --instant-replay build/orbit/Last-gates.mp4 --replay-frames 180
@@ -216,13 +251,34 @@ saves the last clip. Omit `--capture` for replay-only recording. The
 compressed pictures and sound, with a default 64 MiB limit controlled
 by `--replay-bytes`. The clip starts on the first retained IDR inside
 the requested window. Set the keyframe interval shorter than the window.
-With `--rdna-encode`, clean recordings go directly from a GPU surface to
+With `--encoder rdna` or `--encoder vcn`, clean recordings go directly from a GPU surface to
 the encoder. With an async queue, the raster and film renderers write
 straight into a [free recorder slot](../../libs/video/rdna-encode.md#recording-from-a-game).
 If every slot is busy or a tick needs duplicate frames, the renderer uses
 its own surface and copies the result at submission. A software window or
 raw output can still receive a separate copy with the HUD. Recordings that
-include the HUD use the final displayed pixels.
+include the HUD use the final displayed pixels. HDR10 keeps the underlying
+scene linear and replaces only the pixels changed by the HUD.
+
+### Direct a replay or fly from a browser
+
+**F10** saves up to the last 30 seconds of simulation by default. Set
+`--director-seconds 60` for a minute, choose any whole number from 1 to 120,
+or use `--director-seconds 0` to disable the buffer and F10. F9 and regular
+recordings work independently. After the window closes, the
+[director](director.md) saves an editable cut list and renders the selected
+action with slow motion, motion blur and synchronized effects. Reframe any
+cut and render it again from the saved simulation. For [remote play](remote.md),
+open the pairing URL printed by the server. It listens on loopback by
+default. Only use `--lan` on a trusted network because transport is cleartext.
+
+```sh
+examples/orbit/build.sh build/orbit game director remote
+build/orbit/game --replay --record build/orbit/Take.fxrp --ticks 5
+build/orbit/director --flight build/orbit/Take.fxrp --highlights --preset 4k \
+    --save-edit build/orbit/Cuts.cine --codec hevc10 --encoder vcn --capture build/orbit/Highlights.mp4
+build/orbit/remote --encoder vcn --port 9049 --sound
+```
 
 `--ticks` controls how many simulation steps pass per replay display
 frame. It does not change the recorded tick rate. `--clean` removes the HUD.

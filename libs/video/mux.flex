@@ -1,10 +1,11 @@
-// Timestamped AVC/HEVC + optional AAC-LC muxer for MP4 and fMP4.
+// Timestamped AVC/HEVC/AV1 + optional AAC-LC muxer for MP4 and fMP4.
 // Configure tracks, start a file or stream, submit in decode order and
 // close or abort exactly once. Times passed to video_mux_video are frame
 // indices, audio durations are PCM samples per channel.
 import "mux_fragments.flex";
 import "replay_ring.flex";
 import "hevc.flex";
+import "av1_packet.flex";
 import "aac.flex";
 
 // Compatible with the AVC parser and vid_finish in mp4_write.flex.
@@ -14,7 +15,7 @@ import "aac.flex";
 // 64 payload position for ordinary files, 72 optional compressed replay ring,
 // 80..112 AVC parameters, 120 codec, 128..8319 paths, 8320..8447 slice,
 // 8448 video, 8608 audio, 8768 next missing PTS, 8776 pending PTS mask,
-// 8784 HEVC syntax state, 8800 ASC, 8864 avcC/hvcC and optional HEVC state.
+// 8784 syntax state, 8800 ASC, 8864 avcC/hvcC/av1C and optional syntax state.
 fn vm_free_track(t) {
     if load64(t+56) {syscall(11,load64(t+56),load64(t+64),0,0,0,0);}
     if load64(t+80) {syscall(11,load64(t+80),load64(t+88),0,0,0,0);}
@@ -30,12 +31,13 @@ fn vm_finish(m,ok) {
 }
 fn video_mux_abort(m) {if m>0 {vm_finish(m,0);}return 0;}
 fn video_mux_create(codec,w,h,rate,scale,frames,config,len) {
-    if (codec!=VIDEO_AVC && codec!=VIDEO_HEVC) || !video_bound(VIDEO_QTRLE,w,h) ||
+    if (codec!=VIDEO_AVC && codec!=VIDEO_HEVC && codec!=VIDEO_AV1) || !video_bound(VIDEO_QTRLE,w,h) ||
        ((w|h)&1) || rate<1 || rate>2147483647 || scale<1 || scale>4294967295 ||
        frames<0 || frames>1000000 || frames*scale>4294967295 ||
-       config<=0 || len<17 || len>1048576 {return 0;}
+       config<=0 || len<6 || (codec!=VIDEO_AV1 && len<17) || len>1048576 {return 0;}
     let total=8864+((len+7)& -8);
     if codec==VIDEO_HEVC {total=total+HEVC_STATE_BYTES+len;}
+    if codec==VIDEO_AV1 {total=total+320;}
     let m=alloc(total);if m<=0 {return 0;}
     store64(m,total);store64(m+120,codec);
     let v=vm_video(m);let c=m+8864;bytes_copy(c,config,len);
@@ -43,11 +45,17 @@ fn video_mux_create(codec,w,h,rate,scale,frames,config,len) {
     store64(v+96,c);store64(v+104,len);store64(v+112,w);store64(v+120,h);
     if codec==VIDEO_AVC {
         if len>131085 || !vid_mp4_config(m,w,h,c,len) {return video_mux_abort(m);}
+    }else if codec==VIDEO_AV1 {
+        let d=m+total-320;store64(m+8784,d);
+        if !vid_av1_config(d,c,len,w,h) {return video_mux_abort(m);}
+        vid_put16(v+144,video_av1_primaries(d));vid_put16(v+146,video_av1_transfer(d));
+        vid_put16(v+148,video_av1_matrix(d));store64(v+152,video_av1_full_range(d));
     }else {
         let b=m+total-len-HEVC_STATE_BYTES;store64(m+8784,b);
         store64(b+32,w);store64(b+40,h);
         if len<23 || !hevc_config(b,c,len,b+HEVC_STATE_BYTES) ||
            load64(b+240)!=4 {return video_mux_abort(m);}
+        store64(v+144,hevc_is_hdr10(b));store64(v+152,hevc_full_range(b));
     }
     return m;
 }
@@ -173,6 +181,7 @@ fn vm_picture(m,p,n,key) {
     if load64(m+120)==VIDEO_AVC {
         return vid_mp4_access(m,p,n,key,load64(vm_video(m)+128)!=0);
     }
+    if load64(m+120)==VIDEO_AV1 {return vid_av1_picture(load64(m+8784),p,n,1)==2-key;}
     let b=load64(m+8784);let slice=hevc_packet(b,p,n);let nal=load64(b+832);
     return slice && (load8(slice)&128) && ((nal==19 || nal==20)==key);
 }

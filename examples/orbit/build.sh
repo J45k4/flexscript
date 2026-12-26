@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 dir=${1:-build/orbit}
 if (( $# )); then shift; fi
 if (( !$# )) || [[ "$*" == all ]]; then
-    set -- minimal orbit game export layers breach pack-impact grade score titles flight-score tidekeeper tide-bake tide-score tide-export farm
+    set -- minimal orbit game director remote export layers breach pack-impact grade score titles flight-score tidekeeper tide-bake tide-score tide-export farm
 fi
 declare -A programs=()
 render=0
@@ -15,7 +15,7 @@ for target in "$@"; do
     case "$target" in
         kernels) render=1; continue ;;
         orbit) source=orbit/main; render=1; gas=1 ;;
-        game|export) source=orbit/$target; render=1; gas=1 ;;
+        game|director|remote|export) source=orbit/$target; render=1; gas=1 ;;
         layers) source=orbit/layers; gas=1 ;;
         minimal|breach) source=orbit/$target; render=1 ;;
         grade|score|titles|flight-score|pack-impact) source=orbit/$target ;;
@@ -40,10 +40,13 @@ if (( render )); then
     done
 fi
 if (( gas )); then bash libs/physics/fluids/build.sh "$out"; fi
-if [[ -v programs[orbit] || -v programs[game] ]]; then
-    for pass in capture avc_strength avc_filter encode_input encode_motion encode_transform encode_pack; do
+if [[ -v programs[orbit] || -v programs[game] || -v programs[director] || -v programs[remote] ]]; then
+    for pass in capture hdr10 vcn_nv12 vcn_p010 avc_strength avc_filter encode_input encode_motion encode_transform encode_pack; do
         "$FLEXSCRIPT" --target rdna-gfx1201 "libs/video/rdna/$pass.flex" -o "$out/$pass.hsaco"
     done
+fi
+if [[ -v programs[remote] ]]; then
+    cp examples/orbit/remote.{html,css,js} "$out/"
 fi
 if [[ -v programs[layers] ]]; then
     "$FLEXSCRIPT" --target rdna-gfx1201 libs/render/path/dome-kernel.flex -o "$out/dome.hsaco"

@@ -3,7 +3,10 @@
 The native [fragment writer](mux_fragments.flex) emits an initialization
 movie and a sequence of `moof` and `mdat` pairs. Each fragment contains
 complete encoded packets. No seek or total byte count is required.
-Use [the export API](export.md) to choose H.264 or HEVC with optional AAC.
+Use [the export API](export.md) to choose H.264, HEVC (including HDR10)
+or AV1 with optional AAC. [Orbit remote play](../../examples/orbit/remote.md)
+adds paired browser input and uses low-delay H.264 over WebSocket with
+optional stereo AAC-LC flight effects.
 
 ## Pipe or TCP
 
@@ -153,6 +156,20 @@ The [same output formats and device options](README.md#rdna-video-textures)
 are available via `video_rdna_live_create(s,dir,format,mode,target,capacity)`.
 Unbind the material and call `video_rdna_close(g)` before `video_live_close(s)`.
 The caller still owns the file descriptor and HSA session.
+
+For [VCN AV1 playback](vcn.md#play-av1-on-a-mesh), choose
+`VIDEO_DECODE_VCN` before the first picture. It accepts native AV1
+fragments in display order. The device owns all reference pictures.
+Use `video_rdna_live_next(g)` for both sound and video while the texture
+is attached. A second consumer is refused. Closing the texture after
+playback starts ends an unfinished stream because a pipe cannot replay
+the references. The example can decode and record on VCN in one process.
+
+```sh
+"$dir/flexvideo-static" encode --width 960 --height 540 --fps 24 --frames 48 \
+    --codec av1 --fragment 2 --output - < shot.rgba |
+  "$dir/screen" "$dir" - build/video/live-av1.mp4 0 48 --decoder vcn --encoder vcn
+```
 
 ## Circular replay
 

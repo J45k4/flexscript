@@ -1,11 +1,15 @@
 # RDNA H.264 recording
 
-[rdna_encode.flex](rdna_encode.flex) adds GPU encoding to an existing native
-H.264 or MP4 encoder. It targets Linux x86-64, a gfx1201 Radeon and ROCr HSA.
+[rdna_export.flex](rdna_export.flex) implements the
+[encoder backend interface](encoder.md). The underlying
+[packet encoder](rdna_encode.flex) can also accelerate an existing native
+H.264 or MP4 handle. It targets Linux x86-64, a gfx1201 Radeon and ROCr HSA.
 The four encoder kernels and the AVC decoder's two deblocking kernels compile
 directly from Flexscript. The ordinary [CPU API](README.md) needs no GPU.
 This implementation uses compute shaders and produces Constrained Baseline
 H.264 with 8-bit 4:2:0 samples, a single reference and no display reordering.
+For fixed-function H.264, HEVC, HDR10 or AV1 on the same GPU, select the
+[VCN backend](vcn.md). Both drivers share the renderer's slot interface.
 
 ## Recording from a game
 
@@ -20,8 +24,8 @@ import "libs/video/rdna_export.flex";
 
 // HSA is already open. Keep it open until the recording has closed.
 fn begin_capture(dir,path,w,h) {
-    let x=video_export_create(VIDEO_AVC,w,h,60,1,60,0,26,0);
-    if !x || !video_export_rdna(x,dir) || !video_export_bitrate(x,20000000) ||
+    let x=video_export_open(video_encoder_rdna(),dir,VIDEO_AVC,w,h,60,1,60,0,26,0);
+    if !x || video_export_surface_type(x)!=VIDEO_SURFACE_HSA_RGBA8 || !video_export_bitrate(x,20000000) ||
        !video_export_file(x,path,0) {return video_export_abort(x);}
     return x;
 }
@@ -68,8 +72,11 @@ submission, backpressure and shutdown. Drain with `video_async_close(queue)`
 then call `video_export_close(x)`. For synchronous recording call
 `video_export_surface(x,texture,bytes)` directly without opening a queue.
 
-The full CLI takes `--codec h264 --rdna DIR --async 4`. The renderer
-and game take `--rdna-encode --async 4` and use their kernel directory.
+The full CLI takes `--codec h264 --encoder rdna --kernels DIR --async 4`.
+The renderer and game take `--encoder rdna --async 4` and use their kernel
+directory. The previous `--rdna DIR` and `--rdna-encode` flags still work.
+Existing CPU Baseline sessions may call `video_export_rdna(x,dir)` before
+the first picture. Failed attachment leaves the original encoder usable.
 The export adapter accepts CPU YUV and RGBA as well as textures. It
 supports WAV and live PCM, bitrate control, streaming and replay.
 
@@ -220,7 +227,7 @@ measure video only.
 ```sh
 examples/orbit/build.sh build/orbit game
 build/orbit/flexscript scripts/bench-video-game.flex -o build/orbit/bench-game
-build/orbit/bench-game --rdna-encode --async 16 --frames 3600 \
+build/orbit/bench-game --encoder rdna --async 16 --frames 3600 \
     --qp 26 --keyint 30 --bitrate 30000000 --audio mix.wav \
     --capture build/orbit/Laps.mp4 --instant-replay build/orbit/Tail.mp4 \
     --replay-frames 180

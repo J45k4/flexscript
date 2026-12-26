@@ -1,4 +1,4 @@
-// Single-layer HEVC Main. The configuration and slice headers are RBSPs
+// Single-layer HEVC Main / Main 10. The configuration and slice headers are RBSPs
 // until the NAL is complete. All multi-byte fields in hvcC are big endian.
 import "hevc.flex";
 
@@ -77,8 +77,12 @@ fn hevce_level(x,y,r,s) {
     if hevce_fits(x,y,r,s,35651584,4278190080) {return 186;}
     return 0;
 }
-fn hevce_profile(w,level) {
-    hevce_put(w,1,8);hevce_put(w,0x60000000,32); // Main, also decodable by Main 10
+fn hevce_profile(w,level,depth) {
+    if depth==10 {
+        hevce_put(w,2,8);hevce_put(w,0x20000000,32); // Main 10 only
+    }else {
+        hevce_put(w,1,8);hevce_put(w,0x60000000,32); // Main, also decodable by Main 10
+    }
     hevce_put(w,0x9000,16);hevce_put(w,0,32); // progressive, frame-only
     return hevce_put(w,level,8);
 }
@@ -86,42 +90,47 @@ fn hevce_ordering(w) {
     hevce_put(w,0,1);hevce_ue(w,1); // two decoded pictures, including current
     hevce_ue(w,0);return hevce_ue(w,0); // no reordering or extra latency
 }
-fn hevce_vps(w,level) {
+fn hevce_vps(w,level,depth) {
     hevce_put(w,0x0c01ffff,32); // VPS 0, one layer and one nested temporal layer
-    hevce_profile(w,level);hevce_ordering(w);
+    hevce_profile(w,level,depth);hevce_ordering(w);
     hevce_put(w,0,6);hevce_ue(w,0); // layer id 0, one layer set
     return hevce_put(w,0,2); // timing in VUI only, no extension
 }
-fn hevce_vui(w,rate,scale) {
+fn hevce_vui(w,rate,scale,depth) {
     hevce_put(w,1,1);hevce_put(w,1,8); // square pixels
     hevce_put(w,0,1);hevce_put(w,1,1); // overscan unspecified, signal type
     hevce_put(w,5,3);hevce_put(w,0,1);hevce_put(w,1,1);
-    hevce_put(w,0x010101,24); // limited-range BT.709
+    // H.273 primaries, transfer and matrix. Both paths use limited range.
+    if depth==10 {hevce_put(w,0x091009,24);} // BT.2020, ST 2084, BT.2020 non-constant
+    else {hevce_put(w,0x010101,24);} // BT.709
     hevce_put(w,1,1);hevce_ue(w,1);hevce_ue(w,1); // chroma centred on each 2x2
     hevce_put(w,0,4); // no neutral chroma, fields, field info or display window
     hevce_put(w,1,1);hevce_put(w,scale,32);hevce_put(w,rate,32);
     hevce_put(w,1,1);hevce_ue(w,0); // one clock tick per picture
     return hevce_put(w,0,2); // no HRD or bitstream restriction
 }
-fn hevce_sps(w,level,width,height,rate,scale) {
-    hevce_put(w,1,8);hevce_profile(w,level);
+fn hevce_sps_ctb(w,level,width,height,rate,scale,depth,ctb) {
+    hevce_put(w,1,8);hevce_profile(w,level,depth);
     hevce_ue(w,0);hevce_ue(w,1); // SPS 0, 4:2:0
     let x=(-width)&7;let y=(-height)&7;
+    if ctb==64 {x=(-width)&63;y=(-height)&15;}
     hevce_ue(w,width+x);hevce_ue(w,height+y);
     hevce_put(w,(x|y)!=0,1);
     if x || y {
         hevce_ue(w,0);hevce_ue(w,x>>1);hevce_ue(w,0);hevce_ue(w,y>>1);
     }
-    hevce_ue(w,0);hevce_ue(w,0);hevce_ue(w,4); // 8-bit planes and POC LSB
+    hevce_ue(w,depth-8);hevce_ue(w,depth-8);hevce_ue(w,4); // 8-bit POC LSB
     hevce_ordering(w);
-    hevce_ue(w,0);hevce_ue(w,2); // coding blocks from 8 to 32
+    hevce_ue(w,0);hevce_ue(w,2+(ctb==64)); // 8 to 32 (CPU) or 64 (VCN)
     hevce_ue(w,0);hevce_ue(w,3); // transforms from 4 to 32
-    hevce_ue(w,0);hevce_ue(w,0); // full-size transform per prediction unit
-    hevce_put(w,0,4); // no scaling list, AMP, SAO or PCM
+    // VCN can split a 64x64 tree down to 4x4. The CPU encoder always
+    // uses a full-size transform per prediction unit.
+    let split=4*(ctb==64);hevce_ue(w,split);hevce_ue(w,split);
+    hevce_put(w,(ctb==64)<<2,4); // AMP on VCN, no scaling list, SAO or PCM
     hevce_ue(w,1);hevce_ue(w,1);hevce_ue(w,0); // one negative short-term reference
     hevce_ue(w,0);hevce_put(w,1,1); // delta POC -1, used
     hevce_put(w,0,2);hevce_put(w,1,1); // no long-term or TMVP, strong smoothing
-    hevce_put(w,1,1);hevce_vui(w,rate,scale);
+    hevce_put(w,1,1);hevce_vui(w,rate,scale,depth);
     return hevce_put(w,0,1);
 }
 fn hevce_pps(w,wpp) {
@@ -138,19 +147,26 @@ fn hevce_pps(w,wpp) {
 
 // 256 bytes of hvcC space, 128 bytes of temporary unescaped storage.
 fn hevce_config(w,out,tmp,width,height,rate,scale,level) {
-    store8(out,1);hevce_start(w,out+1,12);hevce_profile(w,level);
+    return hevce_config_depth(w,out,tmp,width,height,rate,scale,level,8);
+}
+fn hevce_config_depth(w,out,tmp,width,height,rate,scale,level,depth) {
+    return hevce_config_ctb(w,out,tmp,width,height,rate,scale,level,depth,32);
+}
+fn hevce_config_ctb(w,out,tmp,width,height,rate,scale,level,depth,ctb) {
+    if (depth!=8 && depth!=10) || (ctb!=32 && ctb!=64) {return 0;}
+    store8(out,1);hevce_start(w,out+1,12);hevce_profile(w,level,depth);
     vid_put16(out+13,0xf000);store8(out+15,252);store8(out+16,253);
-    vid_put16(out+17,0xf8f8);
+    vid_put16(out+17,0xf8f8+257*(depth-8));
     let fps=(256*rate+scale/2)/scale;if fps>65535 {fps=0;}
     vid_put16(out+19,fps);store8(out+21,0x4f);store8(out+22,3);
     let p=out+23;let kind=32;
     // Keep the configuration independent of scheduling and CPU affinity.
     let cols=(width+31)>>5;let rows=(height+31)>>5;
-    let wpp=cols>=6 && rows>=2 && cols*rows>=80;
+    let wpp=ctb==32 && cols>=6 && rows>=2 && cols*rows>=80;
     while kind<=34 {
         hevce_start(w,tmp,128);
-        if kind==32 {hevce_vps(w,level);}
-        if kind==33 {hevce_sps(w,level,width,height,rate,scale);}
+        if kind==32 {hevce_vps(w,level,depth);}
+        if kind==33 {hevce_sps_ctb(w,level,width,height,rate,scale,depth,ctb);}
         if kind==34 {hevce_pps(w,wpp);}
         let n=hevce_nal(p+5,out+256-p-5,kind,tmp,hevce_align(w));
         if !n {return 0;}
@@ -158,6 +174,21 @@ fn hevce_config(w,out,tmp,width,height,rate,scale,level) {
         p=p+5+n;kind=kind+1;
     }
     return p-out;
+}
+// One prefix SEI with both static HDR10 messages. Mastering-display
+// primaries are in G, B, R order in units of 1/50000, luminance in
+// 1/10000 cd/m². Content light levels are in whole cd/m².
+fn hevce_hdr10_sei(dst,limit,tmp) {
+    vid_put16(tmp,0x8918); // mastering_display_colour_volume, 24 bytes
+    vid_put16(tmp+2,13250);vid_put16(tmp+4,34500); // P3 green
+    vid_put16(tmp+6,7500);vid_put16(tmp+8,3000); // blue
+    vid_put16(tmp+10,34000);vid_put16(tmp+12,16000); // red
+    vid_put16(tmp+14,15635);vid_put16(tmp+16,16450); // D65
+    vid_put32(tmp+18,10000000);vid_put32(tmp+22,50); // 1000 and 0.005 nits
+    vid_put16(tmp+26,0x9004); // content_light_level_info, 4 bytes
+    vid_put16(tmp+28,1000);vid_put16(tmp+30,400); // MaxCLL and MaxFALL
+    store8(tmp+32,128); // rbsp_trailing_bits
+    return hevce_nal(dst,limit,39,tmp,33);
 }
 fn hevce_slice(w,p,cap,poc,qp,count,offsets) {
     hevce_start(w,p,cap);hevce_put(w,1,1);

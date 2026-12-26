@@ -5,6 +5,7 @@ import "rdna/avc.flex";
 import "rdna/hevc.flex";
 import "rdna/avc_motion.flex";
 import "rdna/hevc_motion.flex";
+import "vcn_decode.flex";
 import "../compositor/color.flex";
 import "../scene/world.flex";
 
@@ -13,6 +14,7 @@ global VIDEO_RDNA_LINEAR=2;
 global VIDEO_DECODE_CPU=0;
 global VIDEO_DECODE_RDNA=1;
 global VIDEO_DECODE_AUTO=2;
+global VIDEO_DECODE_VCN=3;
 
 // 0 reader, 8 texture, 16 owned, 24 mapped input, 32 kernel, 40 format,
 // 48 filter callback, 56 context, 64 motion context, 72 error.
@@ -39,7 +41,9 @@ fn video_rdna_eof(g) {
     let r=load64(g);return load64(r+40)==video_frames(r);
 }
 fn vid_gpu_release_stages(g) {
-    if video_codec(load64(g))==VIDEO_AVC {
+    if video_codec(load64(g))==VIDEO_AV1 {
+        vcn_dec_close(load64(g+56));
+    }else if video_codec(load64(g))==VIDEO_AVC {
         vid_avc_motion_close(load64(g+64));vid_avc_gpu_close(load64(g+56));
     }else {
         vid_hevc_motion_close(load64(g+64));vid_hevc_gpu_close(load64(g+56));
@@ -48,6 +52,15 @@ fn vid_gpu_release_stages(g) {
 }
 fn video_rdna_close(g) {
     if !g {return 0;}
+    let s=load64(g+176);
+    if s && load64(s+168)==g {
+        store64(s+168,0);
+        // A pipe cannot replay past references after the VA surfaces
+        // are freed. A handle closed before the first picture is reusable.
+        if load64(s+112) && !load64(s+24) {
+            store64(s+24,1);store64(s+128,-1);store64(s+136,0);store64(s+144,0);
+        }
+    }
     vid_gpu_release_stages(g);
     if load64(g+16) {hsa_free(load64(g+8));}
     hsa_free(load64(g+24));hsa_free(load64(g+104));
@@ -145,7 +158,24 @@ fn vid_gpu_decode(g,b,p,n,out,slot) {
 fn vid_gpu_stages(g,dir,mode) {
     let r=load64(g);
     if mode==VIDEO_DECODE_CPU {return 1;}
-    if !vid_planar(r) {return mode==VIDEO_DECODE_AUTO;}
+    if mode==VIDEO_DECODE_VCN {
+        // AV1 may hide and repeat frames inside a temporal unit. An
+        // additional container presentation queue needs CPU pictures.
+        let s=load64(g+176);
+        if video_codec(r)!=VIDEO_AV1 {return 0;}
+        if s {
+            if load64(s+112) || load64(r+208) || load64(load64(r+128)+304) {return 0;}
+        }else if load64(r+160) {return 0;}
+        store64(g+56,vcn_dec_open(video_width(r),video_height(r)));
+        store64(g+152,native_callback(vcn_dec_frame));
+        if !load64(g+56) || !load64(g+152) {return 0;}
+        store64(g+48,load64(g+152));
+        if s {store64(s+168,g);return 1;}
+        let frame=load64(r+40);
+        if frame<video_frames(r) && (frame || load64(load64(r+128)+4016)) {return video_rdna_seek(g,frame);}
+        return 1;
+    }
+    if !vid_planar(r) || video_codec(r)==VIDEO_AV1 {return mode==VIDEO_DECODE_AUTO;}
     // For small pictures kernel launches can cost more than CPU prediction.
     if mode==VIDEO_DECODE_AUTO && load64(g+88)<65536 {return 1;}
     let b=load64(r+128);
@@ -168,26 +198,34 @@ fn video_rdna_open(r,dir,format) {
 // A caller-supplied target must be an aligned, disjoint, GPU-writable
 // allocation of at least capacity bytes, valid until the handle closes.
 fn video_rdna_create(r,dir,format,mode,target,capacity) {
+    return vid_gpu_create(r,dir,format,mode,target,capacity,0);
+}
+fn vid_gpu_create(r,dir,format,mode,target,capacity,stream) {
     if !r || !dir || !hsa_is_open || hsa_pending_sync ||
-       !h_equal(hsa_device_name(),"gfx1201") || mode<0 || mode>2 ||
+       !h_equal(hsa_device_name(),"gfx1201") || mode<0 || mode>VIDEO_DECODE_VCN ||
        (format!=VIDEO_RDNA_RGBA8 && format!=VIDEO_RDNA_LINEAR) {return 0;}
     let w=video_width(r);let n=w*video_height(r);let size=n*format*4;
     if target<0 || (target&7) || (target && capacity<size) ||
        (!target && capacity) || !video_decoder_ready(r) {return 0;}
     let g=alloc(184);if g<=0 {return 0;}
-    store64(g,r);store64(g+40,format);store64(g+144,-1);
+    store64(g,r);store64(g+40,format);store64(g+144,-1);store64(g+176,stream);
     store64(g+80,w);store64(g+88,n);
     store64(g+32,vid_gpu_module(dir,"texture.hsaco"));
     if !load64(g+32) {return video_rdna_close(g);}
     let bytes=4*n;
     if vid_planar(r) {store64(g+96,vid_yuv_params(r));bytes=video_yuv_bytes(r);}
+    if mode==VIDEO_DECODE_VCN {bytes=8192;}
+    let hdr=video_is_hdr10(r);
     if bytes<8192 {bytes=8192;}
+    if hdr && bytes<VH_INVERSE_BYTES {bytes=VH_INVERSE_BYTES;}
     store64(g+24,hsa_alloc_host(bytes));
     if !target {target=hsa_alloc_gpu(size);store64(g+16,1);}
     store64(g+8,target);
     if !target || !load64(g+24) {return video_rdna_close(g);}
-    if format==VIDEO_RDNA_LINEAR {
-        let len=vid_gpu_lut(load64(g+24),load64(g+96));
+    if format==VIDEO_RDNA_LINEAR || hdr {
+        let len=0;
+        if hdr {len=vh_inverse_table(load64(g+24));}
+        else {len=vid_gpu_lut(load64(g+24),load64(g+96));}
         let lut=hsa_alloc_gpu(len);store64(g+104,lut);
         if !lut || hsa_call("hsa_memory_copy",lut,load64(g+24),len,0,0,0) {
             return video_rdna_close(g);
@@ -204,7 +242,9 @@ fn vid_gpu_convert(g,src) {
         let crop=0;let words=(load64(g+96)>>56)!=0;
         if src!=load64(g+24) {
             let b=load64(r+128);
-            if video_codec(r)==VIDEO_AVC {
+            if video_codec(r)==VIDEO_AV1 {
+                let e=load64(g+56);stride=load64(e+96);h=load64(e+104);words=8;
+            }else if video_codec(r)==VIDEO_AVC {
                 stride=load64(b+48)*16;h=load64(b+56)*16;
                 crop=load64(b+64)|(load64(b+72)<<16);
             }else {
@@ -213,6 +253,7 @@ fn vid_gpu_convert(g,src) {
             }
         }
         store64(g+112,stride);store64(g+120,stride*h);
+        if video_is_hdr10(r) {words=3;if load64(g+40)==VIDEO_RDNA_LINEAR {words=7;}}
         store64(g+128,crop);store64(g+136,words);
     }
     return !hsa_dispatch_3d(load64(g+32),gx,gy,1,64,1,1,0,
@@ -223,6 +264,13 @@ fn vid_gpu_convert(g,src) {
 fn video_rdna_next(g) {
     if video_rdna_error(g) || load64(g+176) || !hsa_is_open || hsa_pending_sync {return 0;}
     let r=load64(g);let i=load64(r+40);if i>=video_frames(r) {return 0;}
+    // Software reads and a second device handle can move the same reader.
+    // Reconstruct from the preceding key if those slots belong to another
+    // decoder. A seek to a key leaves no decoder until its first read.
+    if video_codec(r)==VIDEO_AV1 && video_rdna_accelerated(g) {
+        let d=load64(r+128);
+        if d && load64(d+304) && load64(d+4016)!=load64(g+56) && !video_rdna_seek(g,i) {return 0;}
+    }
     let p=0;let stage=load64(g+24);
     if vid_planar(r) {p=vid_read_into(r,stage,load64(g+152),g);}
     else {
@@ -241,10 +289,8 @@ fn video_rdna_seek(g,i) {
 // Borrow a forward reader until video_rdna_close. Live presentation uses
 // the same decoder, cache tags and texture layout as file playback.
 fn video_rdna_live_create(s,dir,format,mode,target,capacity) {
-    if s<=0 || load64(s+24) {return 0;}
-    let g=video_rdna_create(vl_video(s),dir,format,mode,target,capacity);
-    if g {store64(g+176,s);}
-    return g;
+    if s<=0 || load64(s+24) || load64(s+168) {return 0;}
+    return vid_gpu_create(vl_video(s),dir,format,mode,target,capacity,s);
 }
 fn video_rdna_live_open(s,dir,format) {
     return video_rdna_live_create(s,dir,format,VIDEO_DECODE_AUTO,0,0);

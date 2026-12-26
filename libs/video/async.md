@@ -36,14 +36,18 @@ changing the bitrate target or saving a replay. Close the queue before
 finishing the export. An error or abort on the queue also invalidates the
 export. A second queue or synchronous submission while borrowed fails.
 
-Attach [the RDNA encoder](rdna-encode.md) before opening the queue to use
-`video_async_surface` or `video_async_surface_wait`. A separate ROCr queue
-and a system thread with its own driver state allow the renderer to keep
+Choose an [encoder backend](encoder.md) with `VIDEO_CAP_SURFACE` to use
+`video_async_surface` or `video_async_surface_wait`. A driver with
+`VIDEO_CAP_TARGET` can also lend the renderer a writable slot. Match
+`video_export_surface_type(x)` to the renderer's memory domain first.
+The [RDNA encoder](rdna-encode.md) and [VCN driver](vcn.md) use a separate
+ROCr queue and a system thread with its own driver state so the renderer can keep
 using its original queue. GPU slots are allocated on the first surface
-submission or target request, using another `4*w*h*capacity` bytes of VRAM.
+submission or target request, using another `4*w*h*capacity` bytes of VRAM
+for RGBA8 or `8*w*h*capacity` for [linear Q12](hdr10.md).
 For [direct rendering](rdna-encode.md#recording-from-a-game), call
 `video_async_target(a)` or `video_async_target_wait(a)` to borrow the next
-RGBA8 device slot. Submit that address with `video_async_surface` to hand
+device slot. Submit that address with `video_async_surface` to hand
 it to the worker without copying. A target request alone leaves the
 timeline unchanged. A nonblocking request on a full queue counts as a
 full return, even if the caller retries later.
@@ -81,6 +85,11 @@ For live capture, wrap a `video_mp4_record` handle and use
 or limited-range BT.709 YUV420p8 in Y, Cb, Cr order. A mapped GPU buffer must
 be synchronized and CPU-readable throughout these host input calls.
 The worker reads only its own copy.
+
+On an export advertising `VIDEO_CAP_YUV10`, use `video_async_yuv10(a,p)`
+or `video_async_yuv10_wait(a,p)` for the [Main 10](hdr10.md) path. Each
+slot holds a copy of the `3*w*h` source bytes, aligned to eight bytes.
+Submitting an incompatible pixel format fails the recording.
 
 - `video_async_open(movie,capacity)` takes exclusive ownership on success.
   Zero leaves the movie with the caller. Capacity is 1–64 including the

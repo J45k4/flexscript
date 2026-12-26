@@ -81,7 +81,11 @@ fn hevce_terminate(c,last) {
 // bytes and uncompressed picture bits. One escaped cabac_zero_word is
 // the three bytes 00 00 03, also for the last pair.
 fn hevce_pad(dst,len,cap,bins,area) {
-    let excess=3*(bins-3*area/8)-32*len;
+    return hevce_pad_depth(dst,len,cap,bins,area,8);
+}
+fn hevce_pad_depth(dst,len,cap,bins,area,depth) {
+    // RawMinCuBits * PicSizeInMinCbsY / 32 for 4:2:0.
+    let excess=3*(bins-3*area*depth/64)-32*len;
     while excess>0 {
         if len+3>cap {return 0;}
         vid_put16(dst+len,0);store8(dst+len+2,3);

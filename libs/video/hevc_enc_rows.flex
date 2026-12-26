@@ -107,11 +107,10 @@ fn hevce_rows(e,b,group) {
 // Count emulation prevention bytes in the entry-point offsets. Each
 // preceding row ends with a nonzero byte, so rows can be escaped separately.
 // Leave a header gap in the output until all sizes are known.
-fn hevce_wpp(e,b,poc,kind) {
+fn hevce_wpp(e,b,poc,kind,packet,limit) {
     let group=load64(e+768);
     if !hevce_rows(e,b,group) {return 0;}
     let rows=load64(b+544);let offsets=b+26624;let src=load64(e+64);
-    let packet=load64(e+80);let limit=load64(e+88)-4;
     let total=0;let bins=0;let i=0;
     while i<rows {
         let r=group+128+256*i;

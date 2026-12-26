@@ -3,25 +3,34 @@
 The [export session](export.flex) accepts display-order pictures, attaches
 optional AAC-LC audio and handles packet reordering, MP4 timing and the
 last partial audio block. Linux x86-64 CPU builds use ordinary Flexscript
-and system calls. [RDNA encoding](rdna-encode.md) is optional.
+and system calls. [RDNA compute](rdna-encode.md) and [AMD VCN](vcn.md)
+are optional hardware backends.
 
-| `--codec` | Flexscript constant | Picture encoder | Inputs |
+| `--codec` | Flexscript constant | Picture encoder | Backends |
 | --- | --- | --- | --- |
-| `h264` | `VIDEO_AVC` | [AVC Constrained Baseline](avc_encode.flex), CAVLC, I/P | CPU or gfx1201 |
-| `high` | `VIDEO_HIGH` | [AVC High](avc-high.md), CABAC, I/P and up to 8 B pictures | CPU |
-| `hevc` | `VIDEO_HEVC` | [HEVC Main](hevc-encoding.md), CABAC, I/P, WPP | CPU |
+| `h264` | `VIDEO_AVC` | [AVC Constrained Baseline](avc_encode.flex), CAVLC, I/P | CPU, RDNA, VCN |
+| `high` | `VIDEO_HIGH` | [AVC High](avc-high.md), CABAC, I/P, up to 8 B pictures on CPU | CPU, VCN |
+| `hevc` | `VIDEO_HEVC` | [HEVC Main](hevc-encoding.md), CABAC, I/P | CPU, VCN |
+| `hevc10` | `VIDEO_HEVC10` | [HEVC Main 10 HDR10](hdr10.md), 10-bit PQ, I/P | CPU, VCN |
+| `av1` | `VIDEO_AV1` | [AV1 Main](av1-encoding.md), 8-bit, shown key and inter pictures | CPU, VCN |
 
-All three produce progressive 8-bit 4:2:0, limited-range BT.709 with centred
-chroma. Input dimensions must be positive and even. The encoders pad
-coded edges internally. `VIDEO_HIGH` selects an encoder. The MP4 reader
-reports both H.264 profiles as `VIDEO_AVC`.
+All produce progressive 4:2:0. SDR uses 8-bit limited-range BT.709.
+HDR10 uses 10-bit limited-range BT.2020 with PQ. Use positive even
+dimensions. The encoders pad coded edges internally. The MP4 reader
+reports both H.264 profiles as `VIDEO_AVC` and both HEVC profiles as
+`VIDEO_HEVC`. Check `video_depth(r)` and `video_is_hdr10(r)`.
+
+Choose the codec and [encoder backend](encoder.md) independently.
+`video_export_create(...)` defaults to CPU. Use
+`video_export_open(backend,device,codec,w,h,rate,scale,interval,frames,qp,bframes)`
+for a specific driver. Check `video_export_backend(x)` for the active name.
 
 ## Command line
 
 Build a standalone CPU tool or the full CLI from the repository root.
 The standalone tool has no dynamic loader or shared libraries. It supports
 every CPU codec, file output, replay and streaming through pipes. The full
-tool uses the system resolver for TCP names and can load ROCr on request.
+tool uses the system resolver for TCP names and can load ROCr or VA-API on request.
 
 ```sh
 mkdir -p build/video
@@ -37,20 +46,38 @@ build/video/flexvideo-static info cut.mp4
 build/video/flexvideo-static encode --width 1920 --height 1080 \
     --fps 60 --input yuv420p --codec hevc --bitrate 12000000 \
     --output recording.mp4 < recording.yuv
+build/video/flexvideo-static encode --width 1280 --height 720 \
+    --fps 30 --input yuv420p --codec av1 --qp 0 --output reference.ivf < input.yuv
+build/video/flexvideo encode --width 3840 --height 2160 --fps 24 \
+    --encoder vcn --codec hevc10 --input yuv420p10le --output master.mp4 < master.pq
+build/video/flexvideo-static master master.mp4 delivery.mp4
 ```
 
+- Both tools can [measure HDR10 light levels](hdr10.md#measured-light-levels)
+  with `master INPUT.mp4`. Add a separate output path to store MaxCLL and
+  MaxFALL in the video without re-encoding.
+- Both tools accept `--encoder cpu`, the default. The full tool also
+  supports `--encoder rdna --kernels DIR` with `--codec h264` and
+  `--encoder vcn` with an optional `--device /dev/dri/renderD128`.
+  `--rdna DIR` is the original shorthand. An unavailable or incompatible
+  encoder fails before opening the destination.
 - The video input is stdin. Use `rgba` for packed RGBA8, `rgba64le` for
   display-referred four-channel unsigned 16-bit input with rounding to
   8 bits, or `yuv420p` for contiguous Y, Cb, Cr bytes. Rows start at the
-  top with no padding. Alpha is ignored.
+  top with no padding. Alpha is ignored. For [HDR10](hdr10.md), choose
+  `yuv420p10le` for preconverted PQ, `linear-rgba64le` with `--peak-nits`
+  for normalized linear light, or `scene-rgba64le` for Orbit Q12.
+  On this path `rgba` and `rgba64le` are sRGB with 203-nit white.
 - The frame rate is `--fps` divided by `--scale`, default 24/1. Omit
   `--frames` to continue until a clean EOF. With a count, the encoder
   consumes exactly that many pictures. Partial input fails the recording.
-- Use `--keyint` for the IDR interval, default 48. High defaults to
-  two B pictures. Use `--bframes 0` for lower latency. The closed group
+- Use `--keyint` for the keyframe interval, default 48. CPU High defaults to
+  two B pictures. VCN requires zero. Use `--bframes 0` for lower latency. The closed group
   shortens automatically at a keyframe boundary or end of input.
 - `--qp` selects a fixed quantizer in 0–51, default 21. Lower values
-  retain more detail. `--bitrate` enables a video-only average target
+  retain more detail. Fixed QP 0 with CPU AV1 and planar 8-bit input
+  preserves every sample. VCN AV1 is lossy at every QP.
+  `--bitrate` enables a video-only average target
   in bits per second and uses that QP as the starting point. The
   [controller](bitrate.flex) estimates inter and intra cost separately,
   amortizes IDRs over the group and limits the rate of QP changes.
@@ -62,8 +89,9 @@ build/video/flexvideo-static encode --width 1920 --height 1080 \
   independently. Fragmented output and Annex B keep the initial level
   because their headers have already been sent. The packet muxer preserves
   externally supplied configurations.
-- `--threads 0` selects up to twelve CPU workers from process affinity.
-  Use `--threads 1` for serial picture coding. `--async 3` adds three
+- On encoders supporting worker limits, `--threads 0` selects up to twelve
+  CPU workers from process affinity. Use `--threads 1` for serial picture
+  coding. CPU AV1 uses one picture worker. `--async 3` adds three
   bounded input slots and a worker handling encoding and output.
 - `--audio` accepts a seekable RIFF/WAVE PCM file, mono or stereo, 8-bit
   unsigned or 16/24/32-bit signed integer, including extensible PCM.
@@ -72,10 +100,11 @@ build/video/flexvideo-static encode --width 1920 --height 1080 \
   of the WAV. The encoder preserves the sample rate. See the
   [supported rates and bitrates](aac-encoding.md). The default target
   is the smaller of 128,000 and six times the sample rate per channel.
-- `.mp4` selects H.264 Baseline by default. Choose `--codec high` or
-  `--codec hevc` explicitly for those MP4 variants. `.h264` and `.264`
+- `.mp4` selects H.264 Baseline by default. Choose a codec explicitly
+  for the other MP4 variants. `.h264` and `.264`
   select AVC Annex B. `.hevc`, `.h265` and `.265` select HEVC Annex B.
   Elementary output repeats parameter sets on IDRs and carries video only.
+  `.ivf` selects AV1 video only. Use MP4 for AV1 with audio or replay.
 - See [streaming and replay](streaming.md) for `--fragment`, `--connect`,
   `--replay` and the live receiver. See [the film script](../../examples/orbit/native-film.sh)
   for a complete render, native finish and decode check.
@@ -102,7 +131,7 @@ fn save_cut(path,wav,w,h,pixels,count) {
 
 `video_export_create(codec,w,h,rate,scale,keyint,frames,qp,bframes)` returns
 a handle or zero. Pass `frames=0` for an unknown count and `bframes=0`
-for Baseline or HEVC. Configure audio and any device attachment before
+for all modes except CPU High. Configure audio and any device attachment before
 opening the output. Select one destination.
 
 | Call | Destination |
@@ -113,14 +142,19 @@ opening the output. Select one destination.
 | `video_export_connect(x,host,service,fragment,timeout)` | Owned TCP connection |
 | `video_export_buffer(x,window,bytes)` | Replay ring only |
 | `video_export_annexb(x,path)` | Atomic AVC or HEVC byte stream without audio or replay |
+| `video_export_ivf(x,path)` | Atomic AV1 IVF, constant-rate video only |
 
-`video_export_frame(x,rgba)` and `video_export_yuv(x,planes)` return 1
-after consuming the input. `video_export_frames(x)` counts accepted pictures
-and `video_export_packets(x)` counts encoded pictures. High can retain input
-for future prediction. Set a CPU worker ceiling with
+`video_export_frame(x,rgba)`, `video_export_yuv(x,planes)`,
+`video_export_yuv10(x,planes)` and
+`video_export_surface(x,handle,bytes)` return 1 after consuming the input.
+Check the [input capabilities and surface type](encoder.md#choose-a-backend)
+before submitting a device handle. `video_export_frames(x)` counts accepted
+pictures and `video_export_packets(x)` counts encoded pictures. An encoder
+can delay packets for future prediction. Set a CPU worker ceiling with
 `video_export_threads(x,limit)` before submission. Change the bitrate target
 with `video_export_bitrate(x,bps)` between pictures or after flushing the
-queue. `video_export_qp(x)` reports the next input quantizer.
+queue. `video_export_qp(x)` reports the next input quantizer or `-1` when
+the driver controls the bitrate.
 
 Call `video_export_close(x)` exactly once to drain and publish, or
 `video_export_abort(x)` to discard. Both free the session. A failed
@@ -172,15 +206,18 @@ video-only MP4 owns its movie and closes it itself.
 Use [mux.flex](mux.flex) with pre-encoded access units. Create an output
 with `video_mux_create(codec,w,h,rate,scale,frames,config,len)` using
 `VIDEO_AVC` or `VIDEO_HEVC` and a compatible avcC or hvcC record with
-four-byte NAL lengths. Before choosing a sink, call
+four-byte NAL lengths. For `VIDEO_AV1`, pass an av1C record including
+a size-delimited sequence header. Before choosing a sink, call
 `video_mux_reorder(m,lead)` for reordered AVC and
 `video_mux_aac(m,asc,len,bps,delay,samples)` for optional sound.
 The native High encoder needs one frame of lead when B pictures are on.
 
 Choose the corresponding `video_mux_file`, `video_mux_stream` or
 `video_mux_connect` sink. Submit `video_mux_video(m,p,n,key,pts)` in
-decode order with presentation indices in frames and mark only IDRs
-as keys. Feed raw AAC access units through `video_mux_audio(m,p,n,duration)`.
+decode order with presentation indices in frames. Mark only IDRs or shown
+AV1 keyframes as keys. Each AV1 sample contains one complete frame OBU,
+preceded on keys by the matching sequence OBU. Omit temporal delimiters.
+Feed raw AAC access units through `video_mux_audio(m,p,n,duration)`.
 Each duration is 1,024 samples apart from the final valid tail. Include
 the initial priming packet. The muxer offsets composition timestamps
 by the lead and writes normal-speed edits for video and priming.

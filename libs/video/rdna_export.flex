@@ -1,103 +1,67 @@
-// Optional device adapter for the ordinary video_export_* session.
-// The caller owns HSA. For queued input, reserve a separate HSA queue and
-// a system thread with its own TLS before handing off to the worker.
-// Closing or aborting the export releases the adapter before the encoder.
+// gfx1201 compute encoder. The caller owns HSA. The generic queue sees
+// opaque handles, while this backend owns all address arithmetic and copies.
 import "export.flex";
 import "rdna_encode.flex";
+import "hsa_surface.flex";
 
-fn vre_drop(d,a,b,c,e,f) {
-    hsa_free(load64(d+24));video_rdna_encoder_close(load64(d+16));
-    syscall(11,d,64,0,0,0,0);return 0;
+// 0 GPU encoder, 8 packet assembler, 16 mapped RGBA staging, 24 frame
+// bytes, 32 recording slots. Only the producer accesses the slot pool.
+fn vre_close(d) {
+    vhs_release(d+24);hsa_free(load64(d+16));
+    video_rdna_encoder_close(load64(d));video_h264_close(load64(d+8));
+    syscall(11,d,40,0,0,0,0);return 0;
 }
-fn vre_prepare(d,a,b,c,e,f) {
-    if !load64(d+48) || !load64(d+56) {return 0;}
-    let g=load64(d+16);
-    if !load64(d+24) {
-        store64(d+24,hsa_alloc_host(load64(d+32)));
-        if !load64(d+24) {return 0;}
-    }
+fn vre_open(s,dir) {
+    let d=alloc(40);if d<=0 {return 0;}
+    let w=video_encoder_width(s);let h=video_encoder_height(s);
+    let e=video_h264_open(w,h,video_encoder_rate(s),video_encoder_scale(s),
+                         video_encoder_interval(s),video_encoder_qp(s));
+    store64(d+8,e);store64(d+24,w*h*4);
+    if !e || !video_h264_set_threads(e,1) {return vre_close(d);}
+    store64(d,vge_open(dir,e,1));
+    if !load64(d) || !venc_bind_native(s,"rdna",d,video_h264_config(e),video_h264_config_size(e),
+                                      0,VIDEO_SURFACE_HSA_RGBA8) {return vre_close(d);}
+    return 1;
+}
+fn vre_staging(d) {
+    if !load64(d+16) {store64(d+16,hsa_alloc_host(load64(d+24)));}
+    return load64(d+16);
+}
+fn vre_prepare(s,d) {
+    if !video_encoder_worker(s,ffi_symbol(hsa_library,"pthread_create"),
+                             ffi_symbol(hsa_library,"pthread_join")) || !vre_staging(d) {return 0;}
+    let g=load64(d);
     if !load64(g+336) {store64(g+336,vq_open());}
     return load64(g+336)!=0;
 }
-fn vre_host(d,p,planar,x,b,c) {
-    let g=load64(d+16);
-    if !planar {
-        let n=load64(d+32);let staging=load64(d+24);
-        if !staging {
-            staging=hsa_alloc_host(n);if !staging {return 0;}
-            store64(d+24,staging);
+fn vre_driver(s,op,p,kind,i,qp) {
+    if op==VIDEO_ENC_CAPS {
+        if kind!=VIDEO_AVC || !hsa_is_open || p<=0 || !load8(p) ||
+           bytes_common_prefix(hsa_device_name(),"gfx1201",8)!=8 {return 0;}
+        return VIDEO_CAP_RGBA|VIDEO_CAP_YUV|VIDEO_CAP_SURFACE|VIDEO_CAP_TARGET|VIDEO_CAP_ASYNC;
+    }
+    if op==VIDEO_ENC_OPEN {return vre_open(s,p);}
+    let d=video_encoder_context(s);
+    if op==VIDEO_ENC_SUBMIT {
+        if kind==VIDEO_INPUT_RGBA {
+            let staging=vre_staging(d);if !staging {return 0;}
+            bytes_copy(staging,p,load64(d+24));p=staging;
         }
-        bytes_copy(staging,p,n);p=staging;
+        return video_h264_qp(load64(d+8),qp) && vge_begin(load64(d),p,kind!=VIDEO_INPUT_YUV);
     }
-    if !vge_begin(g,p,planar!=1) {return 0;}
-    // The worker still owns the mux and the input slot. Encode live PCM
-    // or advance WAV audio here, before waiting for the picture. The WAV
-    // sync in ve_send becomes a no-op at the same absolute boundary.
-    let ok=1;
-    if load64(x+8448) {
-        if load64(x+32) {ok=video_pcm_sync(load64(x+24),load64(x+64)+1);}
-        else {ok=ve_queued_pcm(x);}
+    if op==VIDEO_ENC_RECEIVE {
+        let packet=vge_finish(load64(d),1);let e=load64(d+8);
+        return video_encoder_packet(s,packet,video_h264_size(e),video_h264_is_key(e),p);
     }
-    return vge_finish(g,ok);
-}
-fn video_export_rdna(x,dir) {
-    if x<=0 || load64(x+8448) || load64(x+16)!=VIDEO_AVC || load64(x+56) || load64(x+120) ||
-       load64(x+72) || load64(x+80) {return 0;}
-    let d=alloc(64);if d<=0 {return 0;}
-    let v=vm_video(load64(x+8));
-    store64(d,native_callback(vre_drop));store64(d+8,native_callback(vre_host));
-    store64(d+16,vge_open(dir,load64(x),1));
-    if !load64(d) || !load64(d+8) || !load64(d+16) {return vre_drop(d,0,0,0,0,0);}
-    store64(d+32,load64(v+112)*load64(v+120)*4);
-    store64(d+40,native_callback(vre_prepare));
-    store64(d+48,ffi_symbol(hsa_library,"pthread_create"));
-    store64(d+56,ffi_symbol(hsa_library,"pthread_join"));
-    video_h264_set_threads(load64(x),1);
-    store64(x+120,d);return 1;
-}
-// Fast path from a renderer. The device address is borrowed for this call.
-fn video_export_surface(x,p,bytes) {
-    if x<=0 || load64(x+8448) || !ve_begin(x,p) {return 0;}
-    let d=load64(x+120);if !d {return 0;}
-    return ve_baseline(x,load64(x),video_rdna_encoder_surface(load64(d+16),p,bytes));
-}
-fn vre_free_slots(p,a,b,c,d,e) {return hsa_free(p);}
-// A slot stays producer-owned until the next successful submission.
-// Merely obtaining it neither publishes a picture nor advances the clock.
-fn vre_target(a,wait) {
-    if video_async_failed(a) {return -1;}
-    let size=load64(a+16)*load64(a+24)*4;
-    if !load64(a+96) || !hsa_is_open || hsa_pending_sync {return vid_async_poison(a);}
-    let ready=vid_async_reserve(a,wait);if ready!=1 {return ready;}
-    let cap=load64(a+8);let i=video_async_accepted(a);let slots=load64(a+104);
-    if !slots {
-        let drop=native_callback(vre_free_slots);if !drop {return vid_async_poison(a);}
-        slots=hsa_alloc_gpu(size*cap);if !slots {return vid_async_poison(a);}
-        store64(a+104,slots);store64(a+112,drop);
+    if op==VIDEO_ENC_QUEUE {return vre_prepare(s,d);}
+    if op==VIDEO_ENC_UNQUEUE {
+        return vhs_release(d+24);
     }
-    return slots+size*(i%cap);
+    if op==VIDEO_ENC_SURFACE {return vhs_surface(d+24,p,kind,i,qp);}
+    if op==VIDEO_ENC_TARGET {return vhs_target(d+24,p,kind);}
+    if op==VIDEO_ENC_CLOSE {return vre_close(d);}
+    return op==VIDEO_ENC_FINISH;
 }
-// Render RGBA8 directly into this device address, then submit that same
-// address with video_async_surface. Zero means unavailable. Distinguish
-// worker failure from backpressure with video_async_failed.
-fn video_async_target(a) {
-    let p=vre_target(a,0);if p<=0 {return 0;}return p;
-}
-fn video_async_target_wait(a) {
-    let p=vre_target(a,1);if p<=0 {return 0;}return p;
-}
-fn vre_queue_surface(a,p,bytes,wait) {
-    if video_async_failed(a) {return -1;}
-    let size=load64(a+16)*load64(a+24)*4;
-    if p<=0 || (p&3) || bytes<size {return vid_async_poison(a);}
-    let dst=vre_target(a,wait);if dst<=0 {return dst;}
-    if p!=dst {
-        // Other slots may be in use. Never copy a stale or partial slot.
-        let slots=load64(a+104);
-        if (p>slots-size && p<slots+size*load64(a+8)) ||
-           hsa_call("hsa_memory_copy",dst,p,size,0,0,0) {return vid_async_poison(a);}
-    }
-    return vid_async_commit(a,video_async_accepted(a),2);
-}
-fn video_async_surface(a,p,bytes) {return vre_queue_surface(a,p,bytes,0);}
-fn video_async_surface_wait(a,p,bytes) {return vre_queue_surface(a,p,bytes,1);}
+fn video_encoder_rdna() {return native_callback(vre_driver);}
+
+fn video_export_rdna(x,dir) {return ve_attach_baseline(x,video_encoder_rdna(),dir);}

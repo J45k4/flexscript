@@ -1,6 +1,9 @@
 #!/bin/bash
 # Default is the native end-to-end pass. Set INTEROP=1 for Python OpenEXR,
 # BLENDER=1 for independent asset decoders and FULL=1 for all library suites.
+# NETWORK=1 exercises remote play over loopback. Optionally set CHROMIUM
+# to a browser executable and REMOTE_ENCODER to cpu, rdna (default) or vcn.
+# VCN=1 checks device-resident HDR10 against a host-input VCN recording.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 b=build/orbit
@@ -45,6 +48,12 @@ done
 tests/orbit/motion.sh "$d"
 # Same recording, same instant, both physical presentation modes.
 flight="$d/take.fxrp"
+"$FLEXSCRIPT" scripts/flexvideo-static.flex -o "$d/finish"
+vcn=(--encoder vcn)
+if [[ ${VCN:-0} == 1 ]]; then
+    "$FLEXSCRIPT" scripts/flexvideo.flex -o "$d/hardware"
+    if [[ -n ${VCN_DEVICE:-} ]]; then vcn+=(--device "$VCN_DEVICE"); fi
+fi
 "$b/game" --replay --ticks 120 --record "$flight" --capture "$d/end.png"
 "$b/game" --playback "$flight" --ticks 36 --capture "$d/replayed.png"
 cmp "$d/end.png" "$d/replayed.png"
@@ -56,6 +65,21 @@ for mode in raster path; do
     "$b/game" --replay --ticks 120 --frames 1 --clean "${game[@]}" "${settings[@]}" --capture "$d/game.png"
     "$app" --flight "$flight" --time 1000 "${film[@]}" "${settings[@]}" --capture "$d/film.png"
     cmp "$d/game.png" "$d/film.png"
+    # A recoverable linear negative must preserve exactly the same samples
+    # as a direct, device-converted HDR10 master, before any title fades.
+    linear=(--flight "$flight" --start 23 --frames 3 --fps 24 "${film[@]}" "${settings[@]}")
+    "$app" "${linear[@]}" --codec hevc10 --capture "$d/live-hdr.mp4"
+    "$app" "${linear[@]}" --raw-scene |
+        "$d/finish" encode --width 592 --height 306 --frames 3 --codec hevc10 --qp 19 \
+            --input scene-rgba64le --output "$d/recovered-hdr.mp4"
+    cmp "$d/live-hdr.mp4" "$d/recovered-hdr.mp4"
+    if [[ ${VCN:-0} == 1 ]]; then
+        "$app" "${linear[@]}" "${vcn[@]}" --codec hevc10 --async 2 --capture "$d/surface-hdr.mp4"
+        "$app" "${linear[@]}" --raw-scene |
+            "$d/hardware" encode "${vcn[@]}" --width 592 --height 306 --frames 3 --codec hevc10 --qp 19 \
+                --input scene-rgba64le --output "$d/host-hdr.mp4"
+        cmp "$d/surface-hdr.mp4" "$d/host-hdr.mp4"
+    fi
 done
 for rig in wing orbit; do
     "$app" --flight "$flight" --time 1450 --rig "$rig" --shutter 180 "${settings[@]}" --capture "$d/$rig.png"
@@ -66,14 +90,59 @@ export SDL_VIDEO_DRIVER=dummy SDL_VIDEODRIVER=dummy
 "$d/present" dummy
 # The operator can fly with instruments while a private GPU queue records
 # the scene underneath. Verify both the clean movie and displayed HUD.
-record=(--playback "$flight" --ticks 2 --width 592 --height 306 --frames 12 --rdna-encode --async 3)
-"$b/game" "${record[@]}" --clean --capture "$d/camera.mp4"
+record=(--playback "$flight" --ticks 2 --width 592 --height 306 --frames 12 --async 3)
+"$b/game" "${record[@]}" --rdna-encode --clean --capture "$d/camera.mp4"
+record+=(--encoder rdna)
 "$b/game" "${record[@]}" --window --capture-clean --capture "$d/window.mp4"
 cmp "$d/camera.mp4" "$d/window.mp4"
 "$b/game" "${record[@]}" --capture-clean --raw --capture "$d/preview.mp4" > "$d/hud.rgba"
 cmp "$d/camera.mp4" "$d/preview.mp4"
 "$b/game" "${record[@]}" --raw --capture "$d/instruments.mp4" | cmp - "$d/hud.rgba"
 if cmp -s "$d/camera.mp4" "$d/instruments.mp4"; then exit 1; fi
+# The engine and the first gate sound follow the same 168 simulation
+# ticks across two picture rates, encoders and queue depths. AAC priming
+# and trimming also have to survive an instant-replay snapshot.
+sound=(--width 592 --height 306 --quality 0 --sound --clean --audio-bitrate 160000)
+"$b/game" "${sound[@]}" --replay --ticks 7 --frames 24 --encoder rdna --async 3 \
+    --capture "$d/sound.mp4" --keyint 4 --instant-replay "$d/last.mp4" --replay-frames 8
+"$b/game" "${sound[@]}" --playback "$flight" --ticks 14 --frames 12 --codec av1 --async 0 \
+    --capture "$d/voice.mp4"
+"$d/finish" pcm "$d/sound.mp4" > "$d/flight.pcm"
+[[ $(wc -c < "$d/flight.pcm") == $((168*400*4)) ]]
+if cmp -s -n $((168*400*4)) /dev/zero "$d/flight.pcm"; then exit 1; fi
+"$d/finish" pcm "$d/voice.mp4" | cmp - "$d/flight.pcm"
+"$d/finish" pcm "$d/last.mp4" > "$d/last.pcm"
+tail -c $((8*7*400*4)) "$d/flight.pcm" | cmp - "$d/last.pcm"
+if "$b/game" "${sound[@]}" --replay --audio missing.wav --capture "$d/sound.mp4" 2>"$d/mixed.err"; then exit 1; fi
+grep -q 'cannot be combined' "$d/mixed.err"
+"$d/finish" pcm "$d/sound.mp4" | cmp - "$d/flight.pcm"
+echo "Live stereo AAC matched flight playback and replay across two recording rates."
+# A 10-bit recording must leave the SDR display alone, including the HUD.
+# Check both renderers, also comparing the output before and after queueing.
+for mode in raster path; do
+    hdr=(--playback "$flight" --ticks 2 --width 592 --height 306 --frames 3 --samples 2 --depth 1)
+    if [[ $mode == path ]]; then hdr+=(--path); fi
+    "$b/game" "${hdr[@]}" --raw > "$d/monitor.rgba"
+    hdr+=(--codec hevc10)
+    for driver in cpu vcn; do
+        if [[ $driver == vcn ]]; then
+            if [[ ${VCN:-0} != 1 ]]; then continue; fi
+            hdr+=("${vcn[@]}")
+        fi
+        "$b/game" "${hdr[@]}" --clean --async 0 --capture "$d/clean.mp4"
+        "$b/game" "${hdr[@]}" --async 2 --capture-clean --raw --capture "$d/preview.mp4" | cmp - "$d/monitor.rgba"
+        cmp "$d/clean.mp4" "$d/preview.mp4"
+        "$b/game" "${hdr[@]}" --async 2 --raw --capture "$d/instruments.mp4" | cmp - "$d/monitor.rgba"
+        if cmp -s "$d/clean.mp4" "$d/instruments.mp4"; then exit 1; fi
+    done
+done
+tests/orbit/director.sh "$b"
+if [[ ${NETWORK:-0} == 1 ]]; then
+    remote=(--encoder "${REMOTE_ENCODER:-rdna}")
+    if [[ -n ${CHROMIUM:-} ]]; then remote+=(--browser "$CHROMIUM" --course); fi
+    python3 tests/orbit/remote.py "$b" "${remote[@]}"
+    python3 tests/orbit/remote.py "$b" "${remote[@]}" --sound --fps 47
+fi
 if [[ ${WAYLAND_TEST:-0} == 1 ]]; then python3 tests/orbit/wayland.py "$d/present"; fi
 # A saved timeline must reproduce the film and all of its linear passes.
 shot=(--time 1700 --width 920 --height 574 --grid 48 --samples 3 --compress-exr)

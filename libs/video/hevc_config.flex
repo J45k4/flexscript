@@ -74,7 +74,10 @@ fn hevc_vui(b,last) {
     if hevc_bit(b) {hevc_bit(b);}
     if hevc_bit(b) {
         hevc_bits(b,3);store64(b+208,hevc_bit(b));
-        if hevc_bit(b) {hevc_bits(b,16);store64(b+216,hevc_bits(b,8));}
+        if hevc_bit(b) {
+            store64(b+1000,hevc_bits(b,8));store64(b+1008,hevc_bits(b,8));
+            store64(b+216,hevc_bits(b,8));
+        }
     }
     if hevc_bit(b) {hevc_ue(b);hevc_ue(b);}
     hevc_bit(b);if hevc_bit(b) {return 0;}hevc_bit(b);
@@ -126,7 +129,7 @@ fn hevc_sps(b) {
     }
     if hevc_bit(b) {return 0;} // long-term references
     store64(b+136,hevc_bit(b));store64(b+144,hevc_bit(b));
-    store64(b+216,2); // unspecified matrix
+    store64(b+216,2);store64(b+1000,2);store64(b+1008,2); // unspecified colour
     if hevc_bit(b) && !hevc_vui(b,last) {return 0;}
     return !hevc_bit(b) && hevc_trailing(b);
 }

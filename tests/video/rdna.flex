@@ -118,6 +118,7 @@ fn vg_linear_mov(dir,path) {
     h_assert(!video_rdna_create(r,dir,2,0,buf,8*n-1),"undersize refused");
     h_assert(!video_rdna_create(r,dir,2,0,buf+1,8*n),"unaligned refused");
     h_assert(!video_rdna_create(r,dir,2,VIDEO_DECODE_RDNA,0,0),"no RDNA MOV decoder");
+    h_assert(!video_rdna_create(r,dir,2,VIDEO_DECODE_VCN,0,0),"no VCN MOV decoder");
     h_assert(!video_rdna_open(r,dir,7) && !video_rdna_open(r,"/no/such/kernels",2),"open errors");
     let g=video_rdna_create(r,dir,VIDEO_RDNA_LINEAR,VIDEO_DECODE_AUTO,buf+8,8*n);
     h_assert(g && !video_rdna_texture(g) && video_rdna_index(g)== -1,"unpublished");
@@ -166,10 +167,11 @@ fn vg_cached(g,r,i) {
 }
 fn vg_frame(g,r,ref,i,dst,n) {
     let cached=vg_cached(g,r,i);let stage=load64(g+24);
+    if video_codec(r)==VIDEO_AV1 && video_rdna_accelerated(g) {cached=1;}
     if cached {store64(stage,0x732f96d833a96081);}
     let tex=video_rdna_next(g);let p=video_read_frame(ref);
     h_assert(tex && p && video_rdna_texture(g)==tex,"decode pair");
-    if cached {h_assert(load64(stage)==0x732f96d833a96081,"reordered frame re-uploaded");}
+    if cached {h_assert(load64(stage)==0x732f96d833a96081,"device frame re-uploaded");}
     h_assert(video_rdna_index(g)==i && video_rdna_pts(g)==video_frame_pts(r,i),"display order");
     if vid_planar(r) {h_assert(!video_pixels(r) && !load64(r+136),"no CPU RGBA");}
     vg_compare(p,vg_download(dst,tex,n),n,i);return tex;
@@ -209,7 +211,10 @@ fn vg_mixed(g,r,ref,dst,n,dir) {
     let i=0;let swapped=0;
     while i<vid_min(24,video_frames(r)) {
         if i%3 {
-            if !swapped && vg_cached(g,r,i) {
+            if !swapped && video_codec(r)==VIDEO_AV1 && i==2 {
+                video_rdna_close(g);g=video_rdna_create(r,dir,1,VIDEO_DECODE_VCN,0,0);
+                h_assert(g && video_rdna_accelerated(g),"reopen VCN mid-GOP");swapped=1;
+            }else if !swapped && vg_cached(g,r,i) {
                 // A fresh cache cannot own the prior handle's surfaces.
                 // The shared CPU queue must remain valid across teardown.
                 video_rdna_close(g);g=video_rdna_create(r,dir,1,1,0,0);
@@ -224,14 +229,17 @@ fn vg_mixed(g,r,ref,dst,n,dir) {
     }
     return g;
 }
-fn vg_linear_planar(dir,partial,r,ref) {
+fn vg_linear_planar(dir,partial,r,ref,vcn) {
     let n=video_width(r)*video_height(r);let dst=hsa_alloc_host(8*n);
     let table=vg_table();let wide=video_depth(r)==10;
+    let hdr=video_is_hdr10(r);
+    if hdr {table=h_take(VH_INVERSE_BYTES);vh_inverse_table(table);}
     let rgb=0;if !wide {rgb=h_take(4*n);}
     h_assert(dst && video_seek(r,0) && video_seek(ref,0),"linear restart");
     let buf=vg_guarded(dst,n);
-    let g=video_rdna_create(r,dir,VIDEO_RDNA_LINEAR,VIDEO_DECODE_AUTO,buf+8,8*n);
-    h_assert(g && video_rdna_accelerated(g)==(n>=65536),"automatic decode selection");
+    let mode=VIDEO_DECODE_AUTO;if vcn {mode=VIDEO_DECODE_VCN;}
+    let g=video_rdna_create(r,dir,VIDEO_RDNA_LINEAR,mode,buf+8,8*n);
+    h_assert(g && video_rdna_accelerated(g)==(vcn || (n>=65536 && video_codec(r)!=VIDEO_AV1)),"linear decode selection");
     let i=0;
     while i<vid_min(5,video_frames(r)) {
         let tex=video_rdna_next(g);let src=video_read_yuv(ref);
@@ -240,13 +248,20 @@ fn vg_linear_planar(dir,partial,r,ref) {
         let j=0;
         while j<n {
             let expected=0;
-            if wide {expected=vg_ten(table,ref,src,j);}
+            if hdr {
+                let width=video_width(r);let c=n+(j/width/2)*(width/2)+(j%width)/2;
+                expected=vh_linear_pixel(table,hevc_get16(src+2*j),hevc_get16(src+2*c),hevc_get16(src+2*c+n/2));
+            }else if wide {expected=vg_ten(table,ref,src,j);}
             else {expected=vg_linear(table,rgb+4*j);}
             h_assert(load64(dst+8*j)==expected,"linear decoded texture");j=j+1;
         }
         i=i+1;
     }
     video_rdna_close(g);vg_bounds(dst,buf,n);
+    if vcn && i<video_frames(r) {
+        let a=video_read_yuv(r);let b=video_read_yuv(ref);
+        h_assert(a && b,"CPU resume after device close");vg_compare(b,a,video_yuv_bytes(r),i);
+    }
     if partial {
         h_assert(!video_rdna_create(r,partial,1,VIDEO_DECODE_RDNA,0,0),"missing decoder kernel");
         g=video_rdna_open(r,partial,VIDEO_RDNA_RGBA8);
@@ -256,11 +271,16 @@ fn vg_linear_planar(dir,partial,r,ref) {
     }
     hsa_free(dst);return 0;
 }
-fn vg_movie(dir,path,partial) {
+fn vg_movie(dir,path,partial,vcn) {
     let r=video_open(path);let ref=video_open(path);h_assert(r && ref,"movie");
     let mode=VIDEO_DECODE_CPU;if vid_planar(r) {mode=VIDEO_DECODE_RDNA;}
+    if video_codec(r)==VIDEO_AV1 {
+        h_assert(!video_rdna_create(r,dir,VIDEO_RDNA_RGBA8,VIDEO_DECODE_RDNA,0,0),"no RDNA compute AV1 decoder");
+        mode=VIDEO_DECODE_CPU;
+    }
+    if vcn {mode=VIDEO_DECODE_VCN;}
     let g=video_rdna_create(r,dir,VIDEO_RDNA_RGBA8,mode,0,0);
-    h_assert(g && video_rdna_accelerated(g)==mode,"forced decode selection");
+    h_assert(g && video_rdna_accelerated(g)==(mode!=0),"forced decode selection");
     let n=video_rdna_bytes(g);let dst=hsa_alloc_host(n);let frames=video_frames(r);
     let w=scene_new(1,1,1);let mat=scene_material(w,1,0,0,0);
     let i=0;let addr=0;
@@ -289,14 +309,14 @@ fn vg_movie(dir,path,partial) {
     h_assert(video_rdna_seek(g,0) && video_rdna_next(g)==addr,"error recovery");
     if mode && n<=4194304 {g=vg_mixed(g,r,ref,dst,n,dir);}
     h_print(1,h_cat3(path,"  matched frames=",h_int(frames)));
-    h_print(1,h_cat3("  RDNA decode=",h_int(mode),"\n"));
+    h_print(1,h_cat3("  decode mode=",h_int(mode),"\n"));
     scene_drop(w);video_rdna_close(g);hsa_free(dst);
-    if mode {vg_linear_planar(dir,partial,r,ref);}
+    if vid_planar(r) {vg_linear_planar(dir,partial,r,ref,vcn);}
     h_assert(hsa_is_open && !hsa_pending_sync && video_seek(r,0) && video_next(r),"borrowed session and reader");
     video_close(r);video_close(ref);return 0;
 }
 fn main(argc,argv) {
-    h_assert(argc>=3,"rdna VIDEO_KERNELS TEMP_MOV [--partial KERNELS] [MOVIE ...]");
+    h_assert(argc>=3,"rdna VIDEO_KERNELS TEMP_MOV [--partial KERNELS | --vcn] [MOVIE ...]");
     let dir=load64(argv+8);let path=load64(argv+16);
     vg_make_mov(path,VIDEO_QTRLE);
     let r=video_open(path);
@@ -304,13 +324,14 @@ fn main(argc,argv) {
     if !hsa_open() {h_die(hsa_error());}
     h_print(1,h_cat3("Video textures on ",hsa_device_name(),"\n"));
     vg_color(dir);
-    vg_linear_mov(dir,path);vg_movie(dir,path,0);
-    vg_make_mov(path,VIDEO_RPZA);vg_linear_mov(dir,path);vg_movie(dir,path,0);
-    let i=3;let partial=0;
+    vg_linear_mov(dir,path);vg_movie(dir,path,0,0);
+    vg_make_mov(path,VIDEO_RPZA);vg_linear_mov(dir,path);vg_movie(dir,path,0,0);
+    let i=3;let partial=0;let vcn=0;
     if argc>=5 && h_equal(load64(argv+24),"--partial") {partial=load64(argv+32);i=5;}
+    else if argc>=4 && h_equal(load64(argv+24),"--vcn") {vcn=1;i=4;}
     while i<argc {
         let file=load64(argv+8*i);let mark=h_mark();
-        vg_movie(dir,file,partial);h_reset(mark);i=i+1;
+        vg_movie(dir,file,partial,vcn);h_reset(mark);i=i+1;
     }
     return hsa_close();
 }

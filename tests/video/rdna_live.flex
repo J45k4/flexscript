@@ -8,6 +8,7 @@ fn ql_make(path,name) {
     let codec=VIDEO_AVC;let b=0;
     if h_equal(name,"high") {codec=VIDEO_HIGH;b=4;}
     if h_equal(name,"hevc") {codec=VIDEO_HEVC;}
+    if h_equal(name,"av1") {codec=VIDEO_AV1;}
     let x=video_export_create(codec,322,210,30000,1001,11,23,24,b);
     let samples=video_samples_at(23,30000,1001,48000);
     h_assert(x && video_export_audio(x,48000,2,192000,samples) &&
@@ -34,16 +35,27 @@ fn ql_verify(dir,path,linear,mode) {
     h_assert(s && r && a && hsa_open(),"live input");
     let format=1+linear;let bytes=video_width(r)*video_height(r)*format*4;
     let host=hsa_alloc_host(bytes);let tex=hsa_alloc_gpu(bytes);
+    if mode==VIDEO_DECODE_VCN {
+        let fresh=video_rdna_live_create(s,dir,format,mode,0,0);
+        h_assert(fresh && !video_rdna_live_open(s,dir,format) && video_live_next(s)== -1,
+                 "VCN owns live picture history");
+        video_rdna_close(fresh);
+    }
     let g=video_rdna_live_create(s,dir,format,mode,tex,bytes);
     h_assert(g && tex && host && !video_rdna_texture(g) && !video_rdna_eof(g) &&
              !video_rdna_seek(g,0) && !video_rdna_next(g) &&
              video_rdna_accelerated(g)==(mode!=VIDEO_DECODE_CPU),"live texture setup");
+    if mode==VIDEO_DECODE_VCN {store64(load64(g+24),0x6ab115070cde5aab);}
     let scene=scene_new(1,1,1);let mat=scene_material(scene,sc_rgb(4096,4096,4096),0,1000,1);
     let lut=h_take(2048);let j=0;
     while j<256 {store64(lut+8*j,comp_srgb8_linear(j));j=j+1;}
     let frame=0;let samples=0;let event=video_rdna_live_next(g);
     while event>0 {
         if event==VIDEO_LIVE_PICTURE {
+            if mode==VIDEO_DECODE_VCN {
+                h_assert(load64(load64(g+24))==0x6ab115070cde5aab && video_live_next(s)== -1,
+                         "VCN live direct surface and exclusive reader");
+            }
             h_assert(video_rdna_index(g)==frame && video_live_pts(s)==1001*frame &&
                      video_rdna_pts(g)==video_live_pts(s) && video_rdna_texture(g)==tex &&
                      !video_live_data(s) && !video_live_bytes(s) && !video_live_rgba(s) &&
@@ -78,9 +90,22 @@ fn ql_verify(dir,path,linear,mode) {
     video_audio_close(a);video_close(r);h_print(1,"Live texture and PCM match file playback\n");
     return hsa_close();
 }
+fn ql_early(dir) {
+    let s=video_live_open(0,0);h_assert(s && hsa_open(),"live early-close input");
+    let g=video_rdna_live_create(s,dir,VIDEO_RDNA_RGBA8,VIDEO_DECODE_VCN,0,0);
+    h_assert(g,"live early-close session");
+    let event=video_rdna_live_next(g);
+    while event==VIDEO_LIVE_SOUND {event=video_rdna_live_next(g);}
+    h_assert(event==VIDEO_LIVE_PICTURE,"live first picture");
+    video_rdna_close(g);
+    h_assert(video_live_next(s)== -1 && !video_live_data(s) && !video_rdna_live_open(s,dir,1),
+             "no forward reference recovery after early VCN teardown");
+    video_live_close(s);return hsa_close();
+}
 fn main(argc,argv) {
     h_environment(argc,argv);
-    h_assert(argc==4 || argc==5,"rdna_live make PATH CODEC or rdna_live DIR PATH LINEAR MODE");
+    if argc==3 && h_equal(load64(argv+8),"early") {return ql_early(load64(argv+16));}
+    h_assert(argc==4 || argc==5,"rdna_live make PATH CODEC, early DIR or DIR PATH LINEAR MODE");
     let cmd=load64(argv+8);let path=load64(argv+16);let arg=load64(argv+24);
     if h_equal(cmd,"make") {return ql_make(path,arg);}
     h_assert(argc==5,"expected device mode");

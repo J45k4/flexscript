@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070b11">
+  <title>Periapsis · Orbit flight trial</title>
+  <link rel="stylesheet" href="/remote.css">
+  <script defer src="/remote.js"></script>
+</head>
+<body>
+  <main id="deck">
+    <header>
+      <h1>
+        <svg viewBox="0 0 42 32" aria-hidden="true">
+          <circle cx="21" cy="16" r="13"></circle>
+          <ellipse cx="21" cy="16" rx="22" ry="5" transform="rotate(-32 21 16)"></ellipse>
+          <circle cx="32" cy="5" r="2" fill="currentColor"></circle>
+        </svg>
+        Periapsis
+      </h1>
+      <span class="subtitle">Orbital flight trial</span>
+      <output id="link">Offline</output>
+      <button id="sound" aria-label="Flight sound" aria-pressed="false" title="Enable sound (M)" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 9H7L12 5V19L7 15H3Z"/>
+          <path class="muted" d="M16 9L22 15M22 9L16 15"/>
+          <path class="audible" d="M15 8Q19 12 15 16M18 5Q25 12 18 19"/>
+        </svg>
+      </button>
+      <button id="full" aria-label="Toggle fullscreen" title="Toggle fullscreen" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15"/></svg>
+      </button>
+      <button id="leave" aria-label="Disconnect" title="Disconnect" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2V12M6 5A9 9 0 1 0 18 5"/></svg>
+      </button>
+    </header>
+    <section id="screen" aria-label="Flight video">
+      <video id="media" muted autoplay playsinline disablepictureinpicture disableremoteplayback hidden></video>
+      <canvas id="surface" hidden></canvas>
+      <div id="hud" hidden>
+        <div class="readouts">
+          <div><small>Flight time</small><span id="time">00:00.00</span></div>
+          <div><small>Gates <span id="score">0 / 8</span></small><div id="gates"></div></div>
+          <div><small>Velocity</small><span id="speed">3.55</span> <small>m/s</small></div>
+        </div>
+        <svg id="aim" viewBox="0 0 28 16" hidden aria-hidden="true"><path d="M2 3L14 12L26 3"/></svg>
+        <div id="prompt">
+          <strong id="message">Fly through all eight gates</strong>
+          <button id="launch">Launch</button>
+        </div>
+      </div>
+    </section>
+    <section id="controls" aria-label="Flight controls" hidden>
+      <div class="touch" id="stick" role="group" aria-label="Drag to steer"><span id="thumb"></span></div>
+      <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Steer <kbd>Space</kbd> Boost</div>
+      <button id="camera" title="Change camera (V)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span id="view">Chase</span><kbd>V</kbd>
+      </button>
+      <button id="retry" title="Restart the trial (R)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10A8.5 8.5 0 1 1 5 17M4 3V10H11"/></svg>
+        Restart <kbd>R</kbd>
+      </button>
+      <button class="touch" id="boost">Boost</button>
+    </section>
+    <section id="pair" aria-label="Pair with Orbit">
+      <form id="pairing">
+        <p>Remote play</p>
+        <h2 id="notice" role="status">Pair with Orbit</h2>
+        <label id="keylabel">Enter the key after # in the host’s pairing link
+          <input id="key" type="password" maxlength="32" autocomplete="off" spellcheck="false"
+                 autocapitalize="off" pattern="[0-9a-fA-F]{32}" required>
+        </label>
+        <button id="join" type="submit">Connect</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

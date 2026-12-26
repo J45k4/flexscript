@@ -253,7 +253,15 @@ fn path__display(c,exposure,target) {
     return 0;
 }
 fn path_read(c,rgba) {
-    film_check(hsa_download(rgba,load64(c+72),load64(c+80)*load64(c+88)*(4<<load64(c+544))));return rgba;
+    film_check(hsa_download(rgba,load64(c+72),load64(c+80)*load64(c+88)*(4<<(load64(c+544)!=0))));return rgba;
+}
+// Optional 8-bit monitor from the same exposure. Reuse the resolved
+// highlight pyramid, sending only the display pass to filter scratch.
+fn path__monitor(c,rgba) {
+    let a=c+656;let n=load64(c+80)*load64(c+88);let p=load64(c+56);
+    store64(a+40,load64(a+40)&4294967295);
+    film_dispatch(load64(c+224),n,load64(c+48),p,a);
+    return !hsa_download(rgba,p,n*4);
 }
 fn path_render(c,w,width,height,samples,bounces,denoise,exposure,rgba) {
     h_assert(samples>0 && samples<=4096 && bounces>=0 && bounces<=32 && denoise>=0 && denoise<=5,"invalid path settings");

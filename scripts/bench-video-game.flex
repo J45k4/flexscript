@@ -39,8 +39,8 @@ fn main(argc,argv) {
     let frames=orb_arg(argc,argv,"--frames","3600");let quality=orb_arg(argc,argv,"--quality","1");
     let w=orb_arg(argc,argv,"--width","1920");let h=orb_arg(argc,argv,"--height","1080");
     let paced=!orb_flag(argc,argv,"--unpaced");let direct=!orb_flag(argc,argv,"--copy");
-    h_assert(vid_mp4_suffix(path) && orb_flag(argc,argv,"--rdna-encode") && orb_arg(argc,argv,"--async","3"),
-             "bench-video-game --capture FILE.mp4 --rdna-encode [--async N] [--copy] [--unpaced]");
+    h_assert(vid_mp4_suffix(path) && orb_device_requested(argc,argv) && orb_arg(argc,argv,"--async","3"),
+             "bench-video-game --capture FILE.mp4 --encoder rdna|vcn [--async N] [--copy] [--unpaced]");
     h_assert(w>=520 && h>=260 && w<=4096 && h<=4096 && !((w|h)&1) && frames>=1 && frames<=1000000 &&
              quality<=2,"invalid flight recording settings");
     if !hsa_open() {h_die(hsa_error());}
@@ -48,7 +48,7 @@ fn main(argc,argv) {
     h_assert(d && world,"renderer and world");
     let show=orbit_new(dir,quality,32);let s=pilot_create();
     let movie=orb_record_open(argc,argv,dir,path,w,h,60,1,0,1,1);
-    h_assert(movie,"recording options, files or kernels");
+    h_assert(movie && load64(movie+24),"device surface recording options, files or kernels");
     let a=load64(movie+8);let i=0;let laps=0;let busy=0;let late=0;let behind=0;
     let times=h_take(32*frames);let draw=times+frames*8;let submit=draw+frames*8;let total=submit+frames*8;
     let clock=h_take(16);let borrowed=0;let sched=h_take(288);let measured=vbg_sched(sched);
@@ -62,9 +62,12 @@ fn main(argc,argv) {
         pilot_scene_at(s,show,world,quality,s,t,t,laps%3);
         let scene=veb_now(clock);
         let dst=0;if direct {dst=orb_record_target(movie);}
-        let pixels=0;
-        if dst {
-            pixels=rdna_draw_into(d,world,w,h,dst,w*h*4);borrowed=borrowed+1;
+        let pixels=0;if dst {borrowed=borrowed+1;}
+        if orb_record_hdr(movie) {
+            if dst {pixels=rdna_draw_linear_into(d,world,w,h,0,dst,w*h*8);}
+            else {pixels=rdna_draw_linear_surface(d,world,w,h,0);}
+        }else if dst {
+            pixels=rdna_draw_into(d,world,w,h,dst,w*h*4);
         }else {pixels=rdna_draw_surface(d,world,w,h);}
         let rendered=veb_now(clock);
         if !pixels || !orb_record_picture(movie,pixels,1) || pilot_state(s)<0 {

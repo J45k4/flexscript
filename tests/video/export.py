@@ -162,6 +162,15 @@ for codec, profile in [("h264", "Constrained Baseline"), ("high", "High"), ("hev
 rgba = bytes(range(256))*16*5
 params = [app, "encode", "--width", 32, "--height", 32, "--fps", 25, "--frames", 5,
           "--codec", "high", "--output", movie, "--audio", wav]
+selection = [*params[1:-2], "--encoder", "cpu"]
+run(standalone, *selection, data=rgba)
+selected = movie.read_bytes()
+run(app, *selection, data=rgba)
+assert movie.read_bytes() == selected
+for tool, args in [(standalone, ["--encoder", "rdna"]), (app, ["--encoder", "absent"]),
+                   (app, ["--encoder", "cpu", "--rdna", "missing"])]:
+    failure(tool, *params[1:-2], *args, data=rgba)
+    assert movie.read_bytes() == selected
 for bits in (8, 16, 24, 32):
     wav.write_bytes(wave(bits, 1, 32000, 3001, extended=bits==32))
     run(*params, data=rgba)

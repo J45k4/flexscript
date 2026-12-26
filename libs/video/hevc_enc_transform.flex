@@ -41,7 +41,9 @@ fn hevce_pass(src,dst,n,shift,weights) {
     return 1;
 }
 fn hevce_scale(qp) {return (load8("X]cipx"+qp%6)-48)<<(qp/6);}
-// The inverse maps a level to round(level * scale / 2^(lg-1)).
+// The inverse maps a level to round(level * scale / 2^(lg-1)). The
+// bit-depth offset adds 6*(depth-8) to the component QP and depth-8 to
+// the inverse shift, cancelling exactly. Use the unoffset QP here.
 // Use a fixed-point reciprocal in the forward direction. A narrower
 // dead zone on DC preserves low-frequency brightness and colour changes.
 fn hevce_quant(p,q,lg,qp,intra,uniform) {
@@ -67,13 +69,14 @@ fn hevce_quant(p,q,lg,qp,intra,uniform) {
     }
     return count;
 }
-fn hevce_add_dc(dst,stride,n,dc) {
-    dc=((((dc+1)>>1)+32)>>6);
+fn hevce_add_dc(dst,stride,n,dc,depth) {
+    let shift=14-depth;let max=(1<<depth)-1;
+    dc=(((dc+1)>>1)+(1<<(shift-1)))>>shift;
     let y=0;
     while y<n {
         let x=0;
         while x<n {
-            hevc_put16(dst+2*x,hevc_clip(load8(dst+2*x)+dc,0,255));x=x+1;
+            hevc_put16(dst+2*x,hevc_clip(hevc_get16(dst+2*x)+dc,0,max));x=x+1;
         }
         dst=dst+stride;y=y+1;
     }
@@ -81,39 +84,45 @@ fn hevce_add_dc(dst,stride,n,dc) {
 }
 // Transform the difference against the predictor in the current picture.
 // Reconstruct immediately, before any subsequent intra prediction. A
-// constant difference has a single exact DCT coefficient of 128*delta.
+// constant difference has one exact DCT coefficient, 128*delta for Main
+// and 32*delta for Main 10. Only the first forward pass changes scale.
 fn hevce_transform(b,q,c,x,y,lg,intra) {
     let p=hevc_res_scratch(b);let weights=p+18432;
     let src=hevce_src(b,c,x,y);let dst=hevc_dst(b,c,x,y);
     let stride=2*hevc_stride(b,c);let n=1<<lg;
-    let delta=load8(src)-load8(dst);let diff=0;let z=p;let row=0;
+    let depth=hevc_depth(b);let max=(1<<depth)-1;
+    let delta=hevc_get16(src)-hevc_get16(dst);let same=(delta+1024)*0x0001000100010001;
+    let diff=0;let z=p;let row=0;
     while row<n {
         let col=0;let off=row*stride;
         while col<2*n {
-            let v=load8(src+off+col)-load8(dst+off+col);
-            diff=diff|(v^delta);store64(z,v);z=z+8;col=col+2;
+            let v=hevce_diff4(src+off+col,dst+off+col);
+            diff=diff|(v^same);
+            store64(z,(v&2047)-1024);store64(z+8,((v>>16)&2047)-1024);
+            store64(z+16,((v>>32)&2047)-1024);store64(z+24,(v>>48)-1024);
+            z=z+32;col=col+8;
         }
         row=row+1;
     }
     if !diff {
         if !delta {return 0;}
-        store64(p,128*delta);
+        store64(p,delta<<(15-depth));
     }else {
-        hevce_pass(p,p+8192,n,lg-1,weights);
+        hevce_pass(p,p+8192,n,lg+depth-9,weights);
         hevce_pass(p+8192,p,n,lg+6,weights);
     }
     let qp=load64(b+584);if c {qp=hevc_chroma_qp(qp);}
     let count=hevce_quant(p,q,lg,qp,intra,!diff);
     if !count {return 0;}
-    if count==1 && load64(p) {return hevce_add_dc(dst,stride,n,load64(p));}
+    if count==1 && load64(p) {return hevce_add_dc(dst,stride,n,load64(p),depth);}
     hevc_res_pass(p,p+8192,n,0,7,weights);
-    hevc_res_pass(p+8192,p,n,0,12,weights);
+    hevc_res_pass(p+8192,p,n,0,20-depth,weights);
     row=0;
     while row<n {
         let col=0;
         while col<2*n {
-            let v=load8(dst+col)+load64(p);
-            hevc_put16(dst+col,hevc_clip(v,0,255));
+            let v=hevc_get16(dst+col)+load64(p);
+            hevc_put16(dst+col,hevc_clip(v,0,max));
             p=p+8;col=col+2;
         }
         dst=dst+stride;row=row+1;

@@ -2,6 +2,11 @@ import "../../lib/bytes.flex";
 
 global VIDEO_QTRLE=1;
 global VIDEO_RPZA=2;
+global VIDEO_AVC=3;
+global VIDEO_HEVC=4;
+global VIDEO_HIGH=6; // AVC High Profile encoder, stored as VIDEO_AVC
+global VIDEO_AV1=7;
+global VIDEO_HEVC10=8; // HEVC Main 10 HDR10 encoder, stored as VIDEO_HEVC
 
 // Streaming uses per-fragment indexes. The queue counters hold 28 bits.
 // 43-bit absolute timestamps can still be multiplied by 768,000 Hz

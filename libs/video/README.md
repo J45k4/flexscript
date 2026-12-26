@@ -1,16 +1,20 @@
 # Native Flexscript video
 
-Import [video.flex](../video.flex) to read or write MP4 and MOV files,
+Import [video.flex](../video.flex) to read or write MP4, MOV and AV1 IVF files,
 process individual packets or play a live stream. The codecs and containers
 use ordinary Flexscript on Linux x86-64. No external codec library or
 subprocess is required.
 
 | Task | Start here |
 | --- | --- |
-| Record H.264 or HEVC with AAC-LC, target a bitrate or supply live PCM | [Export sessions and CLI](export.md) |
-| Choose low latency, B pictures or HEVC Main | [Baseline](#native-h264-export), [High Profile](avc-high.md), [HEVC](hevc-encoding.md) |
+| Record H.264, HEVC or AV1 with AAC-LC, target a bitrate or supply live PCM | [Export sessions and CLI](export.md) |
+| Select a CPU or GPU encoder, query capabilities or implement a hardware driver | [Encoder backends](encoder.md) |
+| Choose low latency, B pictures or HEVC Main and Main 10 | [Baseline](#native-h264-export), [High Profile](avc-high.md), [HEVC](hevc-encoding.md) |
+| Encode or decode AV1 Main in MP4 and IVF | [AV1 encoder](av1-encoding.md), [AV1 decoder](av1-decoding.md) |
+| Keep scene highlights in a 10-bit PQ master | [HDR10 rendering and export](hdr10.md), [measured light levels](hdr10.md#measured-light-levels) |
 | Encode raw mono or stereo AAC-LC packets | [Audio encoder](aac-encoding.md) |
-| Record while rendering the next picture | [Async queue](async.md), [RDNA H.264](rdna-encode.md) |
+| Record while rendering the next picture | [Async queue](async.md), [RDNA compute](rdna-encode.md), [AMD VCN](vcn.md) |
+| Edit a rolling replay or play from a browser | [Replay director](../../examples/orbit/director.md), [Remote play](../../examples/orbit/remote.md) |
 | Send or receive live MP4, or keep a replay buffer | [Streaming and instant replay](streaming.md) |
 | Decode a file or sample it on a mesh | [MP4 reader](#opening-an-mp4), [fragmented files](fragments-read.md), [GPU textures](#rdna-video-textures) |
 
@@ -149,8 +153,9 @@ dense blocks can use I_PCM. Decode order is display order.
 ### Capture from an RDNA surface
 
 For device-side motion estimation, transforms, quantization, packing
-and filtering, use [the RDNA encoder](rdna-encode.md) with
-`video_export_rdna` or `--rdna DIR`. A renderer can draw directly into
+and filtering, pass [the RDNA encoder](rdna-encode.md) to
+`video_export_open` or use `--encoder rdna --kernels DIR`.
+A renderer can draw directly into
 `video_async_target(queue)` and hand the slot to `video_async_surface`
 without a full-frame copy. It can also submit an existing texture for a
 device-side copy and reuse it immediately. See the [game example and
@@ -219,6 +224,7 @@ of frames consumed with `video_frames` to distinguish these cases.
 | --- | --- |
 | H.264 / AVC | Progressive Baseline, Main and High, 8-bit 4:2:0, CAVLC and CABAC, I/P/B pictures, weighted prediction, 4×4 and 8×8 transforms |
 | H.265 / HEVC | Main and Main 10, progressive 4:2:0 |
+| AV1 | [Main 8-bit 4:2:0](av1-decoding.md), one displayed picture per sample, MP4 or constant-rate IVF |
 | AAC-LC | Mono or stereo raw access units in MP4 or M4A, 1024 samples per channel |
 
 These are decoder subsets. AVC requires raster-ordered slices, one SPS/PPS
@@ -260,17 +266,23 @@ check dimensions, bit depth, channel count and sample rate.
 
 The YUV layout is tightly packed Y, U, V with 4:2:0 subsampling. Ten-bit
 values occupy the low bits of little-endian 16-bit words. RGBA output uses
-opaque alpha for AVC and HEVC with nearest-neighbour chroma. The reader
+opaque alpha for AVC, HEVC and AV1 with nearest-neighbour chroma. The reader
 uses MP4 nclx colour information ahead of stream VUI, handles BT.709 and
 BT.2020 non-constant luminance, and defaults to limited-range BT.601.
-There is no HDR tone mapping or colour management.
+For [HDR10](hdr10.md), `video_is_hdr10(r)` returns one and RGBA8 output
+is tone mapped to an SDR monitor. The native YUV output preserves PQ.
 
 ### Reading samples and seeking
 
 - `video_width(r)`, `video_height(r)`, `video_codec(r)` and `video_frames(r)`
-  describe the selected track. Codec constants include `VIDEO_AVC` and
-  `VIDEO_HEVC`. The borrowed `video_config(r)` and `video_config_size(r)`
-  expose the avcC or hvcC payload until close.
+  describe the selected track. Codec constants include `VIDEO_AVC`,
+  `VIDEO_HEVC` and `VIDEO_AV1`. The borrowed `video_config(r)` and
+  `video_config_size(r)` expose the avcC, hvcC or av1C payload until close.
+  If a seekable AV1 movie has only four av1C bytes, the decoder looks for
+  the sequence header within the first MiB of the initial sync sample.
+  The original configuration and packet remain available unchanged.
+  IVF gets its configuration from the first sequence header. Timestamps
+  start at zero and the interval must be constant.
 - `video_packet(r,i)` and `video_sample_size(r,i)` give the compressed
   sample in file format, including length-prefixed NAL units. Indices start
   at zero in decode order. The packet buffer is reused on the next read.
@@ -321,6 +333,11 @@ and path tracing. It records the rendered viewport at 960×540 using the
 first selected sample's rate. Choose `.mp4` for native H.264 at QP 19 or
 `.mov` for lossless Animation. MP4 uses [GPU colour conversion](#capture-from-an-rdna-surface)
 when available. The default is raster preview for up to 48 frames.
+After the optional range and `film`, pass `--decoder auto|cpu|rdna|vcn`
+and, for MP4, `--encoder cpu|rdna|vcn`. The two choices are independent.
+The default CPU encoder accepts a readback of the colour-converted planes.
+RDNA and VCN encoders take the rendered viewport directly in GPU memory.
+See the [AV1 to H.264 example](vcn.md#play-av1-on-a-mesh).
 For [live input](streaming.md#live-rdna-textures), use `-` and a first
 frame of zero. The same material can play a pipe or a TCP stream.
 
@@ -353,10 +370,13 @@ linear format to a material. Reading through a CPU pointer is invalid.
 | `VIDEO_RDNA_RGBA8` | 4 | R, G, B, A bytes, same rounding as `video_read_frame` |
 | `VIDEO_RDNA_LINEAR` | 8 | R, G, B, A in four little-endian 16-bit lanes, 4096 represents one |
 
-Linear output uses the renderer's sRGB transfer lookup for RGB. Main 10
+SDR linear output uses the renderer's sRGB transfer lookup for RGB. Main 10
 interpolates the curve at ten-bit precision before rounding to Q12. Alpha
 is straight. The simple repeat sampler uses RGB and treats the surface as
-opaque. HDR transfer functions and tone mapping are outside this conversion.
+opaque. HDR10 output uses the PQ EOTF and converts BT.2020 to linear
+Rec.709, with 4096 at 203 nits. AV1 uses CPU picture decoding and RDNA
+colour conversion in automatic mode. Select [VCN playback](vcn.md#play-av1-on-a-mesh)
+to decode an AV1 movie or live stream directly into device memory.
 
 - After the first successful frame, call `video_rdna_bind(g,world,material)`
   once on a plain scene material. Both raster and path shaders sample it at
@@ -410,13 +430,14 @@ full frame in bytes. Keep it alive until close and free it yourself.
 | --- | --- |
 | `VIDEO_DECODE_AUTO` | Select accelerated AVC or HEVC at 65,536 visible pixels and above. Use CPU decoding for smaller pictures, MOV codecs or unavailable decoder kernels and scratch buffers. |
 | `VIDEO_DECODE_RDNA` | Require accelerated AVC or HEVC decoding. Opening fails if the stages cannot be initialized. |
+| `VIDEO_DECODE_VCN` | Require AMD VCN for AV1 Main 8-bit and convert the shared NV12 picture to a texture on RDNA. |
 | `VIDEO_DECODE_CPU` | Decode on the CPU and use RDNA for the texture output. |
 
 All modes require the GPU and the texture kernel. `video_rdna_accelerated(g)`
 reports whether the decode stages are enabled. Runtime decode errors are
 reported to the caller. Automatic fallback happens at open.
 
-The CPU handles demuxing, entropy decoding, motion vector derivation and
+For AVC and HEVC the CPU handles demuxing, entropy decoding, motion vector derivation and
 intra prediction. RDNA handles inter prediction, inter inverse transforms
 and residual addition, deblocking, HEVC sample adaptive offset and texture
 conversion. HEVC inter blocks needed early by intra neighbours are finished
@@ -548,8 +569,8 @@ and at most 32 MiB of movie metadata. It reads
 `stco` or `co64` offsets, multiple chunks, `stsz` sizes, `stts` and `ctts` timing
 and optional `stss` sync samples. It supports metadata before or after media
 and interleaved audio. It does not apply video edit lists or display rotation.
-AVC and HEVC packets are limited to 64 MiB each. Picture storage is capped
-at 256 MiB for AVC and 512 MiB for HEVC. The presentation queue holds up to 16 pictures within
+AVC, HEVC and AV1 packets are limited to 64 MiB each. Picture storage is capped
+at 256 MiB for AVC and 512 MiB for HEVC or AV1. The presentation queue holds up to 16 pictures within
 a separate 256 MiB budget. Only pictures decoded ahead of display are copied.
 
 Dimensions are limited to 16,384 per axis and 16,777,216 pixels. For RPZA
@@ -560,12 +581,14 @@ For long captures, [streaming and replay-only recording](streaming.md)
 use a rolling index and wider clocks.
 
 Run `tests/video/run.sh` for native checks and bidirectional interoperability
-tests with Python 3.9+, FFmpeg with libx264, libx265 and AAC, and ffprobe.
+tests with Python 3.9+, FFmpeg with libx264, libx265, libaom, dav1d and AAC, and ffprobe.
 Use `INTEROP=0` for native tests alone, `NETWORK=1` to include loopback
 TCP streaming, or `FLEXSCRIPT=/path/to/flexscript` to choose a compiler.
 
 Run `tests/video/rdna.sh` on gfx1201 for the hardware suite, or set `RDNA=1`
-when running the main suite. The hardware script accepts extra movie paths.
+when running the main suite. Add `VCN=1` for [hardware recording](vcn.md)
+with AVC Baseline and High, HEVC Main and Main 10, and AV1 Main.
+The hardware script accepts extra movie paths.
 It checks motion, transforms, filters, uncropped YUV samples, colour precision, presentation order,
 seeking, fallback, borrowed targets and both renderers. It also checks
 GPU capture against CPU conversion of the same pixels, deblocked device

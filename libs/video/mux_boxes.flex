@@ -9,7 +9,8 @@ import "mp4.flex";
 //  56/64/72 fragment payload address/capacity/used
 //  80/88 buffered sample index/capacity, 96/104 configuration/length
 // 112/120 dimensions or channels/bitrate, 128 edit start in media ticks
-// 136 last sample duration, 144/152 optional WAV device and inode.
+// 136 last sample duration, 144/152 visual colour (AV1 nclx or HEVC HDR10 flag) and full range,
+// or a WAV device and inode.
 // Each 40-byte index entry has the file offset,
 // byte size, duration, unsigned composition offset and sync flag.
 fn vm_video(m) {return m+8448;}
@@ -20,6 +21,7 @@ fn vm_file_type(p,codec,fragmented) {
     vid_box(p,"ftyp",32);bytes_copy(p+8,"isom",4);vid_put32(p+12,512);
     bytes_copy(p+16,"isomiso2avc1mp41",16);
     if codec==VIDEO_HEVC {bytes_copy(p+24,"hvc1",4);}
+    if codec==VIDEO_AV1 {bytes_copy(p+24,"av01",4);}
     if fragmented {bytes_copy(p+8,"iso6",4);bytes_copy(p+16,"iso6",4);}
     return p+32;
 }
@@ -29,13 +31,20 @@ fn vm_visual(p,t,codec) {
     if codec==VIDEO_HEVC {
         box=vid_visual_entry(p,"hvc1",w,h,"HEVC Coding",11,24,extra);
         vid_box(box,"hvcC",n+8);
+    }else if codec==VIDEO_AV1 {
+        box=vid_visual_entry(p,"av01",w,h,"AV1 Coding",10,24,extra);
+        vid_box(box,"av1C",n+8);
     }else {
         box=vid_visual_entry(p,"avc1",w,h,"AVC Coding",10,24,extra);
         vid_box(box,"avcC",n+8);
     }
     bytes_copy(box+8,load64(t+96),n);
     let color=box+8+n;vid_box(color,"colr",19);bytes_copy(color+8,"nclx",4);
-    vid_put16(color+12,1);vid_put16(color+14,1);vid_put16(color+16,1);
+    if codec==VIDEO_AV1 {bytes_copy(color+12,t+144,6);}
+    else if load64(t+144) {
+        vid_put16(color+12,9);vid_put16(color+14,16);vid_put16(color+16,9);
+    }else {vid_put16(color+12,1);vid_put16(color+14,1);vid_put16(color+16,1);}
+    store8(color+18,load64(t+152)<<7);
     return color+19;
 }
 fn vm_sound(p,t) {

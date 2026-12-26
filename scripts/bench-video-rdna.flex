@@ -58,10 +58,13 @@ fn vb_rdna(dir,path,frames,t,format,mode,label) {
     video_rdna_close(g);video_close(r);return total;
 }
 fn main(argc,argv) {
-    h_assert(argc==3 || argc==4,"bench-video-rdna KERNEL_DIR MOVIE [FRAMES]");
+    let vcn=argc>=4 && h_equal(load64(argv+8*(argc-1)),"--vcn");
+    if vcn {argc=argc-1;}
+    h_assert(argc==3 || argc==4,"bench-video-rdna KERNEL_DIR MOVIE [FRAMES] [--vcn]");
     let dir=load64(argv+8);let path=load64(argv+16);
     let r=video_open(path);h_assert(r,"video track");
-    let frames=video_frames(r);let planar=vid_planar(r);
+    let frames=video_frames(r);let planar=vid_planar(r);let av1=video_codec(r)==VIDEO_AV1;
+    h_assert(!vcn || av1,"VCN playback requires AV1");
     if argc==4 {frames=vid_min(frames,h_number(load64(argv+24)));}
     h_assert(frames>0,"positive frame count");
     if !hsa_open() {h_die(hsa_error());}
@@ -69,9 +72,14 @@ fn main(argc,argv) {
     h_print(1,h_cat3("  ",h_int(video_width(r)),h_cat("x",h_int(video_height(r)))));
     h_print(1,h_cat3("  frames=",h_int(frames),"\n"));video_close(r);
     let t=h_take(16);
+    if vcn {
+        vb_rdna(dir,path,frames,t,VIDEO_RDNA_RGBA8,VIDEO_DECODE_VCN,"VCN decode + RGBA8  ");
+        vb_rdna(dir,path,frames,t,VIDEO_RDNA_LINEAR,VIDEO_DECODE_VCN,"VCN decode + linear ");
+        return hsa_close();
+    }
     let cpu=vb_cpu(path,frames,t);
     let gpu=vb_rdna(dir,path,frames,t,VIDEO_RDNA_RGBA8,VIDEO_DECODE_CPU,"RDNA output RGBA8   ");
-    if planar {
+    if planar && !av1 {
         gpu=vb_rdna(dir,path,frames,t,VIDEO_RDNA_RGBA8,VIDEO_DECODE_RDNA,"RDNA decode + RGBA8 ");
     }
     vb_rdna(dir,path,frames,t,VIDEO_RDNA_LINEAR,VIDEO_DECODE_AUTO,"RDNA auto + linear  ");

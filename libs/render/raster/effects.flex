@@ -97,6 +97,7 @@ fn kernel(index,input,output,count) {
     if x>=gpu_launch_word(0) || y>=gpu_launch_word(1) {return 0;}
     let w=gpu_launch_word(2);let i=y*gpu_launch_word(0)+x;
     let c=rz_composite(w,x,y,load64(input+i*8),load64(load64(w+568)+i*8));
+    if gpu_launch_word(6) {store64(gpu_launch_word(6)+i*8,c);}
     gpu_store_u32(output+i*4,rz_rgba(c));return 0;
 }
 fn main(){return 78;}

@@ -17,7 +17,7 @@ follow a growing file or read directly from a socket.
 ## Layout
 
 - One `moov` supplies the track IDs, `mvex/trex` defaults, codec configuration
-  and empty sample tables. The selected track has one AVC, HEVC or AAC
+  and empty sample tables. The selected track has one AVC, HEVC, AV1 or AAC
   sample description. The [codec restrictions](README.md#opening-an-mp4)
   still apply.
 - Each `moof` has an `mfhd` and one or more `traf` boxes, followed by one
@@ -56,7 +56,7 @@ reader emits only the 1,024 decoded samples from that packet.
 
 The reader accepts up to 64 tracks, one million samples in the selected
 track, 32 MiB for `moov` and 32 MiB per `moof`. It reuses one fragment
-buffer during indexing. AVC and HEVC packets are limited to 64 MiB and
+buffer during indexing. AVC, HEVC and AV1 packets are limited to 64 MiB and
 AAC packets to 1 MiB. Media data can use an extended 64-bit box length.
 Decode times and presentation times must fit signed 64-bit integers.
 Mixed flat and fragmented sample tables, encrypted tracks and changing

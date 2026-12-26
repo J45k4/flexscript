@@ -142,6 +142,16 @@ fn pilot_local_view(w,s,rig,t) {
         let dx=sc_sin(a)*r>>16;let dz=sc_cos(a)*r>>16;
         return pilot_clear_view(w,s,mm(x)+dx,mm(y)+r*21/100,mm(z)+dz,mm(x),mm(y),mm(z-175),
                                 -155000,38600,2570,pilot_fstop(rig));
+    }else if rig==3 {
+        // A high, banked tracking shot. Lower the crane towards the
+        // narrow end of the course, keeping both wingtips in frame.
+        let lift=2125-(1125*pilot_ease(t-850,5500)>>16);
+        return pilot_clear_view(w,s,mm(x+150),mm(y+lift),mm(z+1100),mm(x),mm(y),mm(z+15),
+                                -69000-vx*9,34300,2320,262144);
+    }else if rig==4 {
+        // Reverse tracking on the nose, below the plane of the wings.
+        return pilot_clear_view(w,s,mm(x+415),mm(y-255),mm(z-1820),mm(x),mm(y+55),mm(z-55),
+                                24000-vx*15,43100,1850,229376);
     }
     return pilot_clear_view(w,s,mm(x-vx/16),mm(y+405),mm(z+1900+boost/8),mm(x),mm(y+112),mm(z-930),
                             -vx*22,24700-boost,0,pilot_fstop(rig));

@@ -195,7 +195,7 @@ fn vid_frag_scan(r,dir,selected,at,bytes,box,peak,tmp) {
 }
 fn vid_fragment_index(r,track,table,at,bytes,peak,tmp) {
     let codec=video_codec(r);
-    if (codec!=VIDEO_AVC && codec!=VIDEO_HEVC && codec!=VIDEO_AAC) || !vid_frag_tables(table) {return 0;}
+    if (codec!=VIDEO_AVC && codec!=VIDEO_HEVC && codec!=VIDEO_AV1 && codec!=VIDEO_AAC) || !vid_frag_tables(table) {return 0;}
     let header=8+24*VID_FRAG_TRACKS;let dir=alloc(header+peak);if dir<=0 {return 0;}
     let selected=vid_frag_defaults(r+192,track,dir);let max=0;
     if selected {max=vid_frag_scan(r,dir,selected,at,bytes,dir+header,peak,tmp);}

@@ -36,6 +36,14 @@ fn kernel(index,input,output,count) {
     let luma=(r*3+g*6+b)/10;
     let nx=(2*x-w)*1024/w;let ny=(2*y-h)*1024/h;
     let gain=(gpu_launch_word(5)&4294967295)*(4096-((nx*nx+ny*ny)>>10))>>12;
+    if (gpu_launch_word(5)>>32)==2 {
+        // Keep exposure, glare and lens shading before the SDR display
+        // curve. Three linear Q12 channels leave four stops above white.
+        let red=film_sat(((r*7+luma)*gain)>>15);
+        let green=film_sat(((g*7+luma)*gain)>>15);
+        let blue=film_sat(((b*7+luma)*gain)>>15);
+        store64(output+index*8,red|(green<<16)|(blue<<32));return 0;
+    }
     let curve=gpu_launch_word(4);
     let hash=film_hash(index+gpu_launch_word(2)*217);
     if gpu_launch_word(5)>>32 {

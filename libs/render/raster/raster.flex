@@ -102,6 +102,9 @@ fn raster_lens(p,w,width,height) {
 // Path meshes already have GPU vertices and attributes. A host-only mesh
 // uses +80 count, +88 pointer to Q16 xyz x 3 and one material word.
 fn raster_submit(c,w,width,height) {
+    return raster__submit(c,w,width,height,0);
+}
+fn raster__submit(c,w,width,height,keep) {
     let objects=load64(w+512);let mats=load64(w+520);let lights=load64(w+256);
     if objects<0 || objects>load64(w+528) || mats<0 || mats>load64(w+536) || lights<0 || lights>load64(w+544) {return 0;}
     if load64(w+488)<0 || load64(w+488)>32 {return 0;}
@@ -149,7 +152,7 @@ fn raster_submit(c,w,width,height) {
     store64(p+120,0);
     if load64(w+320) && load64(w+600) {store64(p+120,device+608);sc_words(p+608,w+608,72);}
     store64(p+568,0);
-    if raster_regions(p,w,p+jet,width,height) {
+    if raster_regions(p,w,p+jet,width,height) || keep {
         if !raster_reserve(c+232,width*height*8,0) {return 0;}
         store64(p+568,load64(c+232));
     }
@@ -247,10 +250,10 @@ fn raster__surface(c,w,width,height,ids,device,external) {
     if !c || !w || !hsa_is_open || width<1 || height<1 || width>8192 || height>8192 ||
        width*height>16777216 || load64(w+96)<=0 || load64(w+96)>8388608 {return 0;}
     let n=width*height;let bins=raster_bins(width,height);let a=c+256;
-    if !raster_submit(c,w,width,height) {return 0;}
+    if !raster__submit(c,w,width,height,device==2) {return 0;}
     let target=c+96;if device {target=c+536;}
     if !raster_reserve(c+48,(bins+1)*16,0) || !raster_reserve(c+80,n*8,0) ||
-       (!external && !raster_reserve(target,n*4,!device)) {return 0;}
+       ((!external || device==2) && !raster_reserve(target,n*4,!device)) {return 0;}
     store64(a+48,0);
     if ids {
         if !raster_reserve(c+112,n*8,1) {return 0;}
@@ -259,7 +262,7 @@ fn raster__surface(c,w,width,height,ids,device,external) {
     store64(a,width);store64(a+8,height);store64(a+16,load64(c+16));
     store64(a+24,load64(c+48));store64(a+56,load64(c+136));
     if !raster_prepare(c,bins) {return 0;}
-    let vis=load64(c+80);let pixels=external;if !pixels {pixels=load64(target);}
+    let vis=load64(c+80);let pixels=external;if !pixels || device==2 {pixels=load64(target);}
     if !raster_pixels(c,192,width,height,0,vis,0) {return 0;}
     let linear=load64(load64(c)+568);let dst=pixels;if linear {dst=linear;}
     if !raster_atmosphere(c,w,width,height) {return 0;}
@@ -275,7 +278,15 @@ fn raster__surface(c,w,width,height,ids,device,external) {
         if !raster_pixels(c,200,width,height,vis,dst,0) {return 0;}
         if !raster_pixels(c,208,width,height,vis,dst,!linear) {return 0;}
     }
-    if linear && !raster_pixels(c,224,width,height,vis,pixels,1) {return 0;}
+    if linear {
+        // The effects pass no longer needs the object-ID destination.
+        // Retain the completed linear lighting alongside the monitor.
+        let result=0;
+        if device==2 {result=linear;if external {result=external;}}
+        store64(a+48,result);
+        if !raster_pixels(c,224,width,height,vis,pixels,1) {return 0;}
+    }
     if ids {bytes_copy(ids,load64(c+112),n*8);}
+    if device==2 {return load64(a+48);}
     return pixels;
 }

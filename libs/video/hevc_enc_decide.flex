@@ -54,10 +54,11 @@ fn hevce_squared_error(src,dst,stride,n) {
     while row<n {
         let i=0;
         while i<2*n {
-            let a=load8(src+i)-load8(dst+i);
-            let d=load8(src+i+2)-load8(dst+i+2);
-            let f=load8(src+i+4)-load8(dst+i+4);
-            let g=load8(src+i+6)-load8(dst+i+6);
+            let diff=hevce_diff4(src+i,dst+i);
+            let a=(diff&2047)-1024;
+            let d=((diff>>16)&2047)-1024;
+            let f=((diff>>32)&2047)-1024;
+            let g=(diff>>48)-1024;
             sum=sum+a*a+d*d+f*f+g*g;i=i+8;
         }
         src=src+stride;dst=dst+stride;row=row+1;
