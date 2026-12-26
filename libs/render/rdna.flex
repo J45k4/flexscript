@@ -89,7 +89,17 @@ fn rdna__sample(d,world,preview) {
 // are optional 64-bit object numbers at the first primary sample. The EXR
 // export instead ranks object coverage across the entire exposure.
 fn rdna_resolve(d,rgba,ids,bits,look,cut,gain) {
-    if !d || !rgba || (bits!=8 && bits!=16) || gain<0 || gain>1048576 ||
+    if !rgba {return 0;}
+    return rdna__resolve(d,rgba,ids,bits,look,cut,gain);
+}
+// Return the resolved RGBA8 device address without downloading the image.
+// The renderer owns this surface until the next render or destruction.
+fn rdna_resolve_surface(d,look,cut,gain) {
+    if !rdna__resolve(d,0,0,8,look,cut,gain) {return 0;}
+    return load64(load64(d+16)+72);
+}
+fn rdna__resolve(d,rgba,ids,bits,look,cut,gain) {
+    if !d || (bits!=8 && bits!=16) || gain<0 || gain>1048576 ||
        load64(d+88)!=load64(d+40) || load64(d+136) {return 0;}
     store64(d+88,-1);
     return rdna__display(d,rgba,ids,bits,look,cut,gain);
@@ -105,7 +115,8 @@ fn rdna__display(d,rgba,ids,bits,look,cut,gain) {
         if !path_variance(path) {return 0;}
     }else {path_filter(path,denoise);}
     if look && !path_look_apply(look,path,cut) {return 0;}
-    path_precision(path,bits);path_display(path,load64(d+64)*gain>>12);path_read(path,rgba);
+    path_precision(path,bits);path_display(path,load64(d+64)*gain>>12);
+    if rgba {path_read(path,rgba);}
     if ids && hsa_download(ids,load64(path+32)+3*n*8,n*8) {return 0;}
     store64(d+120,1);return 1;
 }
@@ -141,13 +152,25 @@ fn rdna_refine_next(d,world,width,height,rgba,ids) {
 fn rdna_draw(d,world,width,height,rgba,ids) {
     if !d || !world || !rgba {return 0;}
     if rdna_mode(d)==RDNA_PREVIEW {return raster_render(load64(d+8),world,width,height,rgba,ids);}
+    if !rdna__static(d,world,width,height) {return 0;}
+    return rdna_resolve(d,rgba,ids,8,0,0,4096);
+}
+// Like rdna_draw, but leave the display pixels in VRAM for another kernel.
+// The result is a borrowed, tightly packed RGBA8 surface in both modes.
+fn rdna_draw_surface(d,world,width,height) {
+    if !d || !world {return 0;}
+    if rdna_mode(d)==RDNA_PREVIEW {return raster_surface(load64(d+8),world,width,height,0,1);}
+    if !rdna__static(d,world,width,height) {return 0;}
+    return rdna_resolve_surface(d,0,0,4096);
+}
+fn rdna__static(d,world,width,height) {
     if !rdna_begin(d,width,height,0) {return 0;}
     let j=0;
     while j<load64(d+40) {
         if !rdna_sample(d,world) {rdna_cancel(d);return 0;}
         world=0;j=j+1;
     }
-    return rdna_resolve(d,rgba,ids,8,0,0,4096);
+    return 1;
 }
 fn rdna_exr(d,path,space,compression) {
     if !d || !load64(d+120) {return 0;}

@@ -1,6 +1,8 @@
 import "../../libs/gui/overlay.flex";
 import "../../libs/render/rdna.flex";
 import "../../libs/render/rdna_film/present.flex";
+import "../../libs/video/mp4_encode.flex";
+import "../../libs/video/rdna_capture.flex";
 import "options.flex";
 import "take.flex";
 
@@ -42,11 +44,15 @@ fn pilot_hud(s,w) {
     }
     return 0;
 }
-fn pilot_draw(device,w,show,s,quality,hud,rig) {
+fn pilot_draw(device,w,show,s,quality,hud,rig,capture) {
     let t=load64(s+48)*1000/120;
     pilot_scene_at(s,show,w,quality,s,t,t,rig);
-    h_assert(rdna_draw(device,w,hud_w,hud_h,hud_pixels,0),"game renderer");
-    if hud {pilot_hud(s,w);}return 0;
+    if capture {
+        let surface=rdna_draw_surface(device,w,hud_w,hud_h);
+        return video_rdna_capture_yuv(capture,surface,hud_w*hud_h*4);
+    }
+    if !rdna_draw(device,w,hud_w,hud_h,hud_pixels,0) {return 0;}
+    if hud {pilot_hud(s,w);}return hud_pixels;
 }
 fn pilot_drive(s,keys) {
     let x=(load8(keys+7)||load8(keys+79))-(load8(keys+4)||load8(keys+80));
@@ -71,6 +77,12 @@ fn main(argc,argv) {
     let quality=orb_arg(argc,argv,"--quality","1");let shot=b_option(argc,argv,"--capture",0);
     let hud=!orb_flag(argc,argv,"--clean");let stride=orb_arg(argc,argv,"--ticks","2");
     h_assert(width>=520 && height>=260 && width<=4096 && height<=4096 && stride>0 && stride<=240,"invalid game settings");
+    let mp4=vid_mp4_suffix(shot);let movie=0;let capture=0;
+    if mp4 {
+        h_assert(!((width|height)&1),"MP4 requires even dimensions");
+        h_assert((!output || !h_equal(shot,output)) && (!playback || !h_equal(shot,playback)),
+                 "use separate movie and flight paths");
+    }
     h_assert(hsa_open() && (!hud || hud_paint_open()) && hud_canvas(width,height),"game initialization");
     let dir=b_option(argc,argv,"--kernels","build/orbit/");
     let mode=RDNA_PREVIEW;if orb_flag(argc,argv,"--path") {mode=RDNA_FILM;}
@@ -86,7 +98,15 @@ fn main(argc,argv) {
         ffi_call(film_sdl(load64(win),"SDL_SetWindowTitle"),load64(win+8),"Periapsis   /   Flight Trial",0,0,0,0);
         getkeys=film_sdl(load64(win),"SDL_GetKeyboardState");
     }
-    let f=0;let start=net_now();let then=start;let accumulator=0;
+    if mp4 {
+        // A live flight can stop or restart at any tick. Keep the screen
+        // overlays when present and only bypass RGBA for a clean replay.
+        if !hud && !display && !raw {capture=video_rdna_capture_open(dir,width,height);}
+        movie=video_mp4_record(shot,width,height,120,stride,orb_arg(argc,argv,"--keyint","48"),
+                               orb_arg(argc,argv,"--qp","19"));
+        h_assert(movie,"MP4 output path or video format");
+    }
+    let f=0;let start=net_now();let then=start;let accumulator=0;let pending=stride;
     let running=1;let held=0;let cursor=0;
     while running && (!limit || f<limit) {
         let keys=0;
@@ -112,11 +132,25 @@ fn main(argc,argv) {
         }else {
             let now=net_now();accumulator=accumulator+label_clamp(now-then,0,125)*120;then=now;
             while accumulator>=1000 {
-                pilot_drive(s,keys);accumulator=accumulator-1000;
+                pilot_drive(s,keys);accumulator=accumulator-1000;pending=pending+1;
                 if recorder {h_assert(pilot_record_step(recorder,s),"record tick");}
             }
         }
-        pilot_draw(device,w,show,s,quality,hud,rig);f=f+1;
+        let pixels=pilot_draw(device,w,show,s,quality,hud,rig,capture);
+        if !pixels {video_mp4_abort(movie);h_die("game renderer");}
+        f=f+1;
+        if movie {
+            // Replay advances exactly once per output frame. Live capture
+            // follows the simulation clock, including across restarts.
+            if play {pending=stride;}
+            while pending>=stride {
+                let ok=0;
+                if capture {ok=video_mp4_yuv(movie,pixels);}
+                else {ok=video_mp4_frame(movie,pixels);}
+                if !ok {video_mp4_abort(movie);h_die("game MP4 frame");}
+                pending=pending-stride;
+            }
+        }
         if raw {h_assert(h_write(1,hud_pixels,width*height*4)==width*height*4,"game RGBA pipe");}
         if win && !film_present(win) {running=0;}
         if win && play {
@@ -128,7 +162,9 @@ fn main(argc,argv) {
     let elapsed=gas_max(1,net_now()-start);
     h_print(2,h_cat3("checkpoints ",h_int(pilot_checkpoints(s))," / 8\n"));
     h_print(2,h_cat3("frames ",h_int(f),"\n"));h_print(2,h_cat3("elapsed (ms) ",h_int(elapsed),"\n"));
-    if shot {h_assert(path_png(shot,hud_pixels,width,height),"game capture");}
+    if movie {h_assert(video_mp4_close(movie),"game MP4 publication");}
+    else if shot {h_assert(path_png(shot,hud_pixels,width,height),"game capture");}
+    video_rdna_capture_close(capture);
     if play && !take && !limit && !win {h_assert(pilot_state(s)==1,"flight trial failed");}
     if recorder && game_replay_recorded(recorder) {h_assert(pilot_record_save(recorder,output),"save recording");}
     pilot_record_close(recorder);pilot_take_close(take);

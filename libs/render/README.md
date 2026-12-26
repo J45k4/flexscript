@@ -9,6 +9,17 @@ uses just this API. Build the device modules alone with
 `examples/orbit/build.sh build/rdna kernels`. A host can supply its own
 window, pipe completed frames to an encoder or run headlessly.
 
+[RDNA video textures](../video/README.md#rdna-video-textures) can stay bound
+to a material in both modes. The [screen example](../../examples/video/main.flex)
+decodes MP4 or MOV on the shared HSA session and changes the texture in place.
+
+To record a game tick, `rdna_draw_surface(renderer,world,width,height)`
+returns a tightly packed RGBA8 device address in either renderer. For a
+manual film exposure use `rdna_resolve_surface(renderer,look,cut,gain)`
+after the last sample. Consume the borrowed surface before the next render
+or renderer destruction. The [video capture adapter](../video/README.md#capture-from-an-rdna-surface)
+can convert it directly to the native H.264 encoder's YUV input.
+
 ## Existing OpenGL applications
 
 Import `libs/render.flex` (or the installed named library `render`). This first

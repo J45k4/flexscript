@@ -32,6 +32,30 @@ command line through the GPU, start at [orb_picture](main.flex), then
 [orb_sample](project.flex), [orbit_scene](world.flex) and
 [path_sample](../../libs/render/path/renderer.flex).
 
+### Record an MP4 directly
+
+Use an `.mp4` capture path for a silent H.264 movie. The renderer submits
+each resolved frame to the [Flexscript encoder](../../libs/video/README.md#native-h264-export).
+This works in both raster and path-traced modes, without an external video
+encoder or intermediate image files. The Orbit build includes a
+[capture kernel](../../libs/video/README.md#capture-from-an-rdna-surface)
+that converts the display surface to BT.709 4:2:0 before readback.
+If the kernel is unavailable, the encoder converts RGBA8 on the CPU.
+
+```sh
+build/orbit/orbit --raster --time 5600 --grid 32 --width 960 --height 400 \
+    --fps 24 --frames 72 --capture build/orbit/preview.mp4
+build/orbit/orbit --time 3200 --width 1280 --height 536 --fps 24 --frames 120 \
+    --quality 2 --grid 96 --samples 24 --depth 3 --shutter 165 --denoise 3 \
+    --qp 19 --keyint 48 --capture build/orbit/rupture.mp4
+```
+
+MP4 capture starts at time zero unless `--time` or `--start` is set.
+Use even dimensions. The defaults are QP 19 and an IDR every 48 frames.
+Lower `--qp` to retain more detail. Use `--keyint 1` for independent frames.
+Choose a separate render for raw or EXR output. The full film assembly
+workflow below also handles the score, closing titles and 10-bit delivery.
+
 ### Choose what to build
 
 `examples/orbit/build.sh DIR TARGET...` builds the requested executables
@@ -77,7 +101,7 @@ shot, edit the camera and actor keys in Flexscript or load a saved
   SDL owns the window and input. Install Open Sans for matching text.
   Physics checkpoints use libzstd. Reading ZIP
   OpenEXR uses libz. Headless rendering requires no display server.
-- Film assembly uses Bash, coreutils, flock, FFmpeg and ffprobe with
+- The optional multi-format film assembly uses Bash, coreutils, flock, FFmpeg and ffprobe with
   FFV1, libx264, libx265 and AAC. Blender, Python and OpenColorIO are
   optional interchange, color baking and validation tools.
 
@@ -106,7 +130,18 @@ For an unattended take, use
 ```sh
 build/orbit/game --replay --record build/orbit/Peregrine.fxrp \
     --ticks 120 --capture build/orbit/finish.png
+build/orbit/game --playback build/orbit/Peregrine.fxrp --ticks 5 \
+    --capture build/orbit/Flight.mp4
 ```
+
+An `.mp4` capture records the whole run, including the HUD. Use `--clean`
+for just the scene. The game writes the MP4 index on stop, so a replay
+can finish at the final gate or after a `--frames` limit. You can also use
+`--capture` while flying and keep `--record` for the separate control log.
+Live capture follows the 120 Hz simulation at one picture per `--ticks`
+steps, repeating the latest view when multiple pictures are due. Encoding
+is synchronous and can slow the game. For a smooth recording at a high
+resolution, save a take first and capture it with `--playback`.
 
 `--ticks` controls how many simulation steps pass per replay display
 frame. It does not change the recorded tick rate. `--clean` removes the HUD.

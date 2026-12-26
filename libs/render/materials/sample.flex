@@ -1,4 +1,14 @@
 import "../path/math.flex";
+// Positive material widths select a simple repeat texture. Coverage is
+// separate from RGB. Feeding it to pt_product would saturate the blue lane.
+fn mt_texture(m,u,v) {
+    let tex=load64(m+64);
+    if !tex {return load64(m);}
+    let w=load64(m+72);let h=load64(m+80);
+    let x=((u&65535)*w)>>16;let y=((v&65535)*h)>>16;
+    return pt_product(load64(m),load64(tex+(y*w+x)*8)&0xffffffffffff);
+}
+
 // Shared glTF sampler for ray hits, alpha tests and rasterized fragments.
 // Interpolate two Q12 lanes at a time with a full 32-bit product per lane.
 fn mt_lerp(a,b,t) {

@@ -61,12 +61,7 @@ fn rz_paint(m,o) {
     let p=gpu_thread_x()*8;
     let u=pt_mul(gpu_shared_load64(p+1536),load64(m+56));
     let v=pt_mul(gpu_shared_load64(p+2048),load64(m+56));
-    let base=load64(m);let tex=load64(m+64);
-    if tex {
-        let w=load64(m+72);let h=load64(m+80);
-        let x=((u&65535)*w)>>16;let y=((v&65535)*h)>>16;
-        base=pt_product(base,load64(tex+(y*w+x)*8));
-    }
+    let base=mt_texture(m,u,v);
     let kind=load64(m+48);
     if kind==1 && (((u>>16)^(v>>16))&1) {return film_scale(base,500);}
     if kind==2 || kind==3 {

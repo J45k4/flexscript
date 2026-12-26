@@ -10,6 +10,7 @@ import "regions.flex";
 // optional linear frame at 232 and launch words at 256.
 // Downloaded overflow counters and diagnostics begin at 320. A lazy
 // three-plane refraction buffer and peel module occupy bytes 512..535.
+// A separate optional device-only display surface occupies 536..551.
 fn raster_destroy(c) {
     if !c {return 0;}
     let i=0;
@@ -18,7 +19,7 @@ fn raster_destroy(c) {
     hsa_free(load64(c+232));i=160;
     while i<=224 {hsa_unload_module(load64(c+i));i=i+8;}
     hsa_free(load64(c+512));hsa_unload_module(load64(c+528));
-    return syscall(11,c,536,0,0,0,0);
+    hsa_free(load64(c+536));return syscall(11,c,552,0,0,0,0);
 }
 fn raster_reserve(slot,bytes,host) {
     if bytes<=load64(slot+8) {return 1;}
@@ -71,7 +72,7 @@ fn raster_load(c,dir) {
 }
 fn raster_create(dir) {
     if !hsa_is_open || !dir || !h_equal(hsa_device_name(),"gfx1201") {return 0;}
-    let c=alloc(536);if c<=0 {return 0;}
+    let c=alloc(552);if c<=0 {return 0;}
     let mark=h_mark();let ok=raster_load(c,dir);h_reset(mark);
     if !ok {raster_destroy(c);return 0;}
     return c;
@@ -233,11 +234,18 @@ fn raster_atmosphere(c,w,width,height) {
     bytes_copy(c+368,w+24,80);bytes_copy(c+448,w+408,56);return 1;
 }
 fn raster_render(c,w,width,height,rgba,ids) {
-    if !c || !w || !rgba || !hsa_is_open || width<1 || height<1 || width>8192 || height>8192 ||
+    if !rgba {return 0;}
+    let pixels=raster_surface(c,w,width,height,ids,0);if !pixels {return 0;}
+    bytes_copy(rgba,pixels,width*height*4);return 1;
+}
+fn raster_surface(c,w,width,height,ids,device) {
+    if !c || !w || !hsa_is_open || width<1 || height<1 || width>8192 || height>8192 ||
        width*height>16777216 || load64(w+96)<=0 || load64(w+96)>8388608 {return 0;}
     let n=width*height;let bins=raster_bins(width,height);let a=c+256;
     if !raster_submit(c,w,width,height) {return 0;}
-    if !raster_reserve(c+48,(bins+1)*16,0) || !raster_reserve(c+80,n*8,0) || !raster_reserve(c+96,n*4,1) {return 0;}
+    let target=c+96;if device {target=c+536;}
+    if !raster_reserve(c+48,(bins+1)*16,0) || !raster_reserve(c+80,n*8,0) ||
+       !raster_reserve(target,n*4,!device) {return 0;}
     store64(a+48,0);
     if ids {
         if !raster_reserve(c+112,n*8,1) {return 0;}
@@ -246,7 +254,7 @@ fn raster_render(c,w,width,height,rgba,ids) {
     store64(a,width);store64(a+8,height);store64(a+16,load64(c+16));
     store64(a+24,load64(c+48));store64(a+56,load64(c+136));
     if !raster_prepare(c,bins) {return 0;}
-    let vis=load64(c+80);let pixels=load64(c+96);
+    let vis=load64(c+80);let pixels=load64(target);
     if !raster_pixels(c,192,width,height,0,vis,0) {return 0;}
     let linear=load64(load64(c)+568);let dst=pixels;if linear {dst=linear;}
     if !raster_atmosphere(c,w,width,height) {return 0;}
@@ -263,7 +271,6 @@ fn raster_render(c,w,width,height,rgba,ids) {
         if !raster_pixels(c,208,width,height,vis,dst,!linear) {return 0;}
     }
     if linear && !raster_pixels(c,224,width,height,vis,pixels,1) {return 0;}
-    bytes_copy(rgba,pixels,n*4);
     if ids {bytes_copy(ids,load64(c+112),n*8);}
-    return 1;
+    return pixels;
 }

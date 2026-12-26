@@ -84,6 +84,22 @@ fn scene_finish(w,mat,pattern,scale) {
     if mat<1 || mat>load64(w+520) || scale<=0 {return 0;}
     let m=load64(w+568)+mat*96;store64(m+48,pattern);store64(m+56,scale);return mat;
 }
+// Borrow a tightly packed GPU texture with linear Q12 RGB in the low
+// three 16-bit lanes. Both raster and path shaders sample this layout.
+// Leave imported material descriptors and unrelated bindings untouched.
+fn scene_texture(w,mat,ptr,width,height) {
+    if !w || mat<1 || mat>load64(w+520) || ptr<=0 || (ptr&7) ||
+       width<1 || width>65536 || height<1 || height>65536 {return 0;}
+    let m=load64(w+568)+mat*96;
+    if load64(m+72)<0 || (load64(m+64) && load64(m+64)!=ptr) {return 0;}
+    sc_v(m+64,ptr,width,height);return mat;
+}
+fn scene_untexture(w,mat,ptr) {
+    if !w || mat<1 || mat>load64(w+520) || ptr<=0 {return 0;}
+    let m=load64(w+568)+mat*96;
+    if load64(m+72)<=0 || load64(m+64)!=ptr {return 0;}
+    sc_v(m+64,0,0,0);return mat;
+}
 fn scene_light(w,type,x,y,z,color,intensity,radius) {
     let n=load64(w+256);
     if n>=load64(w+544) || intensity<0 || radius<0 {return 0;}

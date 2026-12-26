@@ -40,6 +40,9 @@ if (( render )); then
     done
 fi
 if (( gas )); then bash libs/physics/fluids/build.sh "$out"; fi
+if [[ -v programs[orbit] || -v programs[game] ]]; then
+    "$FLEXSCRIPT" --target rdna-gfx1201 libs/video/rdna/capture.flex -o "$out/capture.hsaco"
+fi
 if [[ -v programs[layers] ]]; then
     "$FLEXSCRIPT" --target rdna-gfx1201 libs/render/path/dome-kernel.flex -o "$out/dome.hsaco"
     "$FLEXSCRIPT" --target rdna-gfx1201 libs/render/path/medium-kernel.flex -o "$out/medium.hsaco"

@@ -30,6 +30,7 @@ examples/orbit/build.sh "$d/playback" breach
 [[ -s "$d/impact.png" ]]
 examples/orbit/build.sh "$d/flight" game orbit export
 [[ $(programs "$d/flight") == $'export\ngame\norbit' ]]
+"$FLEXSCRIPT" scripts/flexvideo.flex -o "$d/flexvideo"
 for target in unknown editor tide-project; do
     if examples/orbit/build.sh "$d/bad" "$target" 2>/dev/null; then exit 1; fi
     [[ ! -e "$d/bad" ]]
@@ -43,11 +44,25 @@ for program in orbit export; do
     [[ ! -e "$d/bad.png" && ! -e "$d/bad.glb" ]]
 done
 cd /
-settings=(--kernels "$d/flight/" --width 520 --height 260 --quality 0 --raw)
-"$d/flight/game" --replay --record "$d/take.fxrp" --ticks 5 --clean "${settings[@]}" >"$d/game.rgba"
+settings=(--kernels "$d/flight/" --width 520 --height 260 --quality 0)
+"$d/flight/game" --replay --record "$d/take.fxrp" --ticks 5 --clean --raw "${settings[@]}" >"$d/game.rgba"
 bytes=$(stat --format=%s "$d/game.rgba")
 frame_size=$((520*260*4))
 (( bytes>0 && bytes%frame_size==0 ))
 "$d/flight/orbit" --flight "$d/take.fxrp" --start 1 --fps 24 --frames "$((bytes/frame_size))" \
-    --raster "${settings[@]}" | cmp "$d/game.rgba" -
+    --raster --raw "${settings[@]}" | cmp "$d/game.rgba" -
 echo 'Standalone builds and frame-exact 120 Hz game to 24 fps replay passed.'
+
+# Compare GPU capture and the independent RGBA pipe, including their MP4
+# tables. The game records until stopped, Orbit knows its count in advance.
+encode=(encode --width 520 --height 260 --threads 1 --qp 19 --keyint 5)
+"$d/flight/game" --playback "$d/take.fxrp" --ticks 5 --frames 12 --clean --keyint 5 \
+    --capture "$d/game.mp4" "${settings[@]}"
+head -c "$((12*frame_size))" "$d/game.rgba" | "$d/flexvideo" "${encode[@]}" \
+    --fps 120 --scale 5 --output "$d/open.mp4"
+cmp "$d/game.mp4" "$d/open.mp4"
+"$d/flight/orbit" --flight "$d/take.fxrp" --start 1 --fps 24 --frames 12 --raster --keyint 5 \
+    --capture "$d/orbit.mp4" "${settings[@]}"
+"$d/flexvideo" "${encode[@]}" --fps 24 --frames 12 --output "$d/fixed.mp4" <"$d/game.rgba"
+cmp "$d/orbit.mp4" "$d/fixed.mp4"
+echo 'Open-ended game and fast-start Orbit MP4 match serial CPU encoding.'

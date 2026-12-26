@@ -32,18 +32,11 @@ fn pt_solid_frame(o,p) {
     pt_normalize(p+80,pt_axis(o+64,x,y,z),pt_axis(o+72,x,y,z),pt_axis(o+80,x,y,z));
     return load64(o+8);
 }
-fn pt_texture(m,u,v) {
-    let tex=load64(m+64);
-    if !tex {return load64(m);}
-    let w=load64(m+72);let h=load64(m+80);
-    let x=((u&65535)*w)>>16;let y=((v&65535)*h)>>16;
-    return pt_product(load64(m),load64(tex+(y*w+x)*8));
-}
 // Local material coordinates remain attached when an object moves.
 fn pt_pattern(m,p,o) {
     let u=pt_mul(load64(p+128),load64(m+56));
     let v=pt_mul(load64(p+136),load64(m+56));
-    let base=pt_texture(m,u,v);
+    let base=mt_texture(m,u,v);
     let kind=load64(m+48);
     if kind==5 {
         let fleck=film_hash((u>>12)+(v>>12)*1571);
