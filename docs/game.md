@@ -32,6 +32,47 @@ Each world owns its clock, input records, character records and collision set. A
 - For local workers, `game_authority_batch` admits a bounded number of ticks when the previous job has completed. `game_snapshot_bytes` and `game_snapshot_payload` check a marker/value pair per tick, opaque payload words, and a final marker/revision pair. Check received byte counts against owned buffer capacity first. The game validates the snapshot contents before copying an accepted baseline with `game_copy_snapshot`. Transport, tick ordering and gameplay validation belong to the application.
 - Call `as_audio_init(rate)` before using the Q15 oscillators, envelopes and filters. `as_mix_channel` mixes three buses with gain in thousandths and applies a soft limiter. `as_stereo_s16` writes four little-endian bytes. Synthesizer rate, oscillator table and noise seed are module-wide.
 
+## Spatial audio
+
+The [point-source mixer](../libs/game/spatial-audio.flex) is included in `game` and in `sync-game` exports. You can also import `game/spatial-audio.flex` alone. One mixer produces one stereo perspective. Give spectators or split-screen recordings their own mixers. They can share immutable clips. There are no device calls or Wasm imports.
+
+```flex
+import "game";
+fn main() {
+    let mix=sa_create(24000,24);
+    let wave=alloc(4800);
+    // Example mono effect. A game can instead load sa_wav(data,bytes,-1).
+    as_audio_init(24000);
+    let i=0;
+    while i<2400 {
+        let value=as_sin(i*as_step(180))*as_decay(i,2400)/1800;
+        store8(wave+i*2,value);store8(wave+i*2+1,value>>8);
+        i=i+1;
+    }
+    let effect=sa_clip(wave,2400,24000,-1);
+    let output=alloc(512*4);
+    sa_listener(mix,0,1650,0,0);
+    sa_room(mix,190,560);
+    let voice=sa_play(mix,effect,2500,1200,-4000,800,1000,3);
+    if !voice {return 1;}
+    sa_occlude(mix,voice,350);
+    sa_mix(mix,output,512);
+    // Send 2048 bytes to the device and mix further blocks as needed.
+    return 0;
+}
+```
+
+- `sa_create(rate,capacity)` accepts 8–96 kHz and 1–128 concurrent sources. Allocate once. `sa_reset(m)` clears voices, room tails and the variation stream, invalidating old handles while retaining listener and room settings. Use it on discontinuities such as seeking or switching matches.
+- `sa_clip(pcm,frames,rate,loop)` borrows mono signed 16-bit little-endian samples at 8–192 kHz. `sa_clip_init` takes an additional first argument for a caller-owned 32-byte descriptor. `sa_wav(data,bytes,loop)` validates a mono PCM16 RIFF/WAVE in memory. All return zero on invalid input. Keep the unmodified samples and descriptor alive until the last voice finishes. A loop point of -1 plays once. A frame index plays the attack once and loops from that index to the end. Use a seamless loop.
+- `sa_listener(m,x,y,z,yaw)` uses millimetres and millidegrees. Y is up. At yaw zero the listener faces −Z, with +X on the right. At 90000 they face +X. Equal-power panning, a fractional delay at the far ear and high-frequency damping distinguish directions. This is stereo rendering without a measured HRTF.
+- `sa_range(m,near,far)` sets the full-level distance and cutoff, defaulting to 2 m and 40 m. `sa_radius(m,id,mm)` broadens large sources and extends their full-level region. The distance includes height. `sa_room(m,wet,feedback)` controls a pair of damped, cross-fed delays. Defaults are dry. Wet level runs from 0 to 1000 and feedback from 0 to 900.
+- `sa_play(m,clip,x,y,z,gain,speed,priority)` starts an independent voice, returning zero if out of range or rejected by the voice budget. Gain and playback speed use 1000 for unity. Gain is clamped to 0–4000 and speed to 125–4000. Higher priorities (0–255) win, then louder sources, then newer ones. Use `sa_duck(m,below,gain)` to lower all playing and new voices below a priority. Use a gain of 1000 to restore full level. `sa_random(m,n)` selects variations independently of the simulation or synthesizer RNG.
+- `sa_update(m,id,x,y,z,gain,speed)` moves and retunes an existing voice. For moving sources `sa_doppler(m,x,y,z,vx,vy,vz)` gives a speed multiplier in thousandths from relative emitter velocity in mm/s. `sa_stop(m,id,fade_ms)` releases it. A zero fade retires the slot immediately with a short de-click tail. Old handles cannot alter reused slots. `sa_active(m)` counts voices. For each slot from 0 to `sa_capacity(m)-1`, `sa_handle(m,index)` gives the live handle or zero. `sa_voice(m,id)` returns a borrowed record beginning with XYZ, or zero. Read its location with `game_x/y/z` and retain only the handle between calls.
+- `sa_blocker(m,id,solids,margin_mm)` returns the one-based index of the closest box intersecting the listener-to-source segment, or zero. Pass `game_solids` or the current `game_region` result. A small margin excludes endpoint contacts. Map the hit material to `sa_occlude(m,id,loss)`, from 0 for clear to 1000 for heavily muffled. Recheck moving sources and destructible geometry. Geometry checks run only when requested.
+- `sa_mix(m,out,frames)` writes interleaved stereo PCM16LE. Reserve four bytes per frame. `sa_mix_over` adds an existing dry stereo buffer, useful for UI sounds. Both return the frame count and work in bounded blocks without allocations. Serialize changes and mixing on one thread. Use the same event timing and mix rate to reproduce the same PCM.
+
+See the [native and Wasm tests](../tests/game/spatial-audio.flex) for overlapping sources, rotating listeners, cover, loop boundaries, release, clipping and streaming in irregular block sizes.
+
 ## Humanoid ragdolls
 
 The [game adapter](../libs/game/ragdoll.flex) and [robotics tools](../libs/robotics/README.md) use the same [rigid-body solver](../libs/physics/README.md). A swept character drives a kinematic pelvis, reserving room to stand up. Ten dynamic links have cylindrical inertia and spherical contact pads. The spine, hips and shoulders have ball joints. The neck, elbows and knees have limited hinges.
@@ -93,6 +134,8 @@ fn main() {
     return game_y(game_ragdoll_joint(r,2))<=0;
 }
 ```
+
+For a cosmetic fall, call `game_ragdoll_step_visual(w,id)` once per fixed tick after launch. The SetaScript equivalent is `ragdoll_step_visual(id)`. This path predicts free joint motion from the previous two poses, constrains the bones, and sweeps them against nearby static geometry. It keeps the same controller, collision bounds and pose sampling API. Queued props remain available for the next full step. Use a separate character and velocity words for a visual copy. Use `game_ragdoll_step` for recovering actors, motors, two-way physics or prop interaction.
 
 For a game with existing controllers, call `game_ragdoll_attach(r,character,vx_address,vz_address,yaw,scale)` in place of spawn. These three borrowed addresses must stay valid through release. Use `game_ragdoll_rest(r)` to edit the local stance and `game_ragdoll_pose(r)` to apply it. Override individual current joint positions to match the character's animation before launching. The controller and velocity words receive the resulting movement directly.
 

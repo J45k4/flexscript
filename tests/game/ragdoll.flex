@@ -11,7 +11,7 @@ fn equal_words(a,b,bytes) {
 }
 // Two far-apart regions in one world should give the same local pose,
 // including collisions. A binary32 absolute position would lose millimetres.
-fn same_local_fall() {
+fn same_local_fall(visual) {
     let d=900000000;let solids=game_solids(2);
     game_solid(solids,-20000,-10,-20000,20000,0,20000);
     game_solid(solids,d-20000,-10,-d-20000,d+20000,0,-d+20000);
@@ -21,7 +21,9 @@ fn same_local_fall() {
     game_ragdoll_launch(a,-73,142,171);game_ragdoll_launch(b,-73,142,171);
     let i=0;
     while i<28 {
-        if !game_ragdoll_step(w,0,0) || !game_ragdoll_step(w,1,0) {return 0;}
+        if visual {
+            if !game_ragdoll_step_visual(w,0) || !game_ragdoll_step_visual(w,1) {return 0;}
+        }else if !game_ragdoll_step(w,0,0) || !game_ragdoll_step(w,1,0) {return 0;}
         let j=0;
         while j<264 {
             if game_x(a+j)+d!=game_x(b+j) || game_y(a+j)!=game_y(b+j) || game_z(a+j)-d!=game_z(b+j) {return 0;}
@@ -30,6 +32,35 @@ fn same_local_fall() {
         i=i+1;
     }
     return game_grounded(game_ragdoll_character(a));
+}
+fn visual_fall() {
+    let s=game_solids(2);let w=game_ragdolls(1,s);let r=game_ragdoll(w,0);
+    game_solid(s,-20000,-40,-20000,20000,0,20000);
+    game_solid(s,1430,0,-5000,1440,5000,5000);
+    if game_ragdoll_step_visual(w,1) || game_ragdoll_step_visual(w,0) {return 0;}
+    game_ragdoll_spawn(r,0,0,0,0,1000);
+    if game_ragdoll_step_visual(w,0) || !game_ragdoll_launch_spin(r,275,93,-65,900) {return 0;}
+    let i=0;let hit=0;let sample=alloc(264);
+    while i<50 {
+        let x=game_x(r);
+        if !game_ragdoll_step_visual(w,0) || game_ragdoll_age(r)!=i+1 {return 0;}
+        if !game_ragdoll_sample(sample,r,0) || game_x(sample)!=x {return 0;}
+        if game_x(r)==1110 {hit=1;}
+        if game_x(r)>1110 || game_y(r)<0 {return 0;}
+        let j=1;
+        while j<11 {
+            let v=game_ragdoll_joint(r,j);
+            if game_y(v)<80 || game_x(v)>1430 {return 0;}
+            j=j+1;
+        }
+        i=i+1;
+    }
+    let body=game_ragdoll_character(r);
+    if !hit || !game_grounded(body) || game_y(game_ragdoll_chest(r))>310 {return 0;}
+    // The same body should start falling when the floor is removed.
+    store64(s,0);
+    if !game_ragdoll_step_visual(w,0) || game_grounded(body) || game_y(body)!= -12 {return 0;}
+    return game_ragdoll_release(r) && !game_ragdoll_step_visual(w,0);
 }
 fn main() {
     let s=game_solids(2);
@@ -85,6 +116,8 @@ fn main() {
     if game_ragdoll_limbs(r,0,1,1,1,1,1) || !game_ragdoll_limbs(r,215,305,578,145,310,540) {return 26;}
     if !game_ragdoll_limits(w,8,70) || !game_ragdoll_launch(r,0,400,0) || !game_ragdoll_step(w,0,0) {return 27;}
     if game_y(game_ragdoll_character(r))!=70 || load64(game_ragdoll_character(r)+40) {return 28;}
-    if !same_local_fall() {return 29;}
+    if !same_local_fall(0) {return 29;}
+    if !same_local_fall(1) {return 30;}
+    if !visual_fall() {return 31;}
     return 0;
 }

@@ -65,6 +65,7 @@ fn ragdoll_prop(x,y,z,radius,height,kg,vx,vy,vz) {
     if !game_ragdoll_prop(game_rag__world,q,q+56,q+64,kg) {return -1;}
     store64(game_rag__boxes,0);return id;
 }
+fn ragdoll_step_visual(id) {return game_ragdoll_step_visual(game_rag__world,id);}
 fn ragdoll_step(id,recover) {
     let count=0;if game_rag__boxes {count=load64(load64(game_rag__world+408));}
     if !game_ragdoll_step(game_rag__world,id,recover) {return 0;}

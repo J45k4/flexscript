@@ -25,6 +25,7 @@ extern fn ragdoll_launch(id: i32, vx: i32, vy: i32, vz: i32) -> bool
 // Spin is the horizontal impulse difference between limbs in thousandths (0..3000).
 extern fn ragdoll_launch_spin(id: i32, vx: i32, vy: i32, vz: i32, spin: i32) -> bool
 extern fn ragdoll_step(id: i32, recover: i32) -> bool
+extern fn ragdoll_step_visual(id: i32) -> bool
 
 extern fn ragdoll_grounded(id: i32) -> bool
 extern fn ragdoll_vy(id: i32) -> i32

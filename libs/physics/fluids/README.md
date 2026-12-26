@@ -1,4 +1,101 @@
-# GPU gas, fire and heat
+# Gas, fire and heat
+
+Use [air.flex](air.flex) for deterministic gameplay, including headless
+servers and WebAssembly. A renderer can add fine detail with
+[plume.flex](plume.flex). The [film solver](#film-solver) runs a separate
+high-resolution simulation on an RDNA GPU. Both use the packed lanes from
+[fields.flex](fields.flex), with different velocity units.
+
+## Room air
+
+This example feeds a burner for 12 steps, then opens a hole and lets
+smoke rise through the ceiling. Call `air_step` at a fixed cadence.
+
+```flexscript
+import "libs/physics/fluids/air.flex";
+fn main() {
+    let s=air_new(12,10,12,0);
+    if !s {return 1;}
+    let z=0;
+    while z<12 {
+        let x=0;
+        while x<12 {air_open(air_at(s,x,4,z),0,0,0);x=x+1;}
+        z=z+1;
+    }
+    let fire=air_at(s,6,1,6);
+    let i=0;
+    while i<24 {
+        if i<12 {air_feed(s,fire,1050,2750,400);}
+        if i==12 {air_breach(s,air_at(s,6,4,6),0,255,0);}
+        air_step(s);
+        i=i+1;
+    }
+    if gas_smoke(air_gas(air_at(s,6,5,6)))>0 {return 0;}
+    return 1;
+}
+```
+
+- `air_new(nx,ny,nz,vent)` creates a closed grid with +Y up. A nonzero
+  `vent` opens the top. Each extent is 1–512 cells and the product is at
+  most 4,194,304. Storage is 32 bytes per cell including a one-cell halo
+  and 8 bytes per interior cell for the active list. Reuse the allocation
+  across matches with `air_clear(s,vent)`. It also removes all obstacles.
+- `air_at(s,x,y,z)` takes zero-based cell coordinates and returns zero
+  outside the grid. Set the open fraction on each axis with
+  `air_open(c,x,y,z)` (0 sealed, 255 open). Use `air_breach(s,c,x,y,z)`
+  during destruction to give newly opened channels an initial impulse
+  from the difference in heat across the wall.
+- `air_feed(s,c,smoke,heat,fuel)` adds signed Q12 amounts (4096 = 1).
+  Cooling can remove heat and fuel. `air_push` changes the three positive
+  faces directly. `air_impulse` chooses the downstream face on each axis.
+  Velocity uses Q12 cells per step, limited to 0.75 cells per step.
+  `air_splat(s,x,y,z,r,smoke,heat,fuel,thrust)` applies a radial source
+  through open faces. Coordinates and radius use thousandths of a cell
+  relative to the centre of cell (0,0,0). The maximum radius is 32 cells.
+  An impulse reserves a single step of outward expansion before pressure
+  equalises. A sealed domain has zero net expansion.
+- `air_step(s)` wakes neighbours, applies buoyancy, projects the staggered
+  velocity field, exchanges gas across faces and burns and cools the gas.
+  It returns the number of active cells. Enumerate these in order with
+  `air_active(s,i)` for `0 <= i < air_count(s)`. Read the current gas,
+  previous gas and velocity with `air_gas`, `air_history` and `air_flow`.
+  For a replay hash use `air_index(s,c)` instead of a pointer and include
+  `air_expansion(c)` for any pending blast. Keep source order and step count
+  identical on all peers.
+
+Run the portable tests from the repository root with
+`PORTABLE_ONLY=1 tests/fluids/run.sh`. They cover pressure projection,
+transport, vents, openings, cooling and atlas packing.
+
+## GPU detail for room air
+
+[atlas.flex](atlas.flex) supports grids up to 100 × 18 × 100. Allocate
+`a=air_atlas()` once. Skip empty frames when `air_atlas_bounds(s,a)`
+returns zero. Otherwise it picks 1–4 samples per axis per coarse cell.
+Call `air_atlas_pack(s,a,t)` with `t` from 0 (previous gas) to 256
+(current gas). The atlas uses one 1024 × 512 RGBA8 input texture.
+
+Compile [plume-fragment.seta](plume-fragment.seta) for the renderer's
+full-screen vertex stage with depth testing and writes disabled. Create
+`p=plume_new(device,material)` once. `plume_solve(p,a,x,y,z,ms)` takes
+the world position of the lower corner of the cropped grid in thousandths
+of a cell and the match time in milliseconds. Use six full-screen passes
+to predict motion, measure divergence, relax pressure twice, project and
+advect. This reconstructs the fine flow on each call, independent of
+frame rate and camera position. Bind the scene target again after solving.
+Use `plume_grid(p)` and `plume_origin(p)` for the two vec4 uniforms
+containing the coarse extents and refinement, and the world origin and
+time. Release the targets with `plume_close(p)` before closing the device.
+
+`plume_density(p)` and `plume_velocity(p)` return textures with six XZ
+slices per row, advancing along Y. Density RGB stores smoke, heat and
+fuel at 16, 32 and 6 Q12 units per byte respectively. Decode velocity
+as `(rgb * 255 - 128) / 112` cells per step. Alpha stores openness.
+Both textures use the same dimensions and refinement from
+[atlas.flex](atlas.flex). The three 1024 × 1024 scratch targets and the
+input texture use 14 MiB in total. Keep these details out of gameplay.
+
+## Film solver
 
 [gas.flex](gas.flex) runs an incompressible, variable-temperature gas in a
 unit cube with **+Y up**. It uses Flexscript word kernels, the direct
@@ -7,7 +104,7 @@ The simulation needs no HIP compiler, graphics context or C++ code. A caller
 can render the GPU snapshot, download a volume or couple selected cells to
 particles and rigid bodies.
 
-## Build and run
+### Build and run
 
 From the repository root, with a working gfx1201 HSA device and access to
 `/dev/kfd` and the Radeon render node, run

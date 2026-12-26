@@ -248,8 +248,8 @@ fn game_rag__mass(index) {
 }
 // The first tick distributes the spell impulse across the torso and
 // extremities. Later ticks reconstruct velocities, with light air drag.
-fn game_rag__velocities(w,r,p,hip,launch) {
-    game_ph_velocity(w+440,game_x(p)-game_x(r),hip-game_y(r),game_z(p)-game_z(r));
+fn game_rag__velocities(w,r,p,hip,launch,visual) {
+    if !visual {game_ph_velocity(w+440,game_x(p)-game_x(r),hip-game_y(r),game_z(p)-game_z(r));}
     let cs=0;let sn=0;
     if launch {cs=fixed3_cos(game_ragdoll_yaw(r));sn=fixed3_sin(game_ragdoll_yaw(r));}
     let i=24;
@@ -275,9 +275,31 @@ fn game_rag__velocities(w,r,p,hip,launch) {
             vz=load64(load64(r+896))*push/1000+sn*split/1000000;
             vy=load64(p+40)+lift;
         }
-        game_ph_velocity(w+440+i,vx,vy,vz);
+        if visual {
+            // Keep the displacement in mm/tick. After the launch tick the
+            // reconstructed vertical velocity already includes 1/4 g.
+            let g=load64(w+16);
+            if !launch {g=g-g/4;}
+            game_vector(w+440+i,vx,vy-g,vz);
+        }else {game_ph_velocity(w+440+i,vx,vy,vz);}
         i=i+24;
     }
+}
+// A purely visual body needs the static collision queries but does not
+// transfer forces. Build just those shapes in the same local coordinates.
+fn game_rag__scenery(w,r) {
+    let world=load64(w+400);let walls=load64(w+752);
+    ph_world_init_raw(world,1,game_max(1,walls),1,0);
+    let fixed=ph_body_add_raw(world,0,0,0,0,0,0,0,0);
+    ph_cache_body(ph_body(world,fixed));
+    game_vector(w+416,game_x(r),game_y(r),game_z(r));
+    let i=0;
+    while i<walls {
+        if game_ph_box(world,fixed,load64(w+760+i*8),w+416)<0 {return 0;}
+        ph_cache_shape(world,ph_shape(world,i));
+        i=i+1;
+    }
+    return 1;
 }
 fn game_rag__simulate(w,r,size) {
     let world=load64(w+400);let walls=load64(w+752);
@@ -347,7 +369,7 @@ fn game_rag__simulate(w,r,size) {
 }
 // A final mesh-space contact can arise from rounding, recovery or a fast
 // tip crossing a thin wall. Reuse the solver's box/sphere distance query.
-fn game_rag__collide(v,radius,w) {
+fn game_rag__collide(v,radius,w,first) {
     let world=load64(w+400);let t=ph_scratch(world);
     let i=0;
     while i<load64(w+752) {
@@ -356,7 +378,7 @@ fn game_rag__collide(v,radius,w) {
         if game_overlap(game_min(game_x(v),game_x(old))-radius,game_max(game_x(v),game_x(old))+radius,b,0) &&
             game_overlap(game_min(game_y(v),game_y(old))-radius,game_max(game_y(v),game_y(old))+radius,b,8) &&
             game_overlap(game_min(game_z(v),game_z(old))-radius,game_max(game_z(v),game_z(old))+radius,b,16) &&
-            ph_box_sphere_path(ph_shape(world,10+i),game_ph_point(w+704,old,w+416),
+            ph_box_sphere_path(ph_shape(world,first+i),game_ph_point(w+704,old,w+416),
                 game_ph_point(w+728,v,w+416),game_ph_metres(radius),t) {
             ph_scale(t,t,load64(t+96));
             game_vector(v,game_x(v)+game_ph_mm(load64(t)),game_y(v)+game_ph_mm(load64(t+16)),
@@ -368,9 +390,9 @@ fn game_rag__collide(v,radius,w) {
 // A joint squeezed straight into a wall has no tangential velocity left
 // to rotate the bone. Recover its reach in the contact plane, then check
 // the adjusted point against the other faces at a corner.
-fn game_rag__tip(a,b,length,radius,w) {
+fn game_rag__tip(a,b,length,radius,w,first) {
     let x=game_x(b);let y=game_y(b);let z=game_z(b);
-    game_rag__collide(b,radius,w);
+    game_rag__collide(b,radius,w,first);
     let dx=game_abs(game_x(b)-x);let dy=game_abs(game_y(b)-y);let dz=game_abs(game_z(b)-z);
     if !(dx || dy || dz) {return 0;}
     let axis=0;
@@ -387,14 +409,14 @@ fn game_rag__tip(a,b,length,radius,w) {
     }
     store64(b+i,load64(a+i)+u*want*1000/have);
     store64(b+j,load64(a+j)+v*want*1000/have);
-    game_rag__collide(b,radius,w);
+    game_rag__collide(b,radius,w,first);
     // Two perpendicular walls can remove both horizontal degrees of
     // freedom. Fold upward in the remaining space rather than shorten
     // the spine against the ground.
     dx=game_x(b)-game_x(a);dy=game_y(b)-game_y(a);dz=game_z(b)-game_z(a);
     if dx*dx+dy*dy+dz*dz<(length-3)*(length-3) {
         store64(b+8,game_y(a)+fixed3_root(length*length-dx*dx-dz*dz));
-        game_rag__collide(b,radius,w);
+        game_rag__collide(b,radius,w,first);
     }
 }
 fn game_rag__plane(v,socket,axis,side,limit) {
@@ -404,16 +426,25 @@ fn game_rag__plane(v,socket,axis,side,limit) {
 }
 // Forward kinematics on the solved orientations removes small joint drift.
 // Enforce the rig's anatomical envelope and blend back to its animated pose.
-fn game_rag__pose_links(w,r,size,recover) {
+fn game_rag__pose_links(w,r,size,recover,visual) {
     let world=load64(w+400);let axes=w+40;let axis=w+704;
+    let first=10;if visual {first=0;}
     let i=1;
     while i<11 {
         let v=r+24*i;let a=game_rag__socket(w,r,i,size);
-        let b=ph_body(world,i);let length=game_rag__length(r,i,size);
-        ph_qmatrix(b+256,b+32);
-        ph_scale(axis,b+304,0x49742400);
-        game_vector(axis,game_ph_round(load64(axis)),game_ph_round(load64(axis+16)),-game_ph_round(load64(axis+8)));
-        game_ragdoll_offset(v,a,axis,length);
+        let length=game_rag__length(r,i,size);
+        if visual {
+            // Predict the free endpoint from the last two samples. The
+            // same bone lengths, anatomical planes and wall sweeps apply.
+            let speed=w+440+i*24;
+            game_vector(v,game_x(v)+game_x(speed),game_y(v)+game_y(speed),game_z(v)+game_z(speed));
+        }else {
+            let b=ph_body(world,i);
+            ph_qmatrix(b+256,b+32);
+            ph_scale(axis,b+304,0x49742400);
+            game_vector(axis,game_ph_round(load64(axis)),game_ph_round(load64(axis+16)),-game_ph_round(load64(axis+8)));
+            game_ragdoll_offset(v,a,axis,length);
+        }
         if recover {game_ragdoll_mix(v,w+136+24*i,recover);}
         if i==1 {store64(v+8,game_max(game_y(v),game_y(r)-size/11));}
         else if i==2 {
@@ -429,7 +460,7 @@ fn game_rag__pose_links(w,r,size,recover) {
         game_vector(axis,(game_x(v)-game_x(a))*1000,(game_y(v)-game_y(a))*1000,(game_z(v)-game_z(a))*1000);
         if !fixed3_normalize(axis) {game_vector(axis,0,1000000,0);}
         game_ragdoll_offset(v,a,axis,length);
-        game_rag__tip(a,v,length,game_rag__radius(i,size),w);
+        game_rag__tip(a,v,length,game_rag__radius(i,size),w,first);
         if i==1 {game_ragdoll_frame(axes,game_ragdoll_yaw(r),r,v);}
         i=i+1;
     }
@@ -455,7 +486,11 @@ fn game_ragdoll_bounds(box,r) {
 // Sweep the full character first, reserving room to get back up. The
 // pelvis settles toward the floor over 13 ticks. The caller chooses when
 // and how strongly to blend the body toward its rest pose (0..1000).
-fn game_ragdoll_step(w,id,recover) {
+fn game_ragdoll_step(w,id,recover) {return game_rag__step(w,id,recover,0);}
+// Fixed-step, one-way contact for cosmetic falls. Uses the same rig and
+// sampling API. No motors, recovery or interaction with queued props.
+fn game_ragdoll_step_visual(w,id) {return game_rag__step(w,id,0,1);}
+fn game_rag__step(w,id,recover,visual) {
     let r=game_ragdoll(w,id);let p=game_ragdoll_character(r);
     if !p || game_ragdoll_age(r)<0 || recover<0 || recover>1000 {return 0;}
     let solids=load64(w+8);let size=game_ragdoll_scale(r);let goal=w+136;
@@ -471,14 +506,16 @@ fn game_ragdoll_step(w,id,recover) {
     let hip=game_y(p)+game_rag__blend(load64(r+536),size/4,t*t*(3000-2*t)/1000000);
     if recover {hip=game_rag__blend(hip,game_y(goal),recover);}
     game_rag__nearby(w,p,size);
-    game_rag__velocities(w,r,p,hip,age==1);
-    if !game_rag__simulate(w,r,size) {
+    game_rag__velocities(w,r,p,hip,age==1,visual);
+    let ok=0;
+    if visual {ok=game_rag__scenery(w,r);}else {ok=game_rag__simulate(w,r,size);}
+    if !ok {
         // Keep the controller and last valid pose together on a solver fault.
         game_vector(p,x,y,z);store64(p+48,grounded);return 0;
     }
     store64(r+544,age);game_rag__remember(r);
     game_vector(r,game_x(p),hip,game_z(p));
-    game_rag__pose_links(w,r,size,recover);
+    game_rag__pose_links(w,r,size,recover,visual);
     let drag=984;if game_grounded(p) {drag=710;}
     store64(load64(r+888),vx*drag/1000);store64(load64(r+896),vz*drag/1000);store64(p+40,vy);
     return 1;

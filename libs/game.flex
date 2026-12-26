@@ -4,7 +4,7 @@
 import "game/loop.flex";
 import "game/input.flex";
 import "game/multiplayer.flex";
-import "game/audio.flex";
+import "game/spatial-audio.flex";
 import "game/controller.flex";
 import "game/scene.flex";
 import "game/replay.flex";

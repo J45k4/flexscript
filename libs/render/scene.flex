@@ -172,6 +172,9 @@ fn render_depth_target(d,width,height) {
 // Color + 24-bit depth/stencil FBO target compatible with render_begin and render_target_texture.
 // Layout: device, texture, fbo, width, height, depth_rb, owns_texture.
 fn render__make_color_fbo(d,width,height,format) {
+    return render__make_fbo(d,width,height,format,1);
+}
+fn render__make_fbo(d,width,height,format,depth) {
     let owns_tex=format!=0;
     if width<1 || height<1 || width>8192 || height>8192 || !render_live(d) {return gui__fail("Invalid color target dimensions");}
     let p=load64(d+24);let tex=0;
@@ -187,20 +190,23 @@ fn render__make_color_fbo(d,width,height,format) {
         render_gl(d,"glTexParameteri",0x0de1,0x2803,0x812f,0,0,0);
         render_gl(d,"glBindTexture",0x0de1,prev,0,0,0,0);
     }
-    gui__put32(p,0);render_gl(d,"glGenRenderbuffers",1,p,0,0,0,0);
-    let drb=render_track(d,6,gui__u32(p));
-    render_gl(d,"glBindRenderbuffer",0x8d41,drb,0,0,0,0);
-    render_gl(d,"glRenderbufferStorage",0x8d41,0x88f0,width,height,0,0);
-    render_gl(d,"glBindRenderbuffer",0x8d41,0,0,0,0,0);
+    let drb=0;
+    if depth {
+        gui__put32(p,0);render_gl(d,"glGenRenderbuffers",1,p,0,0,0,0);
+        drb=render_track(d,6,gui__u32(p));
+        render_gl(d,"glBindRenderbuffer",0x8d41,drb,0,0,0,0);
+        render_gl(d,"glRenderbufferStorage",0x8d41,0x88f0,width,height,0,0);
+        render_gl(d,"glBindRenderbuffer",0x8d41,0,0,0,0,0);
+    }
     gui__put32(p,0);render_gl(d,"glGenFramebuffers",1,p,0,0,0,0);
     let fbo=render_track(d,5,gui__u32(p));
     render_gl(d,"glBindFramebuffer",0x8d40,fbo,0,0,0,0);
-    render_gl(d,"glFramebufferRenderbuffer",0x8d40,0x821a,0x8d41,drb,0,0);
+    if drb {render_gl(d,"glFramebufferRenderbuffer",0x8d40,0x821a,0x8d41,drb,0,0);}
     if owns_tex {
         render_gl(d,"glFramebufferTexture2D",0x8d40,0x8ce0,0x0de1,tex,0,0);
         if render_gl(d,"glCheckFramebufferStatus",0x8d40,0,0,0,0,0)!=0x8cd5 {
             render_gl(d,"glBindFramebuffer",0x8d40,0,0,0,0,0);
-            render_delete(d,5,fbo);render_delete(d,6,drb);render_delete(d,4,tex);
+            render_delete(d,5,fbo);if drb {render_delete(d,6,drb);}render_delete(d,4,tex);
             return gui__fail("Color framebuffer is incomplete");
         }
     }
@@ -212,6 +218,35 @@ fn render__make_color_fbo(d,width,height,format) {
 }
 fn render_color_target(d,width,height) {
     return render__make_color_fbo(d,width,height,0x8058);
+}
+// A data field is an RGBA8 target without a depth buffer. Each dispatch
+// overwrites its rectangle, so the unused part need not be cleared.
+fn render_field(d,w,h) {return render__make_fbo(d,w,h,0x8058,0);}
+fn render_field_begin(t,w,h) {
+    if !t || !load64(t+16) || w<1 || h<1 || w>load64(t+24) || h>load64(t+32) {return 0;}
+    let d=load64(t);
+    render_gl(d,"glBindFramebuffer",0x8d40,load64(t+16),0,0,0,0);
+    render_gl(d,"glViewport",0,0,w,h,0,0);
+    return 1;
+}
+// Supply 128 scratch bytes for repeated updates without per-frame mapping.
+fn render_field_upload(t,w,h,data,bytes,args) {
+    if !t || !load64(t+8) || w<1 || h<1 || w>load64(t+24) || h>load64(t+32) ||
+       !data || !args || bytes<w*h*4 {return 0;}
+    let d=load64(t);let word=load64(d+24);
+    let upload=gui_gl_cached_proc(load64(d),"glTexSubImage2D");
+    if !upload {return 0;}
+    render_gl(d,"glGetIntegerv",0x8069,word,0,0,0,0);
+    let old=gui__u32(word);
+    render_gl(d,"glBindTexture",0x0de1,load64(t+8),0,0,0,0);
+    render__tight_pixels(d,args+88,0,0);
+    gui__zero(args,88);
+    store64(args,0x0de1);store64(args+32,w);store64(args+40,h);
+    store64(args+48,0x1908);store64(args+56,0x1401);store64(args+64,data);
+    let result=ffi_call_words(upload,args);
+    render__tight_pixels(d,args+88,0,1);
+    render_gl(d,"glBindTexture",0x0de1,old,0,0,0,0);
+    return result!= -10001 && result!= -10002 && result!= -10003;
 }
 fn render_external_fbo(d,width,height) {
     return render__make_color_fbo(d,width,height,0);

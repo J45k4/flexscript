@@ -35,6 +35,9 @@ fn main() -> i32 {
     let near = ragdoll_prop(0, 1400, -500, 130, 260, 1, 0, 0, 0)
     let far = ragdoll_prop(2500, 1400, -500, 130, 260, 7, 23, -15, 42)
     if near != 0 or far != 1 or ragdoll_prop(0, 0, 0, 1, 1, 1, 0, 0, 0) >= 0 { return 29 }
+    // A cosmetic fall may share the scene without taking the queued props.
+    if ragdoll_step_visual(-1) or not ragdoll_launch(1, 120, 60, 10) { return 34 }
+    if not ragdoll_step_visual(1) or ragdoll_vy(1) != 48 { return 35 }
     if ragdoll_prop_vz(far) != 0 or not ragdoll_step(0, 0) { return 30 }
     if ragdoll_prop_vz(near) >= -200 or ragdoll_prop_vy(near) <= 0 { return 31 }
     if ragdoll_prop_vx(far) != 23 or ragdoll_prop_vy(far) != -15 or ragdoll_prop_vz(far) != 42 { return 32 }

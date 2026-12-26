@@ -1,0 +1,138 @@
+plugin physics.plume v1 {}
+
+// A 3D fluid refinement step in six full-screen passes. The atlas layout
+// keeps this portable to WebGL 2 without storage textures or compute. All
+// signed channels use byte 128 for exact zero, even on an RGBA8 target.
+shader fragment {
+    texture coarse binding(0)
+    texture predicted binding(2)
+    uniform grid: vec4f binding(4)
+    texture previous binding(6)
+    uniform stepInfo: vec4f binding(10)
+    input coord: vec4f builtin(position)
+    output pixel: vec4f location(0)
+
+    fn sourceSlice(xz: vec2f, y: f32, field: f32) -> vec4f {
+        let tile = vec2f(mod(y, 5.0) + field * 5.0, floor(y / 5.0))
+        return sample_level(coarse, (tile * grid.xz + xz) / vec2f(1024.0, 512.0), 0.0)
+    }
+    fn source(p: vec3f, field: f32) -> vec4f {
+        let b = clamp(p, vec3f(0.5), grid.xyz - 0.5)
+        let y = b.y - 0.5
+        let a = sourceSlice(b.xz, floor(y), field)
+        let c = sourceSlice(b.xz, min(floor(y) + 1.0, grid.y - 1.0), field)
+        return mix(a, c, fract(y))
+    }
+    fn uv(p: vec3f) -> vec2f {
+        let row = floor(p.y)
+        let tile = vec2f(mod(row, 6.0), floor(row / 6.0))
+        return (tile * grid.xz * grid.w + p.xz) / 1024.0
+    }
+    fn outside(p: vec3f) -> bool {
+        let d = min(p, grid.xyz * grid.w - p)
+        return min(d.x, min(d.y, d.z)) < 0.0
+    }
+    fn velocity(p: vec3f) -> vec4f {
+        if outside(p) { return vec4f(0.0) }
+        let v = sample_level(predicted, uv(p), 0.0)
+        return vec4f((v.xyz * 255.0 - 128.0) / 112.0, v.a)
+    }
+    fn pressure(p: vec3f) -> vec4f {
+        if outside(p) { return vec4f(0.0) }
+        let q = sample_level(previous, uv(p), 0.0)
+        return vec4f((q.x * 255.0 - 128.0) / 85.0, (q.y * 255.0 - 128.0) / 42.0, q.z, q.w)
+    }
+    fn storePressure(q: f32, d: f32, weight: f32, open: f32) -> vec4f {
+        return vec4f((q * 85.0 + 128.0) / 255.0, (d * 42.0 + 128.0) / 255.0, weight / 6.0, open)
+    }
+    fn storeVelocity(v: vec3f, open: f32) -> vec4f {
+        return vec4f((v * 112.0 + 128.0) / 255.0, open)
+    }
+    fn predictor(p: vec3f) -> vec4f {
+        let cell = floor(p) + 0.5
+        let open = sourceSlice(cell.xz, floor(cell.y), 0.0).a
+        if open < 0.002 { return storeVelocity(vec3f(0.0), 0.0) }
+        let bits = round(sourceSlice(cell.xz, floor(cell.y), 1.0).a * 255.0)
+        let axes = mod(floor(vec3f(bits) / vec3f(1.0, 2.0, 4.0)), vec3f(2.0))
+        let q = source(p, 0.0)
+        let flow = (source(p, 1.0).xyz * 255.0 - 128.0) / 128.0
+        // Midpoint backtrace of momentum followed by buoyancy. Add a
+        // small divergence-free curl at wavelengths below a coarse cell.
+        let v = (source(p - 0.18 * flow, 1.0).xyz * 255.0 - 128.0) / 128.0
+        let w = p + vec3f(stepInfo.z, -stepInfo.y, stepInfo.w)
+        let spin = sin(w.yzx * 5.21 + w.zxy * 2.33) - cos(w.zxy * 4.14 - w.yzx * 3.61)
+        v += spin * (0.012 + 0.105 * q.g + 0.063 * length(flow))
+        v.y += q.g * 0.21 - q.r * 0.012
+        return storeVelocity(v * axes, open)
+    }
+    fn divergence(p: vec3f) -> vec4f {
+        let c = velocity(p)
+        if c.a < 0.002 { return storePressure(0.0, 0.0, 0.0, 0.0) }
+        let x = vec3f(1.0, 0.0, 0.0)
+        let y = vec3f(0.0, 1.0, 0.0)
+        let z = vec3f(0.0, 0.0, 1.0)
+        let l = velocity(p - x)
+        let r = velocity(p + x)
+        let b = velocity(p - y)
+        let t = velocity(p + y)
+        let f = velocity(p - z)
+        let k = velocity(p + z)
+        let lo = min(vec3f(l.a, b.a, f.a), vec3f(c.a))
+        let hi = min(vec3f(r.a, t.a, k.a), vec3f(c.a))
+        let n = dot(lo + hi, vec3f(1.0))
+        let d = 0.5 * (dot(c.xyz + vec3f(r.x, t.y, k.z), hi) - dot(c.xyz + vec3f(l.x, b.y, f.z), lo))
+        return storePressure(-d / max(n, 0.001), d, n, c.a)
+    }
+    fn relax(p: vec3f, project: bool) -> vec4f {
+        let c = pressure(p)
+        if c.a < 0.002 {
+            if project { return storeVelocity(vec3f(0.0), 0.0) }
+            return storePressure(0.0, 0.0, 0.0, 0.0)
+        }
+        let x = vec3f(1.0, 0.0, 0.0)
+        let y = vec3f(0.0, 1.0, 0.0)
+        let z = vec3f(0.0, 0.0, 1.0)
+        let l = pressure(p - x)
+        let r = pressure(p + x)
+        let b = pressure(p - y)
+        let t = pressure(p + y)
+        let f = pressure(p - z)
+        let k = pressure(p + z)
+        let lo = min(vec3f(l.a, b.a, f.a), vec3f(c.a))
+        let hi = min(vec3f(r.a, t.a, k.a), vec3f(c.a))
+        let left = vec3f(l.x, b.x, f.x)
+        let right = vec3f(r.x, t.x, k.x)
+        if project {
+            let grad = 0.5 * ((right - c.x) * hi + (c.x - left) * lo)
+            let v = velocity(p).xyz - grad
+            return storeVelocity(max(v, vec3f(0.0)) * hi + min(v, vec3f(0.0)) * lo, c.a)
+        }
+        let q = (dot(left, lo) + dot(right, hi) - c.y) / max(c.z * 6.0, 0.001)
+        return storePressure(q, c.y, c.z * 6.0, c.a)
+    }
+    fn advect(p: vec3f) -> vec4f {
+        let v = velocity(p)
+        if v.a < 0.002 { return vec4f(0.0) }
+        let center = p / grid.w
+        let back = center - 0.42 * v.xyz
+        let cell = floor(back) + 0.5
+        if sourceSlice(clamp(cell.xz, vec2f(0.5), grid.xz - 0.5), clamp(floor(cell.y), 0.0, grid.y - 1.0), 0.0).a < 0.002 {
+            back = center
+        }
+        let q = source(back, 0.0)
+        // Burn a fraction of available fuel only in hot gas.
+        let burn = 0.34 * q.b * smoothstep(0.06, 0.18, q.g)
+        return vec4f(q.r + burn * 0.18, q.g + burn * 0.37, q.b - burn, v.a)
+    }
+    fn main() -> void {
+        let pitch = grid.xz * grid.w
+        let tile = floor(coord.xy / pitch)
+        let local = coord.xy - tile * pitch
+        let p = vec3f(local.x, tile.y * 6.0 + tile.x + 0.5, local.y)
+        if outside(p) { pixel = vec4f(0.0) }
+        else if stepInfo.x < 0.5 { pixel = predictor(p / grid.w) }
+        else if stepInfo.x < 1.5 { pixel = divergence(p) }
+        else if stepInfo.x < 4.5 { pixel = relax(p, stepInfo.x > 3.5) }
+        else { pixel = advect(p) }
+    }
+}

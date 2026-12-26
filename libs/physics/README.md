@@ -14,6 +14,31 @@ worlds, launches either HIP or direct RDNA images and explicitly downloads state
 HIP supplies the driver in both AMD modes. The `rdna-gfx1201` compiler emits the
 machine-code image directly, without HIPRTC or LLVM compilation.
 
+## Thermal surfaces
+
+[thermal.flex](thermal.flex) is a standalone fixed-step surface model. It can
+run without a rigid-body world or GPU. Import it from a gameplay or simulation
+loop and keep the packed state for each affected body or surface.
+
+- `thermal_exchange(state, energy, capacity, hold)` applies a signed dose.
+  Negative doses deposit frost. Positive doses melt the deposit, then
+  evaporate the residual film. A capacity of 1,000 gives a one-to-one
+  response. Read the two levels with `thermal_cold` and `thermal_water`.
+- `thermal_relax(state, loss, external, drain)` advances a fixed step.
+  The hold counter delays ambient warming. External heat can melt a
+  deposit immediately. Liquid can drain or refreeze on the next hit.
+- `thermal_glide` blends retained velocity with a motion command.
+  `thermal_brittle` scales impact damage with cold and material sensitivity.
+  All levels and coefficients are relative to 1,000.
+- `thermal_layer(capacity)` stores a sparse active list over a bounded key
+  range. Each key has a state and a caller-defined tag. Zeroing a state
+  removes the key by swapping the last active key into its slot. Iterate
+  backwards when removing the current key. `thermal_clear` reuses the storage.
+
+The [portable checks](../../tests/fluids/thermal.flex) run with
+`tests/fluids/run.sh`. The caller defines the step rate, energy sources,
+material properties and response to phase changes.
+
 ## Current engine
 
 - Three-dimensional rigid bodies with position, quaternion, linear/angular

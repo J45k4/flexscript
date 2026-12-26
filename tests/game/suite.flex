@@ -17,7 +17,7 @@ fn game_test_snapshot(compiler) {
     let source=h_join(dest,"standalone.flex");let binary=h_join(dest,"standalone");
     h_save(source,"import \"render.flex\"; import \"game/loop.flex\"; import \"game/multiplayer.flex\"; import \"render/geometry/residency.flex\"; fn main(){let m=alloc(64);return render_identity(m)!=m || game_ticks_due(1000000,60)!=60 || gp_limit(0)!=2048 || !game_server(1,2,2,2,30,0);}");
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
-    h_save(source,"import \"game/fracture-mesh.flex\"; import \"game/spatial.flex\"; fn main(){return !fracture_shapes(fracture_grid(3,2,1),2) || !fracture_mesher() || !game_spatial(game_solids(4),4,1000,4);}");
+    h_save(source,"import \"game/fracture-mesh.flex\"; import \"game/spatial.flex\"; import \"game/spatial-audio.flex\"; fn main(){return !sa_create(24000,8) || !fracture_shapes(fracture_grid(3,2,1),2) || !fracture_mesher() || !game_spatial(game_solids(4),4,1000,4);}");
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
     h_save(source,h_read("examples/online/chase.flex"));
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
@@ -76,6 +76,7 @@ fn main(argc,argv) {
     }
     game_test_snapshot(compiler);
     game_test_pair(compiler,"core");
+    game_test_pair(compiler,"spatial-audio");
     game_test_pair(compiler,"ragdoll");
     game_test_seta(compiler);
     h_ok(h_args("bun","tests/game/wasm.js",0,0,0,0));

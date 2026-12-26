@@ -65,6 +65,31 @@ fn fracture_filled(mask,x,y,z) {
     return (load8(mask+y*8+z)>>x)&1;
 }
 
+// Project solid material onto each face. Count straight through passages
+// (0..64) along X, Y, Z in the low three bytes. A blind pit stays sealed.
+fn fracture_openings(mask) {
+    if !mask {return 0;}
+    let x=0;let y=0;let z=0;let layer=0;let i=0;
+    while i<8 {
+        let rows=load64(mask+8*i);layer=layer|rows;
+        let slice=0;let j=0;
+        while j<8 {
+            let row=(rows>>(8*j))&255;
+            if !row {x=x+1;}
+            slice=slice|row;j=j+1;
+        }
+        z=z+fracture_clear_bits(slice);i=i+1;
+    }
+    i=0;
+    while i<8 {y=y+fracture_clear_bits((layer>>(8*i))&255);i=i+1;}
+    return x|(y<<8)|(z<<16);
+}
+fn fracture_clear_bits(row) {
+    let n=8;
+    while row {n=n-1;row=row&(row-1);}
+    return n;
+}
+
 // Only material on opposite, overlapping parts of a face carries load.
 fn fracture_faces(mask) {
     let a=0;let b=0;let c=0;let d=0;let i=0;
