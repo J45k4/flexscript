@@ -41,25 +41,31 @@ fn video_yuv_bytes(r) {
 // Pictures decoded ahead of display must be packed into the supplied
 // queue slot so either the CPU or GPU reader can present them later. A
 // decoder can also save a cache tag for use when the picture is released.
-fn vid_decode_sample(r,i,out,decode,ctx,slot) {
-    let p=video_packet(r,i);if !p {return 0;}
-    let dec=load64(r+128);let n=video_sample_size(r,i);
+fn vid_decode_bytes(r,p,n,out,decode,ctx,slot) {
+    let dec=load64(r+128);
     if decode {return ffi_call(decode,ctx,dec,p,n,out,slot);}
     if video_codec(r)==VIDEO_HEVC {return hevc_decode_into(dec,p,n,out,0,0);}
     return avc_decode_into(dec,p,n,out,0,0);
+}
+fn vid_decode_sample(r,i,out,decode,ctx,slot) {
+    let p=video_packet(r,i);if !p {return 0;}
+    return vid_decode_bytes(r,p,video_sample_size(r,i),out,decode,ctx,slot);
+}
+fn vid_present_slot(r,slot,out,decode,ctx) {
+    let p=load64(slot+8);if !out {return p;}
+    // A null packet requests a still-resident copy of a tagged picture.
+    if decode && load64(slot+16) {
+        let cached=ffi_call(decode,ctx,load64(r+128),0,0,out,slot);
+        if cached {return cached;}
+    }
+    return bytes_copy(out,p,video_yuv_bytes(r));
 }
 fn vid_present(r,frame,out,decode,ctx) {
     let q=load64(r+160);if !q {return vid_decode_sample(r,frame,out,decode,ctx,0);}
     let target=video_sample_index(r,frame);let i=load64(q+16);
     if target<i {
         let slot=vid_release(q,target);if !slot {return 0;}
-        let p=load64(slot+8);if !out {return p;}
-        // A null packet requests a still-resident copy of a tagged picture.
-        if decode && load64(slot+16) {
-            let cached=ffi_call(decode,ctx,load64(r+128),0,0,out,slot);
-            if cached {return cached;}
-        }
-        return bytes_copy(out,p,video_yuv_bytes(r));
+        return vid_present_slot(r,slot,out,decode,ctx);
     }
     while i<=target {
         let dst=out;let slot=0;

@@ -41,6 +41,14 @@ fn avc_cab_level_escape(b) {
     return 14+x;
 }
 
+// Table 9-43, frame 8x8 context increments shared by both directions.
+fn avc_cab_sig8(i) {
+    return load8("0123455443344455444433677789:98776;<=;6789>:986;<=;69>:9;<=;>:<"+i)-48;
+}
+fn avc_cab_last8(i) {
+    return load8("011111111111111122222222222222223333333344444444555566667777888"+i)-48;
+}
+
 // Tables 9-34, 9-40 and 9-42. Categories 0..5 are Intra16 DC, Intra16 AC,
 // luma 4x4, chroma DC, chroma AC and luma 8x8. The 8x8 coded flag is
 // inferred from the coded block pattern.
@@ -59,11 +67,7 @@ fn avc_cab_block(b,dst,cat,inc) {
     let scan=b+5000;let n=0;let i=0;let done=0;
     while i<max-1 && !done {
         let s=i;let t=i;
-        if cat==5 {
-            // Table 9-43, frame 8x8 context increments biased by ASCII '0'.
-            s=load8("0123455443344455444433677789:98776;<=;6789>:986;<=;69>:9;<=;>:<"+i)-48;
-            t=load8("011111111111111122222222222222223333333344444444555566667777888"+i)-48;
-        }
+        if cat==5 {s=avc_cab_sig8(i);t=avc_cab_last8(i);}
         if avc_cab_bin(b,sig+s) {
             store8(scan+n,i);n=n+1;
             done=avc_cab_bin(b,last+t);

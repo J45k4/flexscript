@@ -1,16 +1,18 @@
 import "../../scripts/lib/build.flex";
-import "../../libs/video/mp4_encode.flex";
-import "../../libs/video/rdna_capture.flex";
+import "capture.flex";
 import "project.flex";
 import "cache.flex";
 
-// Supply a surface slot for device capture, otherwise resolve into rgba.
+// For device capture, surface holds an optional queue target on entry and
+// the completed device address on return. Otherwise resolve into rgba.
 fn orb_picture(c,width,height,center,fps,shutter,samples,bits,deep,rgba,surface) {
     let w=load64(c);let frame=cine_frame_us(1,fps,1);let renderer=load64(c+8);
+    let target=0;if surface {target=load64(surface);}
     if rdna_mode(renderer)==RDNA_PREVIEW {
         orb_sample(c,center,center,frame);
         if surface {
-            store64(surface,rdna_draw_surface(renderer,w,width,height));
+            if target {store64(surface,rdna_draw_into(renderer,w,width,height,target,width*height*4));}
+            else {store64(surface,rdna_draw_surface(renderer,w,width,height));}
             if !load64(surface) {return "raster surface";}
         }else if !rdna_draw(renderer,w,width,height,rgba,0) {return "raster frame";}
         return 0;
@@ -29,7 +31,8 @@ fn orb_picture(c,width,height,center,fps,shutter,samples,bits,deep,rgba,surface)
     let look=load64(c+184);let token=1;
     if look && !load64(c+56) && !load64(c+192) {token=cine_find_cut_us(load64(orb_show(c)),center);}
     if surface {
-        store64(surface,rdna_resolve_surface(renderer,look,token,gain));
+        if target {store64(surface,rdna_resolve_into(renderer,look,token,gain,target,width*height*4));}
+        else {store64(surface,rdna_resolve_surface(renderer,look,token,gain));}
         if !load64(surface) {return "film surface";}
     }else if !rdna_resolve(renderer,rgba,0,bits,look,token,gain) {return "film resolve";}
     return 0;
@@ -42,8 +45,8 @@ fn main(argc,argv) {
     let fps=orb_arg(argc,argv,"--fps","24");let angle=orb_arg(argc,argv,"--shutter","0");
     let frames=orb_arg(argc,argv,"--frames","1");let start=orb_arg(argc,argv,"--start","0");
     let path=b_option(argc,argv,"--capture","build/orbit/frame.png");let exr=b_option(argc,argv,"--exr",0);
-    let mp4=vid_mp4_suffix(path);
-    let qp=orb_arg(argc,argv,"--qp","19");let interval=orb_arg(argc,argv,"--keyint","48");
+    let mp4=orb_record_requested(argc,argv,path);
+    if mp4 && !orb_flag(argc,argv,"--capture") {path=0;}
     let deep=b_option(argc,argv,"--deep",0);
     let only=orb_flag(argc,argv,"--exr-only");
     let space=COMP_REC709;if orb_flag(argc,argv,"--acescg") {space=COMP_ACESCG;}
@@ -62,7 +65,6 @@ fn main(argc,argv) {
     h_assert(frames==1 || raw || mp4,"use --capture FILE.mp4 or --raw for sequences");
     h_assert(!mp4 || (!raw && !exr && !deep && !((width|height)&1)),
              "MP4 needs even dimensions without raw or EXR output");
-    h_assert(!mp4 || (qp<=51 && interval>=1 && interval<=1000000),"invalid --qp or --keyint");
     let dir=b_option(argc,argv,"--kernels","build/orbit/");
     h_assert(hsa_open(),"ROCm HSA required");h_assert(h_equal(hsa_device_name(),"gfx1201"),"RDNA4 gfx1201 required");
     let c=orb_project(dir,orb_arg(argc,argv,"--quality","1"),orb_arg(argc,argv,"--grid","64"),raster);
@@ -110,24 +112,25 @@ fn main(argc,argv) {
         }
     }
     let bytes=width*height*(4<<wide);let rgba=0;
-    let movie=0;let capture=0;let surface=0;
-    if mp4 {capture=video_rdna_capture_open(dir,width,height);}
-    if capture {surface=h_take(8);}
-    else {rgba=alloc(bytes);h_assert(rgba>0,"frame allocation");}
+    let movie=0;let surface=0;
     if mp4 {
-        movie=video_mp4_open(path,width,height,fps,1,interval,frames,qp);
-        h_assert(movie,"MP4 output path or video format");
+        movie=orb_record_open(argc,argv,dir,path,width,height,fps,1,frames,1,0);
+        h_assert(movie,"MP4 recording options, format, kernels or destination");
+    }
+    if orb_record_device(movie) {surface=h_take(8);}
+    else {
+        rgba=alloc(bytes);
+        if rgba<=0 {orb_record_abort(movie);h_die("frame allocation");}
     }
     while f<frames {
         let center=t*1000+cine_frame_us(f+start,fps,1);
         let mark=h_mark();
+        if surface {store64(surface,orb_record_target(movie));}
         let error=orb_picture(c,width,height,center,fps,shutter,samples,8<<wide,deep,rgba,surface);
-        if error {video_mp4_abort(movie);h_die(error);}
-        if capture {
-            let yuv=video_rdna_capture_yuv(capture,load64(surface),bytes);
-            if !video_mp4_yuv(movie,yuv) {video_mp4_abort(movie);h_die("MP4 surface failed");}
-        }else if movie {
-            if !video_mp4_frame(movie,rgba) {video_mp4_abort(movie);h_die("MP4 frame failed");}
+        if error {orb_record_abort(movie);h_die(error);}
+        if movie {
+            let p=rgba;if surface {p=load64(surface);}
+            if !orb_record_picture(movie,p,surface!=0) {orb_record_abort(movie);h_die("MP4 frame failed");}
         }else if raw {h_assert(h_write(1,rgba,bytes)==bytes,"RGBA pipe failed");}
         else if !only {h_assert(path_png(path,rgba,width,height),"PNG failed");}
         if exr {h_assert(rdna_exr(load64(c+8),exr,space,compress),"EXR failed");}
@@ -135,8 +138,7 @@ fn main(argc,argv) {
         if frames>1 && (f%fps==0 || f+1==frames) {h_print(2,h_cat3("frame ",h_int(start+f),"\n"));}
         h_reset(mark);f=f+1;
     }
-    if movie {h_assert(video_mp4_close(movie),"MP4 publication failed");}
-    video_rdna_capture_close(capture);
+    if movie {h_assert(orb_record_close(movie),"MP4 publication failed");}
     if rgba {syscall(11,rgba,bytes,0,0,0,0);}
     orb_project_close(c);hsa_close();return 0;
 }

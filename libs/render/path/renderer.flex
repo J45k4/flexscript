@@ -206,6 +206,9 @@ fn path_filter(c,iterations) {
     return 0;
 }
 fn path_display(c,exposure) {
+    return path__display(c,exposure,load64(c+72));
+}
+fn path__display(c,exposure,target) {
     h_assert(exposure>=0 && exposure<=2147483647,"invalid exposure");
     // Display reuses words 2 and 6 for time and an optional flare buffer.
     // Keep those separate from the world and guides needed by later passes.
@@ -246,7 +249,7 @@ fn path_display(c,exposure) {
     store64(a,w);store64(a+8,h);
     store64(a+16,load64(c+120));store64(a+24,halo);store64(a+32,load64(c+104));store64(a+40,exposure|(load64(c+544)<<32));
     store64(a+48,flare);store64(a+56,load64(c+536));
-    film_dispatch(load64(c+224),n,load64(c+48),load64(c+72),a);
+    film_dispatch(load64(c+224),n,load64(c+48),target,a);
     return 0;
 }
 fn path_read(c,rgba) {

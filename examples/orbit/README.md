@@ -34,8 +34,9 @@ command line through the GPU, start at [orb_picture](main.flex), then
 
 ### Record an MP4 directly
 
-Use an `.mp4` capture path for a silent H.264 movie. The renderer submits
-each resolved frame to the [Flexscript encoder](../../libs/video/README.md#native-h264-export).
+Use an `.mp4` capture path to record a movie. The default is silent
+Baseline H.264. The renderer submits each resolved frame to the
+[Flexscript encoder](../../libs/video/export.md).
 This works in both raster and path-traced modes, without an external video
 encoder or intermediate image files. The Orbit build includes a
 [capture kernel](../../libs/video/README.md#capture-from-an-rdna-surface)
@@ -53,8 +54,46 @@ build/orbit/orbit --time 3200 --width 1280 --height 536 --fps 24 --frames 120 \
 MP4 capture starts at time zero unless `--time` or `--start` is set.
 Use even dimensions. The defaults are QP 19 and an IDR every 48 frames.
 Lower `--qp` to retain more detail. Use `--keyint 1` for independent frames.
-Choose a separate render for raw or EXR output. The full film assembly
-workflow below also handles the score, closing titles and 10-bit delivery.
+Choose a separate render for raw or EXR output.
+
+The renderer and game share [capture.flex](capture.flex). Both accept
+`--codec high --bframes 2` for H.264 High or `--codec hevc` for HEVC Main.
+Use `--audio mix.wav --audio-bitrate 256000` for stereo AAC-LC and
+`--bitrate 12000000` for an average video bitrate. WAV input starts at
+sample zero. `--async 4` moves encoding and writing to a bounded worker.
+With `--rdna-encode`, H.264 Baseline motion search, transforms,
+quantization, CAVLC packing and deblocking run on the Radeon. Use
+`--fragment 6` for fragmented MP4, or replace `--capture` with
+`--connect 127.0.0.1 --port 9048` to [stream live](../../libs/video/streaming.md).
+
+### Finish the complete short in Flexscript
+
+```sh
+examples/orbit/native-film.sh all build/orbit/native-film
+CODEC=hevc examples/orbit/native-film.sh finish build/orbit/native-film
+CODEC=h264 RDNA=build/orbit/native-film/runtime \
+    examples/orbit/native-film.sh finish build/orbit/native-film
+```
+
+[native-film.sh](native-film.sh) renders 528 camera frames at 1920×804,
+24 fps and 40 samples per pixel. It keeps 22 recoverable one-second
+RGBA64LE sections, requiring about 6.1 GiB. Repeating `all` resumes the
+same settings and runtime. Use a new directory when changing the render
+settings. `render` stops after the camera work and `finish` reuses it.
+
+Finishing applies the fades, draws 72 title frames, encodes the existing
+stereo score and checks the full 600-frame and 1,200,000-sample decode.
+The default file is `Periapsis-high.mp4` with High Profile H.264 at QP 18
+and 320 kb/s AAC. Use `SOUNDTRACK=path.wav` for a prepared 48 kHz stereo
+mix, `QP=...` for a different quantizer or `BITRATE=...` for rate control.
+The CPU finish uses the static Flexscript CLI. The optional GPU finish
+writes `Periapsis-h264-rdna.mp4`. All native deliveries are 8-bit.
+The separate archival workflow below includes 10-bit delivery.
+
+For an optional independent check of the default cut, run
+`python3 tests/orbit/native-film.py build/video/rdna/flexvideo-static build/orbit/native-film/Periapsis-*.mp4`.
+The [test](../../tests/orbit/native-film.py) uses FFmpeg and ffprobe
+to check every decoded frame, sample timing, seeks, fades and end titles.
 
 ### Choose what to build
 
@@ -135,13 +174,55 @@ build/orbit/game --playback build/orbit/Peregrine.fxrp --ticks 5 \
 ```
 
 An `.mp4` capture records the whole run, including the HUD. Use `--clean`
-for just the scene. The game writes the MP4 index on stop, so a replay
+for just the scene, or `--capture-clean` to keep instruments on the player
+display while recording a clean view. The game writes the MP4 index on stop, so a replay
 can finish at the final gate or after a `--frames` limit. You can also use
 `--capture` while flying and keep `--record` for the separate control log.
 Live capture follows the 120 Hz simulation at one picture per `--ticks`
-steps, repeating the latest view when multiple pictures are due. Encoding
-is synchronous and can slow the game. For a smooth recording at a high
-resolution, save a take first and capture it with `--playback`.
+steps, repeating the latest view when multiple pictures are due.
+Windowed recording defaults to three queued slots. Use `--async 0` for
+synchronous capture. A full queue waits for space to preserve the timeline.
+If rendering and recording compete for the same resources, save a take
+first and capture it with `--playback`.
+
+To reproduce the 1080p60 capture with stereo sound and a rolling
+three-second replay, build the game and score tool. Record the pilot's
+control inputs first so the sound follows the same turns and gate crossings.
+
+```sh
+examples/orbit/build.sh build/orbit game flight-score
+build/orbit/game --replay --clean --ticks 120 --record build/orbit/Flight.fxrp
+build/orbit/flight-score --flight build/orbit/Flight.fxrp --output build/orbit/Pursuit.wav
+build/orbit/game --playback build/orbit/Flight.fxrp --clean --ticks 2 \
+    --width 1920 --height 1080 --rdna-encode --async 4 --qp 26 \
+    --bitrate 30000000 --keyint 30 --audio build/orbit/Pursuit.wav --audio-bitrate 256000 \
+    --capture build/orbit/Flight-1080.mp4 \
+    --instant-replay build/orbit/Last-gates.mp4 --replay-frames 180
+```
+
+Headless playback runs as fast as the renderer and recorder allow.
+Replace `--clean` in the last command with `--window --capture-clean`
+for paced playback with the HUD visible. The same 120 Hz simulation
+supplies two ticks per video frame and 800 stereo samples per picture.
+The [game benchmark](../../libs/video/rdna-encode.md#sustained-game-capture)
+can run for many laps, rendering every picture. The
+[recorder benchmark](../../libs/video/rdna-encode.md#verification-and-timing)
+times the encoder separately with preloaded textures.
+
+In the game, **F9** saves a snapshot to `--instant-replay` while
+recording continues. If no snapshot was saved, exit drains the queue and
+saves the last clip. Omit `--capture` for replay-only recording. The
+[circular buffer](../../libs/video/streaming.md#circular-replay) keeps
+compressed pictures and sound, with a default 64 MiB limit controlled
+by `--replay-bytes`. The clip starts on the first retained IDR inside
+the requested window. Set the keyframe interval shorter than the window.
+With `--rdna-encode`, clean recordings go directly from a GPU surface to
+the encoder. With an async queue, the raster and film renderers write
+straight into a [free recorder slot](../../libs/video/rdna-encode.md#recording-from-a-game).
+If every slot is busy or a tick needs duplicate frames, the renderer uses
+its own surface and copies the result at submission. A software window or
+raw output can still receive a separate copy with the HUD. Recordings that
+include the HUD use the final displayed pixels.
 
 `--ticks` controls how many simulation steps pass per replay display
 frame. It does not change the recorded tick rate. `--clean` removes the HUD.

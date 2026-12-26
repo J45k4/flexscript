@@ -35,12 +35,13 @@ fn avc_se(b) {
 }
 
 // Remove emulation prevention bytes. src starts after the NAL header.
+// A terminal 00 00 03 can protect the last CABAC padding word.
 fn avc_rbsp(b,dst,src,n) {
     let i=0;let len=0;let zeros=0;
     while i<n {
         let x=load8(src+i);i=i+1;
         if zeros==2 && x==3 {
-            if i>=n || load8(src+i)>3 {return 0;}
+            if i<n && load8(src+i)>3 {return 0;}
             zeros=0;
         }else {
             store8(dst+len,x);len=len+1;

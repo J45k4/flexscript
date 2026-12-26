@@ -4,6 +4,7 @@
 import "common.flex";
 import "audio_index.flex";
 import "presentation.flex";
+import "fragments_read.flex";
 
 global VIDEO_AVC=3;
 global VIDEO_HEVC=4;
@@ -18,6 +19,19 @@ fn vid_read_at(fd,offset,dst,n) {
 }
 fn vid_tag(p,name) {return bytes_load32(p)==bytes_load32(name);}
 fn vid_u64(p) {return (vid_u32(p)<<32)|vid_u32(p+4);}
+
+// Read one top-level header. Preserve its size and type in tmp and put
+// the actual header length (8 or 16) in the second word.
+fn vid_box_size(fd,at,bytes,tmp) {
+    if bytes-at<8 || !vid_read_at(fd,at,tmp,8) {return 0;}
+    let size=vid_u32(tmp);let head=8;
+    if size==1 {
+        if bytes-at<16 || !vid_read_at(fd,at+8,tmp+8,8) {return 0;}
+        size=vid_u64(tmp+8);head=16;
+    }else if !size {size=bytes-at;}
+    if size<head || size>bytes-at {return 0;}
+    store64(tmp+8,head);return size;
+}
 
 // Optional boxes must distinguish absence (0) from corruption (-1).
 fn vid_find(p,stop,tag,min) {
@@ -58,7 +72,8 @@ fn vid_track(movie,handler_type) {
 // 96/104 MOV frames, 112/120 codec configuration and length, 128 decoder,
 // 136/144 video allocation and size or current PCM count and position,
 // 152 current RGBA, 160 presentation queue, 168/176/184 colour matrix,
-// range and override flag (audio uses 168/176 as edit start and end).
+// range and override flag (audio uses 168/176/184 as edit start, end
+// and the excess duration of the first AAC packet).
 // The moov box follows this header and owns the configuration bytes.
 fn video_has_picture_track(r) {return r && vid_track(r+192,"vide")!=0;}
 fn video_width(r) {return load64(r+56);}
@@ -83,6 +98,32 @@ fn video_packet(r,i) {
     let p=load64(r+80);
     if !vid_read_at(load64(r+8),load64(e),p,load64(e+8)) {return 0;}
     return p;
+}
+
+// A flat index has a known size. Fragments append runs, growing the same
+// array geometrically. Keep its capacity just before the first entry.
+fn vid_free_entries(index) {
+    if index {syscall(11,index-8,8+48*load64(index-8),0,0,0,0);}
+    return 0;
+}
+fn vid_index_space(r,n) {
+    if n<1 || n>1000000 {return 0;}
+    let old=load64(r+72);let cap=n;
+    if old {
+        let prev=load64(old-8);if n<=prev {return 1;}
+        if cap<2*prev {cap=vid_min(2*prev,1000000);}
+    }
+    let mem=alloc(8+48*cap);if mem<=0 {return 0;}
+    store64(mem,cap);
+    if old {bytes_copy(mem+8,old,48*video_frames(r));vid_free_entries(old);}
+    store64(r+72,mem+8);return 1;
+}
+fn vid_packet_limit(r) {
+    let limit=67108864;let codec=video_codec(r);
+    if codec==VIDEO_QTRLE || codec==VIDEO_RPZA {limit=16+8*video_width(r)*video_height(r)+32*video_height(r);}
+    if codec==VIDEO_RPZA {limit=vid_min(limit,16777215);}
+    if codec==VIDEO_AAC {limit=1048576;}
+    return limit;
 }
 
 fn vid_description_read(r,desc) {
@@ -163,10 +204,7 @@ fn vid_chunks(r,table,sizes,first,last) {
     let chunks=vid_table_count(offsets,stride);
     if !chunks || vid_u32(map+16)!=1 {return 0;}
     let fixed=vid_u32(sizes+12);let i=0;let max=0;let run=0;
-    let limit=67108864;let codec=video_codec(r);
-    if codec==VIDEO_QTRLE || codec==VIDEO_RPZA {limit=16+8*video_width(r)*video_height(r)+32*video_height(r);}
-    if codec==VIDEO_RPZA {limit=vid_min(limit,16777215);}
-    if codec==VIDEO_AAC {limit=1048576;}
+    let limit=vid_packet_limit(r);
     while run<runs {
         let row=map+16+run*12;let chunk=vid_u32(row);let per=vid_u32(row+4);
         let end=chunks+1;if run+1<runs {end=vid_u32(row+12);}
@@ -190,60 +228,72 @@ fn vid_chunks(r,table,sizes,first,last) {
     if i!=video_frames(r) {return 0;}
     return max;
 }
-fn vid_read_index(r,first,last,audio) {
-    let kind="vide";if audio {kind="soun";}
-    let track=vid_track(r+192,kind);
+fn vid_flat_index(r,table,first,last) {
+    let sizes=vid_child(table,"stsz",20);if sizes<=0 {return 0;}
+    let n=vid_u32(sizes+16);let fixed=vid_u32(sizes+12);
+    if (!fixed && vid_u32(sizes)<20+4*n) || !vid_index_space(r,n) {return 0;}
+    store64(r+32,n);
+    let max=vid_chunks(r,table,sizes,first,last);let ctts=vid_child(table,"ctts",16);
+    if !max || !vid_timing(r,vid_child(table,"stts",24),0) ||
+       (ctts && !vid_timing(r,ctts,1)) || !vid_sync(r,vid_child(table,"stss",16)) {return 0;}
+    return max;
+}
+// The seekable and forward-only readers use the same track configuration.
+fn vid_track_table(r,track,audio) {
     let mdia=vid_child(track,"mdia",8);let mdhd=vid_child(mdia,"mdhd",32);
     if mdhd<=0 || load8(mdhd+8)>1 {return 0;}
     let scale=vid_u32(mdhd+20);
     if load8(mdhd+8) {if vid_u32(mdhd)<44 {return 0;}scale=vid_u32(mdhd+28);}
     if !scale {return 0;}store64(r+24,scale);
     let table=vid_child(vid_child(mdia,"minf",8),"stbl",8);
-    let sizes=vid_child(table,"stsz",20);
-    if sizes<=0 {return 0;}
     if audio {
         if !vid_audio_description(r,vid_child(table,"stsd",52)) {return 0;}
     }else if !vid_description_read(r,vid_child(table,"stsd",102)) {return 0;}
-    let n=vid_u32(sizes+16);let fixed=vid_u32(sizes+12);
-    if n<1 || n>1000000 || (!fixed && vid_u32(sizes)<20+4*n) {return 0;}
-    let index=alloc(48*n);if index<=0 {return 0;}
-    store64(r+32,n);store64(r+72,index);
-    let max=vid_chunks(r,table,sizes,first,last);let ctts=vid_child(table,"ctts",16);
-    if !max || !vid_timing(r,vid_child(table,"stts",24),0) ||
-       (ctts && !vid_timing(r,ctts,1)) || !vid_sync(r,vid_child(table,"stss",16)) {return 0;}
-    if audio && !vid_audio_edit(r,r+192,track) {return 0;}
-    if !audio && ctts && (video_codec(r)==VIDEO_AVC || video_codec(r)==VIDEO_HEVC) && !vid_make_order(r) {return 0;}
+    return table;
+}
+fn vid_read_index(r,first,last,audio,peak,tmp) {
+    let kind="vide";if audio {kind="soun";}
+    let track=vid_track(r+192,kind);
+    let table=vid_track_table(r,track,audio);if table<=0 {return 0;}
+    let max=0;
+    if peak {max=vid_fragment_index(r,track,table,first,last,peak,tmp);}
+    else {max=vid_flat_index(r,table,first,last);}
+    if !max {return 0;}
+    if audio && !vid_audio_edit(r,r+192,track,peak!=0) {return 0;}
+    if (video_codec(r)==VIDEO_AVC || video_codec(r)==VIDEO_HEVC) &&
+       (peak || vid_child(table,"ctts",16)) && !vid_make_order(r) {return 0;}
     let packet=alloc(max);if packet<=0 {return 0;}
     store64(r+80,packet);store64(r+88,max);return 1;
 }
 fn vid_drop_index(r) {
     vid_drop_order(r);
-    if load64(r+72) {syscall(11,load64(r+72),48*video_frames(r),0,0,0,0);}
+    vid_free_entries(load64(r+72));
     if load64(r+80) {syscall(11,load64(r+80),load64(r+88),0,0,0,0);}
     syscall(11,r,load64(r),0,0,0,0);return 0;
 }
 fn vid_read_boxes(fd,bytes,tmp,audio) {
-    let at=0;let first=0;let last=0;let movie=0;let len=0;
+    let at=0;let first=0;let last=0;let movie=0;let len=0;let peak=0;
     while at<bytes {
-        if bytes-at<8 || !vid_read_at(fd,at,tmp,8) {return 0;}
-        let size=vid_u32(tmp);let head=8;
-        if size==1 {
-            if bytes-at<16 || !vid_read_at(fd,at+8,tmp+8,8) {return 0;}
-            size=(vid_u32(tmp+8)<<32)|vid_u32(tmp+12);head=16;
-        }else if !size {size=bytes-at;}
-        if size<head || size>bytes-at {return 0;}
+        let size=vid_box_size(fd,at,bytes,tmp);if !size {return 0;}
         if vid_tag(tmp+4,"moov") {
-            if len || head!=8 || size>33554432 || vid_u32(tmp)!=size {return 0;}
+            if len || size>33554432 || vid_u32(tmp)!=size {return 0;}
             movie=at;len=size;
-        }else if vid_tag(tmp+4,"mdat") {
-            if first {return 0;}first=at+head;last=at+size;
+        }else if vid_tag(tmp+4,"moof") {
+            // For a fragmented track, first..last spans every fragment
+            // after the initialization movie. Never mix flat and run data.
+            if !len || size>33554432 || vid_u32(tmp)!=size {return 0;}
+            if !peak {if first {return 0;}first=at;last=bytes;}
+            if size>peak {peak=size;}
+        }else if !peak && vid_tag(tmp+4,"mdat") {
+            if first {return 0;}first=at+load64(tmp+8);last=at+size;
         }
         at=at+size;
     }
     if !first || !len {return 0;}
     let r=alloc(192+len);if r<=0 {return 0;}
     store64(r,192+len);store64(r+8,fd);
-    if !vid_read_at(fd,movie,r+192,len) || vid_u32(r+192)!=len || !vid_read_index(r,first,last,audio) {
+    if !vid_read_at(fd,movie,r+192,len) || vid_u32(r+192)!=len || !vid_tag(r+196,"moov") ||
+       !vid_read_index(r,first,last,audio,peak,tmp) {
         return vid_drop_index(r);
     }
     return r;

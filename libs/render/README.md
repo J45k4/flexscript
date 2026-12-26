@@ -20,6 +20,15 @@ after the last sample. Consume the borrowed surface before the next render
 or renderer destruction. The [video capture adapter](../video/README.md#capture-from-an-rdna-surface)
 can convert it directly to the native H.264 encoder's YUV input.
 
+To supply the destination yourself, use
+`rdna_draw_into(renderer,world,width,height,dst,bytes)` or
+`rdna_resolve_into(renderer,look,cut,gain,dst,bytes)`. Both return `dst`
+on success and zero on failure. Supply writable GPU memory aligned to four
+bytes with room for `width*height*4` tightly packed RGBA8 bytes. The renderer
+borrows it for the duration of the call. A rejected destination leaves a
+manual exposure available to retry. An [asynchronous video queue](../video/rdna-encode.md#recording-from-a-game)
+can provide this address and encode the result in place.
+
 ## Existing OpenGL applications
 
 Import `libs/render.flex` (or the installed named library `render`). This first

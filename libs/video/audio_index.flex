@@ -42,25 +42,36 @@ fn vid_audio_description(r,desc) {
 
 // A single normal-speed edit captures encoder priming and trailing padding.
 // Keep the original media timestamps available to compressed packet users.
-fn vid_audio_edit(r,movie,track) {
-    let duration=video_duration(r);
-    store64(r+176,duration);
+fn vid_audio_edit(r,movie,track,fragmented) {
+    let duration=video_duration(r);let first=video_dts(r,0);let end=first+duration;
     let edts=vid_child(track,"edts",8);
+    // With no movie edit FFmpeg may stretch the first packet to align
+    // audio with delayed B pictures. Only its last 1024 ticks contain PCM.
+    if fragmented && !edts && video_sample_duration(r,0)>1024 && video_has_picture_track(r) {
+        let excess=video_sample_duration(r,0)-1024;
+        store64(r+184,excess);first=first+excess;
+    }
+    store64(r+168,first);store64(r+176,end);
     if !edts {return 1;}
     let edit=vid_child(edts,"elst",28);let mvhd=vid_child(movie,"mvhd",32);
     if edit<=0 || mvhd<=0 || vid_u32(edit+12)!=1 || load8(mvhd+8)>1 {return 0;}
     let scale=vid_u32(mvhd+20);
     if load8(mvhd+8) {scale=vid_u32(mvhd+28);}
-    let span=vid_u32(edit+16);let start=vid_u32(edit+20);let rate=vid_u32(edit+24);
+    let span=vid_u32(edit+16);let start=(vid_u32(edit+20)<<32)>>32;let rate=vid_u32(edit+24);
     if load8(edit+8)==1 {
         if vid_u32(edit)<36 {return 0;}
         span=vid_u64(edit+16);start=vid_u64(edit+24);rate=vid_u32(edit+32);
     }else if load8(edit+8) {return 0;}
-    if !scale || rate!=65536 || start<0 || start>=duration || span<=0 {return 0;}
-    // Split whole seconds from the remainder before rescaling large durations.
+    if !scale || rate!=65536 || start<0 || start>=end || span<0 || (!span && !fragmented) {return 0;}
+    // A zero span in the initialization movie extends through the final
+    // fragment. For known lengths split whole seconds before rescaling.
     let ticks=video_timescale(r);
     if ticks>768000 || span/scale>duration/ticks+1 {return 0;}
-    let count=(span/scale)*ticks+((span%scale)*ticks+scale/2)/scale;
-    if count<1 {return 0;}
-    store64(r+168,start);store64(r+176,vid_min(duration,start+count));return 1;
+    if span {
+        let count=(span/scale)*ticks+((span%scale)*ticks+scale/2)/scale;
+        if count<end-start {end=start+count;}
+    }
+    if start<first {start=first;}
+    if start>=end {return 0;}
+    store64(r+168,start);store64(r+176,end);return 1;
 }

@@ -1,6 +1,6 @@
 // Optional native RDNA4 video output. Borrow both the reader and the
 // renderer's open HSA session. No GPU runtime is imported by video.flex.
-import "read.flex";
+import "live.flex";
 import "rdna/avc.flex";
 import "rdna/hevc.flex";
 import "rdna/avc_motion.flex";
@@ -18,7 +18,8 @@ global VIDEO_DECODE_AUTO=2;
 // 48 filter callback, 56 context, 64 motion context, 72 error.
 // 80..143 texture kernel arguments (width, pixels, matrix, transfer LUT),
 // 144 last published display index, 152 decode callback, 160 coded surface,
-// 168 borrowed presentation slot while decoding a reordered picture.
+// 168 borrowed presentation slot while decoding a reordered picture,
+// 176 optional borrowed live reader.
 fn video_rdna_texture(g) {
     if !g || load64(g+144)<0 {return 0;}
     return load64(g+8);
@@ -26,6 +27,7 @@ fn video_rdna_texture(g) {
 fn video_rdna_index(g) {if !g {return -1;}return load64(g+144);}
 fn video_rdna_pts(g) {
     if video_rdna_index(g)<0 {return -1;}
+    if load64(g+176) {return video_rdna_index(g)*video_live_scale(load64(g+176));}
     return video_frame_pts(load64(g),load64(g+144));
 }
 fn video_rdna_bytes(g) {if !g {return 0;}return load64(g+88)*4*load64(g+40);}
@@ -33,6 +35,7 @@ fn video_rdna_accelerated(g) {return g && load64(g+48)!=0;}
 fn video_rdna_error(g) {return !g || load64(g+72)!=0;}
 fn video_rdna_eof(g) {
     if video_rdna_error(g) {return 0;}
+    let s=load64(g+176);if s {return load64(s+24) && !load64(s+128);}
     let r=load64(g);return load64(r+40)==video_frames(r);
 }
 fn vid_gpu_release_stages(g) {
@@ -48,7 +51,7 @@ fn video_rdna_close(g) {
     vid_gpu_release_stages(g);
     if load64(g+16) {hsa_free(load64(g+8));}
     hsa_free(load64(g+24));hsa_free(load64(g+104));
-    hsa_unload_module(load64(g+32));syscall(11,g,176,0,0,0,0);
+    hsa_unload_module(load64(g+32));syscall(11,g,184,0,0,0,0);
     return 0;
 }
 
@@ -171,7 +174,7 @@ fn video_rdna_create(r,dir,format,mode,target,capacity) {
     let w=video_width(r);let n=w*video_height(r);let size=n*format*4;
     if target<0 || (target&7) || (target && capacity<size) ||
        (!target && capacity) || !video_decoder_ready(r) {return 0;}
-    let g=alloc(176);if g<=0 {return 0;}
+    let g=alloc(184);if g<=0 {return 0;}
     store64(g,r);store64(g+40,format);store64(g+144,-1);
     store64(g+80,w);store64(g+88,n);
     store64(g+32,vid_gpu_module(dir,"texture.hsaco"));
@@ -218,7 +221,7 @@ fn vid_gpu_convert(g,src) {
 // All outputs are ready to sample on return. A clean EOF leaves the last
 // texture available. Recover from a decode or dispatch error with a seek.
 fn video_rdna_next(g) {
-    if video_rdna_error(g) || !hsa_is_open || hsa_pending_sync {return 0;}
+    if video_rdna_error(g) || load64(g+176) || !hsa_is_open || hsa_pending_sync {return 0;}
     let r=load64(g);let i=load64(r+40);if i>=video_frames(r) {return 0;}
     let p=0;let stage=load64(g+24);
     if vid_planar(r) {p=vid_read_into(r,stage,load64(g+152),g);}
@@ -231,9 +234,34 @@ fn video_rdna_next(g) {
     store64(g+144,i);return load64(g+8);
 }
 fn video_rdna_seek(g,i) {
-    if !g || !hsa_is_open || hsa_pending_sync || !vid_entry(load64(g),i) {return 0;}
+    if !g || load64(g+176) || !hsa_is_open || hsa_pending_sync || !vid_entry(load64(g),i) {return 0;}
     let ok=vid_seek_with(load64(g),i,load64(g+152),g);
     store64(g+72,!ok);return ok;
+}
+// Borrow a forward reader until video_rdna_close. Live presentation uses
+// the same decoder, cache tags and texture layout as file playback.
+fn video_rdna_live_create(s,dir,format,mode,target,capacity) {
+    if s<=0 || load64(s+24) {return 0;}
+    let g=video_rdna_create(vl_video(s),dir,format,mode,target,capacity);
+    if g {store64(g+176,s);}
+    return g;
+}
+fn video_rdna_live_open(s,dir,format) {
+    return video_rdna_live_create(s,dir,format,VIDEO_DECODE_AUTO,0,0);
+}
+// Return the same events as video_live_next. Audio remains available on
+// s. Pictures update the stable texture and never expose VRAM as CPU YUV.
+fn video_rdna_live_next(g) {
+    if video_rdna_error(g) || !load64(g+176) || !hsa_is_open || hsa_pending_sync {return -1;}
+    let s=load64(g+176);let event=vl_next_into(s,load64(g+24),load64(g+152),g);
+    if event<0 {store64(g+72,1);}
+    if event!=VIDEO_LIVE_PICTURE {return event;}
+    let src=video_live_data(s);store64(s+136,0);store64(s+144,0);
+    if !vid_gpu_convert(g,src) {
+        store64(g+144,-1);store64(g+72,1);store64(s+24,1);store64(s+128,-1);
+        return -1;
+    }
+    store64(g+144,load64(s+112)-1);return event;
 }
 // Materials borrow the stable texture address across updates. Unbind
 // before closing the video if the world will be rendered again.
