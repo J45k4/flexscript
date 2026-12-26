@@ -26,6 +26,7 @@ fn suite(compiler) {
     let installer=h_join(t_work,"install");h_compile(t_compiler,"scripts/install.flex",installer);
     let prefix=h_join(t_work,"installed prefix");h_ok(h_args(installer,"--compiler",t_compiler,"--prefix",prefix,0));
     let installed=h_join(prefix,"bin/flexscript");
+    let agent_tests=h_join(t_work,"flextest");h_compile(installed,"tools/flextest.flex",agent_tests);
     h_save(source,"import \"game\"; fn main(){return game_ticks_due(1000000,60);}");
     tl_compile(installed,source,t_binary,60);
     // Only copied app sources and the installed prefix are used from here.
@@ -50,7 +51,11 @@ fn suite(compiler) {
     h_compile(h_join(second,"bin/flexscript"),source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
     h_save(source,"import \"game\"; import \"render/geometry.flex\"; fn main(){return game_backlog(1,3,gp_limit(1));}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,4);
-    let share=h_join(second,"share/flexscript");
+    let share=h_join(second,"share/flexscript");let sdk=h_join(second,"bin/flexscript");
+    // Both agent JSON backends and the example must work from the bundle.
+    h_ok(h_args(agent_tests,"--compiler",sdk,"--mode","all",h_join(share,"libs/agent/tests")));t_checks=t_checks+1;
+    h_save(source,h_read(h_join(share,"libs/agent/examples/offline.flex")));
+    h_check(h_run(h_args(sdk,"run","--restricted",source,0,0)),0,"The product is 42\n");t_checks=t_checks+1;
     t_assert(h_exists(h_join(share,"docs/game-multiplayer.md")),"multiplayer guide bundled");
     t_assert(h_exists(h_join(share,"libs/game/net/host.js")) && h_exists(h_join(share,"libs/game/net/client.js")),"game socket adapters bundled");
     h_save(source,"import \"game\"; import \"game/socket.flex\"; fn main(){return !game_client(1,1,0) || !game_server(1,1,1,1,0,0);}");
@@ -61,7 +66,6 @@ fn suite(compiler) {
     // Run the installed launcher from a writable, unrelated project.
     let project=h_join(t_work,"new game");h_mkdir(project);
     h_save(h_join(project,"my game.flex"),h_read(h_join(share,"examples/online/chase.flex")));
-    let sdk=h_join(second,"bin/flexscript");
     let online=h_args(sdk,h_join(share,"scripts/play-online.flex"),"my game.flex","--compiler",sdk,"--build-only");
     h_check(h_wait(h_spawn(online,"",project)),0,0);
     t_assert(h_exists(h_join(project,"build/online/game.wasm")),"installed one-file multiplayer game");
