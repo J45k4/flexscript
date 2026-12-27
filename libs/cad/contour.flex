@@ -117,10 +117,100 @@ fn pc_cap_triangle(faces,bottom,top,a,b,c) {
     cg_face(faces,cg_at(top,a),cg_at(top,b),cg_at(top,c),0);
     return !cg_error;
 }
+// Paired flat cap triangles share two oriented supporting planes. Retain the
+// original point pointers for welding and the diagonal chosen in sketch space.
+fn pc_flat_triangle(faces,plane,a,b,c) {
+    let ring=cg_reserve(3);store64(ring,3);
+    store64(ring+32,a);store64(ring+40,b);store64(ring+48,c);
+    return cg_push(faces,cg_v(ring,load64(plane+8),load64(plane+16)));
+}
+fn pc_cap_pair(faces,bottom,top,planes,a,b,c) {
+    if !load64(planes) {
+        let prev=load64(faces);
+        pc_cap_triangle(faces,bottom,top,a,b,c);
+        if load64(faces)==prev+2 {
+            store64(planes,cg_at(faces,prev));store64(planes+8,cg_at(faces,prev+1));
+        }
+    }else if cg_charge(6) {
+        pc_flat_triangle(faces,load64(planes),cg_at(bottom,c),cg_at(bottom,b),cg_at(bottom,a));
+        pc_flat_triangle(faces,load64(planes+8),cg_at(top,a),cg_at(top,b),cg_at(top,c));
+    }
+    return !cg_error;
+}
+// A long profile may have hundreds of samples. Bucket the dominant
+// coordinate once, then test only live vertices in an ear's bounding box.
+fn pc_cap_index(data,n) {
+    if n<64 || !cg_charge(n*2) {return 0;}
+    let x0=load64(load64(data));let x1=x0;let y0=load64(load64(data)+8);let y1=y0;
+    let i=1;
+    while i<n {
+        let v=load64(data+i*8);let x=load64(v);let y=load64(v+8);
+        if x<x0 {x0=x;}else if x>x1 {x1=x;}
+        if y<y0 {y0=y;}else if y>y1 {y1=y;}
+        i=i+1;
+    }
+    let axis=0;let base=x0;let span=x1-x0;
+    if y1-y0>span {axis=8;base=y0;span=y1-y0;}
+    let bins=n/4;let width=span/bins+1;
+    let index=m_take(24+bins*8+n*16);
+    store64(index,axis);store64(index+8,base);store64(index+16,width);
+    i=0;while i<bins {store64(index+24+i*8,0);i=i+1;}
+    let entry=index+24+bins*8;i=0;
+    while i<n {
+        let v=load64(data+i*8);let at=index+24+(load64(v+axis)-base)/width*8;
+        store64(entry,i);store64(entry+8,load64(at));store64(at,entry);entry=entry+16;i=i+1;
+    }
+    return index;
+}
+fn pc_ear_indexed(index,data,next,p,q,r,x0,x1,y0,y1) {
+    let lo=x0;let hi=x1;if load64(index) {lo=y0;hi=y1;}
+    let base=load64(index+8);let width=load64(index+16);
+    let at=index+24+(lo-base)/width*8;let end=index+24+(hi-base)/width*8;
+    let tested=0;
+    while at<=end {
+        let entry=load64(at);
+        while entry {
+            let j=load64(entry);entry=load64(entry+8);tested=tested+1;
+            if load64(next+j*8)>=0 {
+                let s=load64(data+j*8);let x=load64(s);let y=load64(s+8);
+                if x>=x0 && x<=x1 && y>=y0 && y<=y1 && s!=p && s!=q && s!=r
+                    && pc_turn(p,q,s)>=0 && pc_turn(q,r,s)>=0 && pc_turn(r,p,s)>=0 {
+                    cg_charge(tested);return 1;
+                }
+            }
+        }
+        at=at+8;
+    }
+    cg_charge(tested);return 0;
+}
+fn pc_ear_contains(data,next,p,q,r,start,end,index) {
+    // Test only reflex/collinear vertices in the candidate triangle's box.
+    // A convex vertex strictly inside an ear also encloses a reflex neighbour.
+    let x0=load64(p);let x1=x0;let y0=load64(p+8);let y1=y0;
+    if load64(q)<x0 {x0=load64(q);}else {x1=load64(q);}
+    if load64(r)<x0 {x0=load64(r);}else if load64(r)>x1 {x1=load64(r);}
+    if load64(q+8)<y0 {y0=load64(q+8);}else {y1=load64(q+8);}
+    if load64(r+8)<y0 {y0=load64(r+8);}else if load64(r+8)>y1 {y1=load64(r+8);}
+    if index {return pc_ear_indexed(index,data,next,p,q,r,x0,x1,y0,y1);}
+    let tested=0;let j=start;let previous=r;
+    while j!=end {
+        let s=load64(data+j*8);let x=load64(s);let y=load64(s+8);
+        j=load64(next+j*8);tested=tested+1;
+        if x>=x0 && x<=x1 && y>=y0 && y<=y1 && s!=p && s!=q && s!=r
+            && pc_turn(previous,s,load64(data+j*8))<=0
+            && pc_turn(p,q,s)>=0 && pc_turn(q,r,s)>=0 && pc_turn(r,p,s)>=0 {
+            cg_charge(tested);return 1;
+        }
+        previous=s;
+    }
+    cg_charge(tested);return 0;
+}
 fn pc_prism_caps(points,bottom,top,faces) {
     let n=cg_count(points);let i=0;let concave=0;
+    if n<3 || cg_error {return cg_fail("Degenerate extrusion cap");}
+    let data=load64(points+16);
     while i<n && !concave {
-        if pc_turn(cg_at(points,(i+n-1)%n),cg_at(points,i),cg_at(points,(i+1)%n))<=0 {concave=1;}
+        if pc_turn(load64(data+((i+n-1)%n)*8),load64(data+i*8),load64(data+((i+1)%n)*8))<=0 {concave=1;}
         i=i+1;
     }
     if !concave {
@@ -129,27 +219,23 @@ fn pc_prism_caps(points,bottom,top,faces) {
     }
     let next=m_take(n*8);i=0;
     while i<n {store64(next+i*8,(i+1)%n);i=i+1;}
-    let left=n;let a=0;let skipped=0;
+    let index=pc_cap_index(data,n);
+    let planes=cg_zero_words(2);let left=n;let a=0;let skipped=0;
     while left>3 && !cg_error {
         if !cg_step() {return 0;}
         let b=load64(next+a*8);let c=load64(next+b*8);
-        let p=cg_at(points,a);let q=cg_at(points,b);let r=cg_at(points,c);
-        let ear=pc_turn(p,q,r)>0;let j=load64(next+c*8);
-        while ear && j!=a {
-            if !cg_step() {return 0;}
-            let s=cg_at(points,j);
-            // A cut connecting an inner boundary repeats both endpoints.
-            if s!=p && s!=q && s!=r && pc_turn(p,q,s)>=0 && pc_turn(q,r,s)>=0 && pc_turn(r,p,s)>=0 {ear=0;}
-            j=load64(next+j*8);
-        }
+        let p=load64(data+a*8);let q=load64(data+b*8);let r=load64(data+c*8);
+        let turn=pc_turn(p,q,r);
+        let span=cg_abs(load64(r)-load64(p))+cg_abs(load64(r+8)-load64(p+8));
+        let ear=turn>span*4 && !pc_ear_contains(data,next,p,q,r,load64(next+c*8),a,index);
         if ear {
-            pc_cap_triangle(faces,bottom,top,a,b,c);
-            store64(next+a*8,c);left=left-1;skipped=0;
+            pc_cap_pair(faces,bottom,top,planes,a,b,c);
+            store64(next+a*8,c);store64(next+b*8,-1);left=left-1;skipped=0;
         }else {
             skipped=skipped+1;if skipped>=left {return cg_fail("Cannot triangulate sketch contour");}
             a=b;
         }
     }
     let b=load64(next+a*8);
-    return pc_cap_triangle(faces,bottom,top,a,b,load64(next+b*8));
+    return pc_cap_pair(faces,bottom,top,planes,a,b,load64(next+b*8));
 }

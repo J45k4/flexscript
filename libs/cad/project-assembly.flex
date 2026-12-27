@@ -42,9 +42,42 @@ fn pc_connector(data,ref) {
 }
 // Instance fields: ID, source, initial/solved poses, incoming fasten, scale,
 // mated flag, rigid-group parent and group record.
-fn pc_instance(instances,world,ref) {
+// The first word of each pose or mate row is its ID. These lists are
+// append-only inside a solve. A local index can therefore check duplicates
+// and find both endpoints without rescanning all earlier rows for each mate.
+fn pc_pose_index(n) {
+    if n<32 || n>65536 {return 0;}
+    let slots=n*2+1;
+    let index=m_take(16+slots*8);store64(index,slots);
+    let at=index+8;let end=index+16+slots*8;
+    while at<end {store64(at,0);at=at+8;}
+    return index;
+}
+fn pc_pose_slot(index,id) {
+    let at=pc_connector_bucket(index,id);let end=index+8+load64(index)*8;
+    while load64(at) && !m_eq(load64(load64(at)),id) {
+        at=at+8;if at==end {at=index+8;}
+    }
+    return at;
+}
+fn pc_pose_find(index,rows,id) {
+    let n=cg_count(rows);
+    if !index || n*2>=load64(index) {return ca_find(rows,id);}
+    // The last word counts the rows already indexed. Never replace the
+    // earliest match, even for an unvalidated list supplied by a caller.
+    let used=index+8+load64(index)*8;let i=load64(used);
+    while i<n {
+        let row=cg_at(rows,i);let slot=pc_pose_slot(index,load64(row));
+        if !load64(slot) {store64(slot,row);}
+        i=i+1;
+    }
+    store64(used,n);
+    return load64(pc_pose_slot(index,id));
+}
+fn pc_instance(instances,world,ref) {return pc_pose_instance(0,instances,world,ref);}
+fn pc_pose_instance(index,instances,world,ref) {
     if j_kind(j_get(ref,"instanceId"))==0 {return world;}
-    let instance=ca_find(instances,j_string(ref,"instanceId"));
+    let instance=pc_pose_find(index,instances,j_string(ref,"instanceId"));
     if !instance {return cg_fail("Unknown mate instance");}return instance;
 }
 fn pc_unscaled(row) {
@@ -52,14 +85,50 @@ fn pc_unscaled(row) {
     while k<24 {if cg_abs(load64(scale+k)-1000000)>1 {return 0;}k=k+8;}
     return 1;
 }
+// Build once per solve. Resolving both ends of each mate by walking the
+// entire connector list makes a single mouse release quadratic in part count.
+fn pc_connector_bucket(index,id) {
+    let h=0;let i=0;
+    while load8(id+i) {h=(h*31+load8(id+i))&0xffffffff;i=i+1;}
+    return index+8+(h%load64(index))*8;
+}
+fn pc_connector_index(data) {
+    let connectors=j_get(data,"connectors");let n=cg_j_count(connectors);
+    if n<32 || n>65536 {return 0;}
+    let index=m_take(8+n*24);store64(index,n);
+    let entry=index+8+n*8;let b=index+8;
+    while b<entry {store64(b,0);b=b+8;}
+    let row=pc_first(connectors);
+    while row {
+        let bucket=pc_connector_bucket(index,j_string(row,"id"));
+        store64(entry,row);store64(entry+8,load64(bucket));store64(bucket,entry);
+        entry=entry+16;row=load64(row+24);
+    }
+    return index;
+}
+fn pc_indexed_connector(index,data,ref) {
+    if !index {return pc_connector(data,ref);}
+    let id=j_string(ref,"connectorId");let owner=j_string(ref,"instanceId");
+    let entry=load64(pc_connector_bucket(index,id));let found=0;
+    // Chains run in reverse document order. Preserve pc_connector's first match.
+    while entry {
+        let row=load64(entry);
+        if m_eq(j_string(row,"id"),id) && m_eq(j_string(row,"instanceId"),owner) {found=row;}
+        entry=load64(entry+8);
+    }
+    if !found {return cg_fail("Unknown assembly connector");}
+    return found;
+}
 fn pc_assembly_links(data,instances,world) {
+    let index=pc_connector_index(data);
+    let members=pc_pose_index(cg_count(instances));let mate_ids=pc_pose_index(cg_j_count(j_get(data,"mates")));
     let links=cg_array();let seen=cg_array();let mate=pc_first(j_get(data,"mates"));
     while mate && !cg_error {
-        let id=j_string(mate,"id");if !m_len(id) || ca_find(seen,id) {return cg_fail("Duplicate or empty assembly mate ID");}
+        let id=j_string(mate,"id");if !m_len(id) || pc_pose_find(mate_ids,seen,id) {return cg_fail("Duplicate or empty assembly mate ID");}
         cg_push(seen,cg_v(id,mate,0));
-        let a=j_get(mate,"a");let b=j_get(mate,"b");let left=pc_instance(instances,world,a);let right=pc_instance(instances,world,b);
+        let a=j_get(mate,"a");let b=j_get(mate,"b");let left=pc_pose_instance(members,instances,world,a);let right=pc_pose_instance(members,instances,world,b);
         if !left || !right || left==right {return cg_fail("Mate needs distinct instances");}
-        let ca=pc_connector(data,a);let cb=pc_connector(data,b);
+        let ca=pc_indexed_connector(index,data,a);let cb=pc_indexed_connector(index,data,b);
         let fa=pc_pose_frame(ca,"position");let fb=pc_pose_frame(cb,"position");
         let kind=j_string(mate,"type");let mode=PC_FASTEN;let rotation=0;
         if m_eq(kind,"fasten") {store64(right+32,1);}
@@ -70,6 +139,12 @@ fn pc_assembly_links(data,instances,world) {
             store64(rotation,c);store64(rotation+8,-s);store64(rotation+24,s);store64(rotation+32,c);
             fa=ca_product(fa,rotation);mode=PC_SERVO;
         }else if m_eq(kind,"revolute") {mode=PC_REVOLUTE;}
+        else if m_eq(kind,"prismatic") && j_get(mate,"electricDrive") {
+            // A powered slider holds its commanded displacement along the local Z axis.
+            rotation=ca_identity();
+            store64(rotation+88,cg_number(j_get(j_get(mate,"electricDrive"),"positionMm")));
+            fa=ca_product(fa,rotation);mode=PC_SERVO;
+        }
         else if m_eq(kind,"prismatic") {mode=PC_PRISMATIC;}
         else if m_eq(kind,"planar") {mode=PC_PLANAR;}
         else if m_eq(kind,"ball") {mode=PC_BALL;}
@@ -125,7 +200,11 @@ fn pc_solve_instances(data,instances,world) {
         let row=cg_at(instances,i);store64(row+16,load64(row+24));store64(row+24,0);i=i+1;
     }
     pc_propagate(links,1);
-    let first=cg_at(instances,0);if !load64(first+24) {store64(first+24,load64(first+16));}
+    // A drive can connect the first occurrence directly to world. Resolve
+    // it before borrowing a saved pose for an ungrounded assembly.
+    let first=cg_at(instances,0);
+    if !load64(first+24) && !pc_propagate(links,0) {return 0;}
+    if !load64(first+24) {store64(first+24,load64(first+16));}
     pc_propagate(links,0);i=0;
     while i<cg_count(instances) && !cg_error {
         let row=cg_at(instances,i);
@@ -169,8 +248,9 @@ fn pc_assembly_poses(data) {
     if j_get(data,"actuators") && j_kind(j_get(data,"actuators"))!=3 {return cg_fail("Expected an array of assembly actuators");}
     let instance=pc_first(j_get(data,"instances"));let rows=cg_array();
     if !instance {return cg_fail("Assembly has no instances");}
+    let instance_ids=pc_pose_index(cg_j_count(j_get(data,"instances")));
     while instance && !cg_error {
-        let id=j_string(instance,"id");if !m_len(id) || ca_find(rows,id) {return cg_fail("Duplicate or empty assembly instance ID");}
+        let id=j_string(instance,"id");if !m_len(id) || pc_pose_find(instance_ids,rows,id) {return cg_fail("Duplicate or empty assembly instance ID");}
         cg_push(rows,pc_instance_row(instance));instance=load64(instance+24);
     }
     let world=pc_instance_row(0);store64(world+24,load64(world+16));
@@ -185,8 +265,8 @@ fn pc_assembly_poses(data) {
         cg_deadline=m_now()+15000;
     }else if m_eq(mb,"xl") {
         cg_work_limit=100000000;
-        cg_triangle_limit=250000;
-        cg_vertex_limit=131072;
+        cg_triangle_limit=393216;
+        cg_vertex_limit=196608;
         cg_deadline=m_now()+30000;
     }
     if pc_circle_smooth_render && cg_vertex_limit<65536 {cg_vertex_limit=65536;}
@@ -490,7 +570,11 @@ fn cad_project_hinge_followers(data,mate) {
             if !cg_step() {return 0;}
             if m_eq(j_string(j_get(row,"a"),"instanceId"),id) {
                 let kind=j_string(row,"type");
-                if !m_eq(kind,"fasten") && !(m_eq(kind,"revolute") && pc_mate_servo(data,j_string(row,"id"))) {return 0;}
+                // During a hinge drag the drive holds the same local offset
+                // as pc_assembly_links. A free slide still needs a full solve.
+                let held=m_eq(kind,"prismatic") && j_get(row,"electricDrive");
+                if !m_eq(kind,"fasten") && !held
+                    && !(m_eq(kind,"revolute") && pc_mate_servo(data,j_string(row,"id"))) {return 0;}
                 let next=j_string(j_get(row,"b"),"instanceId");
                 if !m_len(next) || ca_find(moving,next) {return 0;}
                 cg_push(moving,cg_v(next,0,0));

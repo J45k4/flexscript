@@ -58,7 +58,7 @@ fn cad_assembly_playback(source,from,to,frames,duration_ms) {
     let check=j_object();cg_j_text(check,"status","unchecked");cg_j_text(check,"method","Playback frames are not collision-checked; inspect a selected pose");j_add(check,"pairs",j_array());
     let metadata=ca_metadata(assembly,from);j_add(metadata,"collision_check",check);j_add(mesh,"assembly",metadata);
     let moving=cg_array();let displayed=cg_array();let inverse=cg_array();let bounds=cg_array();let ids=cg_json_array();let rows=load64(assembly);let i=0;
-    let minimum=cg_v(500000001,500000001,500000001);let maximum=cg_v(-500000001,-500000001,-500000001);
+    let minimum=cg_v(5000000001,5000000001,5000000001);let maximum=cg_v(-5000000001,-5000000001,-5000000001);
     let solid_index=0;
     while i<cg_count(rows) && !cg_error {
         let row=cg_at(rows,i);let moves=cap_moving(row);

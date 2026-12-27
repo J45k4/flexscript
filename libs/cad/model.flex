@@ -1,5 +1,5 @@
 // Parametric CSG document compiler. Source is bounded data, never executable code.
-import "csg.flex";
+import "solid-tools.flex";
 import "board.flex";
 import "revolve.flex";
 import "faceted.flex";
@@ -71,11 +71,11 @@ fn cg_feature_rows(nodes,order) {
 }
 
 fn cg_combines(type) {
-    return m_eq(type,"union") || m_eq(type,"subtract") || m_eq(type,"intersect");
+    return cg_tool_binary(type);
 }
 
 fn cg_modifier(type) {
-    return m_eq(type,"transform") || m_eq(type,"hole") || m_eq(type,"shell") || m_eq(type,"chamfer") || m_eq(type,"fillet");
+    return cg_tool_unary(type) || m_eq(type,"transform") || m_eq(type,"hole") || m_eq(type,"shell") || m_eq(type,"chamfer") || m_eq(type,"fillet");
 }
 
 fn cg_feature(p,built,sketches,segments,parameters) {
@@ -92,7 +92,11 @@ fn cg_feature(p,built,sketches,segments,parameters) {
     }
 
     let shape=0;let plane=0;let face=0;
-    if m_eq(type,"box") {
+    if cg_tool_generator(type) {
+        shape=cg_tool_create(type,p);
+    }else if cg_tool_unary(type) {
+        shape=cg_tool_modify(type,cg_lookup(built,j_string(p,"source")),p);
+    }else if m_eq(type,"box") {
         shape=cg_box(cg_vector(j_get(p,"size"),0));
     }else if m_eq(type,"extrude") {
         let profile=j_integer(sketches,j_string(p,"sketch"));
@@ -122,13 +126,14 @@ fn cg_feature(p,built,sketches,segments,parameters) {
     }else if cg_combines(type) {
         let a=cg_lookup(built,j_string(p,"a"));
         let b=cg_lookup(built,j_string(p,"b"));
-        if !cg_error {shape=cg_boolean(a,b,type);}
+        if !cg_error {shape=cg_tool_combine(type,a,b);}
     }else if m_eq(type,"transform") {
         shape=cg_lookup(built,j_string(p,"source"));
     }else {
-        return cg_fail("Supported nodes: box, extrude, revolve, hole, shell, chamfer, fillet, faceted, drilled-board, cylinder, sphere, transform, union, subtract, intersect");
+        return cg_fail(m_cat("Unsupported CAD node type: ",type));
     }
     if !shape || cg_error {return 0;}
+    if !plane && !face && !j_get(p,"position") && !j_get(p,"rotation") {return shape;}
     let placed=cg_transform(shape,cg_vector(j_get(p,"position"),1),cg_vector(j_get(p,"rotation"),1));
     if plane && !cg_error {return cg_transform(placed,load64(plane),load64(plane+8));}
     if face && !cg_error {

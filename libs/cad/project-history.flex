@@ -1,11 +1,15 @@
 // Edit the feature history on a document copy so failed changes are atomic.
 import "project.flex";
 fn pc_remove_field(object,key) {
-    let link=object+16;
+    let link=object+16;let previous=0;
     while load64(link) {
         let field=load64(link);
-        if m_eq(load64(field+32),key) {store64(link,load64(field+24));return 1;}
-        link=field+24;
+        if m_eq(load64(field+32),key) {
+            store64(link,load64(field+24));
+            if load64(object+40)==field {store64(object+40,previous);}
+            return 1;
+        }
+        previous=field;link=field+24;
     }
     return 0;
 }
@@ -49,7 +53,7 @@ fn pc_history_face_dep(nodes,ref,id) {
     return m_eq(j_string(face,"sourceId"),id);
 }
 fn pc_history_depends(nodes,node,id) {
-    if m_eq(j_string(node,"sourceId"),id) || m_eq(j_string(node,"targetId"),id) || pc_history_face_dep(nodes,node,id) {return 1;}
+    if m_eq(j_string(node,"sourceId"),id) || m_eq(j_string(node,"targetId"),id) || m_eq(j_string(node,"toolId"),id) || pc_history_face_dep(nodes,node,id) {return 1;}
     if m_eq(j_string(node,"type"),"chamfer") {
         let edge=pc_find(nodes,j_string(node,"edgeId"));
         if m_eq(j_string(edge,"type"),"edge") && m_eq(j_string(edge,"sourceId"),id) {return 1;}
@@ -81,7 +85,10 @@ fn pc_history_targets(nodes) {
         let op=j_string(row,"operation");
         if pc_model_feature(row) {
             if m_eq(op,"newBody") {target=j_string(row,"id");}
-            else if m_eq(op,"cut") || m_eq(op,"join") {cg_j_text(targets,j_string(row,"id"),target);}
+            else if m_eq(op,"modify") {
+                if m_len(j_string(row,"targetId")) {target=j_string(row,"targetId");}
+                cg_j_text(targets,j_string(row,"id"),target);
+            }else if m_eq(op,"cut") || m_eq(op,"join") {cg_j_text(targets,j_string(row,"id"),target);}
         }
         row=load64(row+24);
     }
@@ -115,7 +122,7 @@ fn pc_history_delete_dependencies(nodes,feature) {
         if !cg_step() {return 0;}
         if row==feature {between_bodies=m_eq(j_string(feature,"type"),"extrude");}
         else {
-            if m_eq(j_string(row,"sourceId"),id) || m_eq(j_string(row,"targetId"),id) {
+            if m_eq(j_string(row,"sourceId"),id) || m_eq(j_string(row,"targetId"),id) || m_eq(j_string(row,"toolId"),id) {
                 return cg_fail("Other features depend on this feature");
             }
             let op=j_string(row,"operation");

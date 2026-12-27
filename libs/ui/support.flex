@@ -15,7 +15,12 @@ fn m_print(fd,s) {return syscall(1,fd,s,m_len(s),0,0,0);}
 fn m_die(s) {m_print(2,"Monolith: ");m_print(2,s);m_print(2,"\n");syscall(60,1,0,0,0,0,0);return 0;}
 fn m_assert(ok,s) {if !ok {m_die(s);}return 0;}
 fn m_take(n) {
-    m_assert(n>=0 && n<16777216,"allocation limit");n=(n+7)/8*8;
+    m_assert(n>=0 && n<16777216,"allocation limit");
+    return m_take_block(n);
+}
+fn m_take_block(n) {
+    m_assert((n>=0 && n<16777216) || n==33554432 || n==67108864,"allocation limit");
+    n=(n+7)/8*8;
     if !m_blocks || n>m_capacity-m_used {
         let size=65536;if n+16>size {size=(n+4111)/4096*4096;}
         let p=0;
@@ -57,8 +62,19 @@ fn m_number(s) {
     while load8(s+i) {let c=load8(s+i);if c<48 || c>57 || n>(9223372036854775807-c+48)/10 {return -1;}n=n*10+c-48;i=i+1;}return n;
 }
 fn m_buffer() {let b=m_take(24);store64(b,0);store64(b+8,0);store64(b+16,0);return b;}
+// Only file writers opt into a larger fixed-size arena block. A normal
+// response cannot grow into one, and arena reset still reclaims the storage.
+fn m_reserve_file(b,capacity) {
+    m_assert(capacity==33554432 || capacity==67108864,"file capacity");
+    let n=load64(b+8);m_assert(n<capacity,"file length");
+    let data=m_take_block(capacity);
+    if n {m_copy(data,load64(b),n);}
+    store8(data+n,0);store64(b,data);store64(b+16,capacity);return b;
+}
 fn m_append(b,s,n) {
-    let size=load64(b+8);let cap=load64(b+16);m_assert(n>=0 && size+n<8388608,"response limit");
+    let size=load64(b+8);let cap=load64(b+16);let limit=8388608;
+    if cap==33554432 || cap==67108864 {limit=cap;}
+    m_assert(n>=0 && n<limit-size,"response limit");
     if size+n+1>cap {let next=1024;while next<size+n+1 {next=next*2;}let p=m_take(next);m_copy(p,load64(b),size);store64(b,p);store64(b+16,next);}
     m_copy(load64(b)+size,s,n);store64(b+8,size+n);store8(load64(b)+size+n,0);return b;
 }

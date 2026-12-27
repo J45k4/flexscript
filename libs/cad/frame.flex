@@ -1,6 +1,9 @@
 // Frame axes are unit vectors scaled by 1e9. Positions use integer nanometres.
 import "api.flex";
 
+// Both the source face map and profile evaluator use this preview setting.
+global pc_circle_smooth_render=0;
+
 fn pc_frame(origin,u,v,n,mirrored) {
     let frame=m_take(40);
     store64(frame,origin);store64(frame+8,u);store64(frame+16,v);

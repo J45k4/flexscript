@@ -34,7 +34,19 @@ fn j_utf8(b,c) {
     else {n=4;store8(p,240|(c>>18));store8(p+1,128|((c>>12)&63));store8(p+2,128|((c>>6)&63));store8(p+3,128|(c&63));}m_append(b,p,n);return 0;
 }
 fn j_parse_string() {
-    if j_pos>=j_size || load8(j_source+j_pos)!=34 {j_error=1;return "";}j_pos=j_pos+1;let b=m_buffer();
+    if j_pos>=j_size || load8(j_source+j_pos)!=34 {j_error=1;return "";}j_pos=j_pos+1;
+    // Copy plain strings once. Escapes still use the decoder below, but
+    // copy the preceding plain prefix in bulk and keep the same size bound.
+    let start=j_pos;
+    while j_pos<j_size && load8(j_source+j_pos)>=32 && load8(j_source+j_pos)!=92 {
+        if j_pos-start>=8388608 {j_error=1;return "";}
+        if load8(j_source+j_pos)==34 {
+            let plain=m_slice(j_source+start,j_pos-start);j_pos=j_pos+1;return plain;
+        }
+        j_pos=j_pos+1;
+    }
+    if j_pos==j_size || load8(j_source+j_pos)!=92 || j_pos-start>=8388608 {j_error=1;return "";}
+    let b=m_buffer();if j_pos>start {m_append(b,j_source+start,j_pos-start);}
     while j_pos<j_size && !j_error {
         let c=load8(j_source+j_pos);j_pos=j_pos+1;
         if c==34 {return m_data(b);}if c<32 {j_error=1;return "";}

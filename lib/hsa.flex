@@ -246,6 +246,13 @@ fn hsa_open() {
     }
     // hsa_queue_create(agent, size, type, callback, data, priv_size, group_size, &queue)
     let qcreate_sym = hsa_sym("hsa_queue_create");
+    // Resolve queue and completion operations before publishing a packet.
+    if !qcreate_sym || !hsa_sym("hsa_queue_add_write_index_relaxed")
+        || !hsa_sym("hsa_signal_store_screlease") || !hsa_sym("hsa_signal_wait_scacquire") {
+        syscall(11, info, 8, 0, 0, 0, 0);
+        hsa_call("hsa_shut_down", 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
     let args = alloc(64);
     store64(args + 0, hsa_gpu_agent);
     store64(args + 8, qsize);
@@ -254,10 +261,11 @@ fn hsa_open() {
     store64(args + 32, 0);
     store64(args + 40, -1 & 4294967295); // UINT32_MAX: let runtime size
     store64(args + 48, -1 & 4294967295);
+    store64(info, 0); // previous contents were a queue size, never a queue pointer
     store64(args + 56, info);
     let qrc = ffi_words_call(hsa_ffi_ctx, qcreate_sym, args, 8) & 4294967295;
     syscall(11, args, 64, 0, 0, 0, 0);
-    hsa_queue = load64(info);
+    if !qrc { hsa_queue = load64(info); }
     syscall(11, info, 8, 0, 0, 0, 0);
     if qrc || !hsa_queue {
         hsa_status = qrc;
@@ -265,6 +273,8 @@ fn hsa_open() {
         hsa_call("hsa_shut_down", 0, 0, 0, 0, 0, 0);
         return 0;
     }
+    // From here on partial setup failures unwind through hsa_close().
+    hsa_is_open = 1;
     hsa_queue_base = load64(hsa_queue + 8);
     hsa_queue_doorbell = load64(hsa_queue + 16);
     hsa_queue_size = hsa_get_u32_le(hsa_queue + 24);
@@ -281,19 +291,15 @@ fn hsa_open() {
 
     hsa_kernarg_ring = hsa_pool_alloc(hsa_kernarg_pool, hsa_kernarg_slots * hsa_kernarg_stride);
     if !hsa_kernarg_ring { hsa_close(); return 0; }
-    hsa_allow_gpu(hsa_kernarg_ring);
+    if hsa_allow_gpu(hsa_kernarg_ring) { hsa_close(); return 0; }
 
-    hsa_stage_buf = hsa_pool_alloc(hsa_host_pool, hsa_stage_bytes);
-    if !hsa_stage_buf { hsa_close(); return 0; }
-    hsa_allow_gpu(hsa_stage_buf);
-
-    hsa_is_open = 1;
     hsa_status = 0;
     hsa_error_text = 0;
     return 1;
 }
 
 fn hsa_close() {
+    if hsa_pending_sync { hsa_wait(); }
     if hsa_stage_buf { hsa_call("hsa_amd_memory_pool_free", hsa_stage_buf, 0, 0, 0, 0, 0); hsa_stage_buf = 0; }
     if hsa_kernarg_ring { hsa_call("hsa_amd_memory_pool_free", hsa_kernarg_ring, 0, 0, 0, 0, 0); hsa_kernarg_ring = 0; }
     if hsa_comp_sig { hsa_call("hsa_signal_destroy", hsa_comp_sig, 0, 0, 0, 0, 0); hsa_comp_sig = 0; }
@@ -317,7 +323,7 @@ fn hsa_alloc_host(bytes) {
     if bytes <= 0 { return 0; }
     let aligned = (bytes + 4095) & -4096;
     let ptr = hsa_pool_alloc(hsa_host_pool, aligned);
-    if ptr { hsa_allow_gpu(ptr); }
+    if ptr && hsa_allow_gpu(ptr) { hsa_free(ptr); return 0; }
     return ptr;
 }
 fn hsa_free(ptr) {
@@ -330,8 +336,16 @@ fn hsa_copy_bytes(dst, src, n) {
     while i < n { store8(dst + i, load8(src + i)); i = i + 1; }
     return 0;
 }
+// Mapped host buffers need no bulk transfer scratch. Reserve it only for
+// callers that actually upload or download device-local allocations.
+fn hsa_ensure_staging() {
+    if !hsa_is_open || hsa_stage_bytes <= 0 { return 0; }
+    if !hsa_stage_buf { hsa_stage_buf = hsa_alloc_host(hsa_stage_bytes); }
+    return hsa_stage_buf;
+}
 fn hsa_upload(gpu_dst, host_src, bytes) {
     if bytes <= 0 { return 0; }
+    if !hsa_ensure_staging() { return -1; }
     let off = 0;
     while off < bytes {
         let chunk = bytes - off;
@@ -344,6 +358,7 @@ fn hsa_upload(gpu_dst, host_src, bytes) {
 }
 fn hsa_download(host_dst, gpu_src, bytes) {
     if bytes <= 0 { return 0; }
+    if !hsa_ensure_staging() { return -1; }
     let off = 0;
     while off < bytes {
         let chunk = bytes - off;
@@ -360,7 +375,10 @@ fn hsa_zero_gpu(gpu_ptr, bytes) {
     return hsa_call("hsa_amd_memory_fill", gpu_ptr, 0, words, 0, 0, 0);
 }
 
-// Module record (48 bytes): [exec, reader, kernel_object, priv_size, group_size, kernarg_size]
+// Module record (64 bytes): exec, reader, kernel object, private, group,
+// kernarg size, owned file mapping and mapping length.
+// The caller must retain buf until hsa_unload_module. The file loader
+// below transfers its mapping to the module and releases it on unload.
 fn hsa_load_hsaco(buf, len) {
     if !hsa_is_open || !buf || len <= 0 { hsa_status = -10003; return 0; }
     let tmp = alloc(16);
@@ -396,26 +414,36 @@ fn hsa_load_hsaco(buf, len) {
     }
     let sym = load64(tmp);
     hsa_zero(tmp, 16);
-    hsa_call("hsa_executable_symbol_get_info", sym, 22, tmp, 0, 0, 0); // KERNEL_OBJECT
+    rc = hsa_call("hsa_executable_symbol_get_info", sym, 22, tmp, 0, 0, 0); // KERNEL_OBJECT
     let kobj = load64(tmp);
     hsa_zero(tmp, 16);
-    hsa_call("hsa_executable_symbol_get_info", sym, 14, tmp, 0, 0, 0); // PRIV_SEG_SIZE
+    rc = rc | hsa_call("hsa_executable_symbol_get_info", sym, 14, tmp, 0, 0, 0); // PRIV_SEG_SIZE
     let priv = hsa_get_u32_le(tmp);
     hsa_zero(tmp, 16);
-    hsa_call("hsa_executable_symbol_get_info", sym, 13, tmp, 0, 0, 0); // GROUP_SEG_SIZE
+    rc = rc | hsa_call("hsa_executable_symbol_get_info", sym, 13, tmp, 0, 0, 0); // GROUP_SEG_SIZE
     let grp = hsa_get_u32_le(tmp);
     hsa_zero(tmp, 16);
-    hsa_call("hsa_executable_symbol_get_info", sym, 11, tmp, 0, 0, 0); // KERNARG_SEG_SIZE
+    rc = rc | hsa_call("hsa_executable_symbol_get_info", sym, 11, tmp, 0, 0, 0); // KERNARG_SEG_SIZE
     let karg = hsa_get_u32_le(tmp);
     syscall(11, tmp, 16, 0, 0, 0, 0);
 
-    let mod = alloc(48);
+    let mod = alloc(64);
+    if rc || mod <= 0 || !kobj || !karg || karg > hsa_kernarg_stride {
+        if mod > 0 { syscall(11, mod, 64, 0, 0, 0, 0); }
+        hsa_call("hsa_executable_destroy", exec, 0, 0, 0, 0, 0);
+        hsa_call("hsa_code_object_reader_destroy", reader, 0, 0, 0, 0, 0);
+        hsa_status = -10003;
+        hsa_error_text = "Invalid HSA kernel descriptor";
+        return 0;
+    }
     store64(mod + 0, exec);
     store64(mod + 8, reader);
     store64(mod + 16, kobj);
     store64(mod + 24, priv);
     store64(mod + 32, grp);
     store64(mod + 40, karg);
+    store64(mod + 48, 0);
+    store64(mod + 56, 0);
     return mod;
 }
 
@@ -426,6 +454,7 @@ fn hsa_load_hsaco_file(path) {
     syscall(8, fd, 0, 0, 0, 0, 0);
     if len <= 0 { syscall(3, fd, 0, 0, 0, 0, 0); return 0; }
     let buf = alloc(len);
+    if buf <= 0 { syscall(3, fd, 0, 0, 0, 0, 0); return 0; }
     let got = 0;
     let reading = 1;
     while got < len && reading {
@@ -436,7 +465,8 @@ fn hsa_load_hsaco_file(path) {
     syscall(3, fd, 0, 0, 0, 0, 0);
     if got != len { syscall(11, buf, len, 0, 0, 0, 0); return 0; }
     let mod = hsa_load_hsaco(buf, len);
-    syscall(11, buf, len, 0, 0, 0, 0);
+    if mod { store64(mod + 48, buf); store64(mod + 56, len); }
+    else { syscall(11, buf, len, 0, 0, 0, 0); }
     return mod;
 }
 
@@ -444,7 +474,8 @@ fn hsa_unload_module(mod) {
     if !mod { return 0; }
     if load64(mod + 0) { hsa_call("hsa_executable_destroy", load64(mod + 0), 0, 0, 0, 0, 0); }
     if load64(mod + 8) { hsa_call("hsa_code_object_reader_destroy", load64(mod + 8), 0, 0, 0, 0, 0); }
-    syscall(11, mod, 48, 0, 0, 0, 0);
+    if load64(mod + 48) { syscall(11, load64(mod + 48), load64(mod + 56), 0, 0, 0, 0); }
+    syscall(11, mod, 64, 0, 0, 0, 0);
     return 0;
 }
 
@@ -457,17 +488,32 @@ fn hsa_ring() {
 
 fn hsa_wait() {
     if !hsa_pending_sync { return 0; }
-    // Wait until completion signal == 0 (timeout UINT64_MAX, BLOCKED).
-    hsa_call_i64("hsa_signal_wait_scacquire", hsa_comp_sig, 0, 0, -1, 0, 0);
+    // A wait may wake spuriously. Never reuse a mapped output buffer
+    // while the completion signal is still positive (condition LT 1).
+    let value = 1;
+    while value > 0 {
+        value = hsa_call_i64("hsa_signal_wait_scacquire", hsa_comp_sig, 2, 1, -1, 0, 0);
+    }
     hsa_pending_sync = 0;
+    if value < 0 { hsa_status = value; hsa_error_text = "HSA dispatch failed"; return -1; }
     return 0;
 }
 
 // Enqueue a 3D kernel dispatch matching Flexscript's rdna-gfx1201 kernarg ABI.
 // If sync==0, caller pipelines multiple dispatches and flushes with a sync==1
-// dispatch (or hsa_ring()+hsa_wait()). Never enqueue more than hsa_kernarg_slots
+// dispatch or signaled hsa_enqueue_3d. Never enqueue more than hsa_kernarg_slots
 // unwaited dispatches without syncing.
 fn hsa_dispatch_3d(mod, gx, gy, gz, bx, by, bz, group_bytes, input, output, count, words8, sync) {
+    let rc = hsa_enqueue_3d(mod, gx, gy, gz, bx, by, bz, group_bytes, input, output, count, words8, sync);
+    if rc || !sync { return rc; }
+    return hsa_wait();
+}
+
+// With signal=1 publish the packet and ring the doorbell now, but let the
+// caller overlap independent host work before hsa_wait(). Only one signaled
+// group may be in flight on this adapter's shared completion signal.
+fn hsa_enqueue_3d(mod, gx, gy, gz, bx, by, bz, group_bytes, input, output, count, words8, signal) {
+    if hsa_pending_sync { hsa_status = -10003; return -1; }
     if !hsa_is_open || !mod { hsa_status = -10003; return -1; }
     let slot = hsa_kernarg_ring + (hsa_kernarg_slot % hsa_kernarg_slots) * hsa_kernarg_stride;
     hsa_kernarg_slot = hsa_kernarg_slot + 1;
@@ -490,13 +536,11 @@ fn hsa_dispatch_3d(mod, gx, gy, gz, bx, by, bz, group_bytes, input, output, coun
     hsa_u16_le(slot + 104, bz);
 
     let pidx = hsa_call_i64("hsa_queue_add_write_index_relaxed", hsa_queue, 1, 0, 0, 0, 0);
+    if pidx < 0 { return -1; }
     let pkt = hsa_queue_base + (pidx & (hsa_queue_size - 1)) * 64;
     let grp = load64(mod + 32);
     if group_bytes > grp { grp = group_bytes; }
 
-    hsa_u16_le(pkt + 2, 3); // setup = 3 dimensions
-    hsa_u16_le(pkt + 4, bx);
-    hsa_u16_le(pkt + 6, by);
     hsa_u16_le(pkt + 8, bz);
     hsa_u16_le(pkt + 10, 0);
     hsa_u32_le(pkt + 12, gx * bx); // grid_size is total work-items in HSA
@@ -507,19 +551,18 @@ fn hsa_dispatch_3d(mod, gx, gy, gz, bx, by, bz, group_bytes, input, output, coun
     store64(pkt + 32, load64(mod + 16));      // kernel_object
     store64(pkt + 40, slot);                  // kernarg_address
     store64(pkt + 48, 0);                     // reserved2
-    if sync {
+    if signal {
         hsa_call_i64("hsa_signal_store_screlease", hsa_comp_sig, 1, 0, 0, 0, 0);
         store64(pkt + 56, hsa_comp_sig);
         hsa_pending_sync = 1;
     } else {
         store64(pkt + 56, 0);
     }
-    // Publish packet header LAST (KERNEL_DISPATCH=2 | BARRIER=1<<8 | ACQ_SYS=2<<9 | REL_SYS=2<<11).
-    hsa_u16_le(pkt + 0, 0x1502);
+    // One aligned x86-64 store publishes the valid header last, together
+    // with setup (3D) and the first two workgroup dimensions. Byte stores
+    // could expose a dispatch before its barrier and fence bits are ready.
+    store64(pkt, 0x31502 | (bx << 32) | (by << 48));
     hsa_last_pidx = pidx;
-    if sync {
-        hsa_ring();
-        hsa_wait();
-    }
+    if signal { hsa_ring(); }
     return 0;
 }

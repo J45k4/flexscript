@@ -40,8 +40,7 @@ fn pc_edge_walk(links,end,seed,edge) {
 }
 // Edge records hold A, B, normal pair, inward pair and a straight flag.
 fn pc_body_edges(shape) {
-    cg_mesh_vertices=cg_array();cg_mesh_bins=m_take(32768);let bins=m_take(32768);
-    let i=0;while i<4096 {store64(cg_mesh_bins+i*8,0);store64(bins+i*8,0);i=i+1;}
+    cg_vertex_index(4096);let bins=cg_zero_words(4096);let i=0;
     let faces=cg_array();i=0;
     while i<cg_count(shape) && !cg_error {
         let verts=load64(cg_at(shape,i));let canonical=cg_array();let j=0;
@@ -214,8 +213,7 @@ fn pc_ce_next(verts,sharp,sgrp0,sgrp1,shead,adj,used,v,cur) {
     return best;
 }
 fn pc_body_curved_edges(shape) {
-    cg_mesh_vertices=cg_array();cg_mesh_bins=m_take(32768);let bins=m_take(32768);
-    let i=0;while i<4096 {store64(cg_mesh_bins+i*8,0);store64(bins+i*8,0);i=i+1;}
+    cg_vertex_index(4096);let bins=cg_zero_words(4096);let i=0;
     let faces=cg_array();let fcount=cg_count(shape);i=0;
     while i<fcount && !cg_error {
         let verts=load64(cg_at(shape,i));let canonical=cg_array();let j=0;
@@ -608,7 +606,7 @@ fn pc_ce_bevel_convex(shape,chain,size,rounded) {
         let a=cg_v(0,n,cg_dot(n,p));let b=cg_v(0,m,cg_dot(m,p));
         if !rounded {
             let setback=size*sine/1000000000;
-            let pl=cet_slice_plane(a,b,5000000000,5000000000,setback,0);
+            let pl=cet_slice_plane(a,b,500000000,500000000,setback,0);
             out=cc_clip(out,load64(pl),load64(pl+8));
         }else {
             let s=1;
