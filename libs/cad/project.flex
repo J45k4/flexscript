@@ -216,7 +216,48 @@ fn pc_pipe_sweep(feature) {
     }
     return out;
 }
+// Solid modifiers target a body by its generating feature ID, or the active
+// body when omitted. A consumed tool is removed only after evaluation has
+// succeeded. The saved source nodes always remain in the feature history.
+fn pc_tool_body(bodies,id) {
+    let i=0;
+    while i<cg_count(bodies) {
+        let body=cg_at(bodies,i);
+        if m_eq(load64(body),id) {return body;}
+        i=i+1;
+    }
+    return cg_fail("Solid tool references a missing or suppressed body");
+}
+fn pc_modify_body(bodies,active,row) {
+    let kind=j_string(row,"kind");let target=active;let tool=0;let shape=0;
+    if !m_eq(j_string(row,"operation"),"modify") {return cg_fail("Solid modifier operation must be modify");}
+    if j_get(row,"targetId") {target=pc_tool_body(bodies,j_string(row,"targetId"));}
+    if !target {return cg_fail("Solid modifier needs a target body");}
+    if cg_tool_unary(kind) {
+        shape=cg_tool_modify(kind,load64(target+24),row);
+    }else if cg_tool_binary(kind) {
+        tool=pc_tool_body(bodies,j_string(row,"toolId"));
+        if !tool || tool==target {return cg_fail("Select two distinct bodies for a binary operation");}
+        shape=cg_tool_combine(kind,load64(target+24),load64(tool+24));
+    }else {return cg_fail("Unknown solid modifier kind");}
+    if cg_error || !cg_count(shape) {return cg_fail("Solid tool produced an empty result");}
+    if tool && !j_value(j_get(row,"keepTool")) {
+        let data=load64(bodies+16);let i=0;let n=0;
+        while i<cg_count(bodies) {
+            let item=cg_at(bodies,i);
+            if item!=tool {store64(data+n*8,item);n=n+1;}
+            i=i+1;
+        }
+        store64(bodies,n);
+    }
+    store64(target+24,shape);return target;
+}
 fn pc_profile_feature(nodes,feature,bodies,sources) {
+    if m_eq(j_string(feature,"type"),"solidTool") {
+        let shape=cg_tool_create(j_string(feature,"kind"),feature);
+        if cg_error || (!j_get(feature,"position") && !j_get(feature,"rotation")) {return shape;}
+        return cg_transform(shape,cg_vector(j_get(feature,"position"),1),cg_vector(j_get(feature,"rotation"),1));
+    }
     if m_eq(j_string(feature,"type"),"pipeSweep") {return pc_pipe_sweep(feature);}
     if m_eq(j_string(feature,"type"),"faceted") {return cf_solid(feature);}
     if m_eq(j_string(feature,"type"),"loft") {return pc_loft(nodes,feature,sources);}
@@ -258,6 +299,11 @@ fn pc_profile_feature(nodes,feature,bodies,sources) {
             start=low-margin;depth=high-low+2*margin;
         }else if reverse {start=low;depth=-low;}else {depth=high;}
         if depth<=0 {return cg_fail("Target is unreachable in the extrusion direction");}
+    }
+    if j_get(feature,"startOffset") {
+        if m_len(end) && !m_eq(end,"blind") {return cg_fail("Start offset requires a blind extrusion");}
+        let offset=cg_number(j_get(feature,"startOffset"));if cg_error {return 0;}
+        start=start+offset;face_start=face_start+offset;
     }
     if depth<10000 || cg_abs(start)>5000000000 || cg_abs(start+depth)>5000000000 {
         return cg_fail("Extrusion extent exceeds geometry limits");
@@ -389,9 +435,12 @@ fn pc_walk_part_features(part,sources,statuses,stop,full_timeline,seen,normalize
             if m_eq(state,"active") {
                 let source_count=cg_count(sources);
                 if !cg_error {
-                    if m_eq(kind,"edgeFinish") {pc_apply_edge_finish(bodies,row);}
+                    if m_eq(kind,"solidTool") && !cg_tool_generator(j_string(row,"kind")) {
+                        let changed=pc_modify_body(bodies,active_body,row);
+                        if changed {active_body=changed;}
+                    }else if m_eq(kind,"edgeFinish") {pc_apply_edge_finish(bodies,row);}
                     else if m_eq(kind,"chamfer") {pc_check_chamfer_result(chamfers,nodes,sources,row);}
-                    else if !m_eq(kind,"extrude") && !m_eq(kind,"revolve") && !m_eq(kind,"loft") && !m_eq(kind,"pipeSweep") && !m_eq(kind,"faceted") {cg_fail("Unsupported solid feature");}
+                    else if !m_eq(kind,"extrude") && !m_eq(kind,"revolve") && !m_eq(kind,"loft") && !m_eq(kind,"pipeSweep") && !m_eq(kind,"solidTool") && !m_eq(kind,"faceted") {cg_fail("Unsupported solid feature");}
                     else {
                         let shape=pc_profile_feature(nodes,row,bodies,sources);
                         if chamfers && shape && !cg_error && m_eq(kind,"extrude") {
@@ -417,7 +466,7 @@ fn pc_walk_part_features(part,sources,statuses,stop,full_timeline,seen,normalize
                     // A failed extrusion can already have registered its face
                     // frame. A later sketch cannot use that abandoned source.
                     store64(sources,source_count);
-                    if !m_eq(kind,"extrude") && !m_eq(kind,"loft") && !m_eq(kind,"pipeSweep") && !m_eq(kind,"faceted") && !m_eq(kind,"edgeFinish") && !m_eq(kind,"revolve") && !m_eq(kind,"chamfer") {return bodies;}
+                    if !m_eq(kind,"extrude") && !m_eq(kind,"loft") && !m_eq(kind,"pipeSweep") && !m_eq(kind,"solidTool") && !m_eq(kind,"faceted") && !m_eq(kind,"edgeFinish") && !m_eq(kind,"revolve") && !m_eq(kind,"chamfer") {return bodies;}
                     if cg_work>2000000 || m_now()>cg_deadline || m_eq(cg_error,"Geometry polygon/vertex limit exceeded") {return bodies;}
                     state="error";message=cg_error;cg_error=0;
                 }

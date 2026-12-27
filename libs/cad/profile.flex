@@ -8,8 +8,6 @@ import "project-legacy-primitives.flex";
 
 import "project-line-records.flex";
 
-global pc_circle_smooth_render=0;
-
 fn pc_oriented_point(origin,x,y,cosine,sine) {
     let px=load64(origin)+(x*cosine-y*sine)/1000000;
     let py=load64(origin+8)+(x*sine+y*cosine)/1000000;
@@ -406,16 +404,52 @@ fn pc_prism_in_range(points,frame,start,depth,limit) {
     return pc_prism_scaled(points,frame,start,depth,limit,1000000);
 }
 fn pc_prism_scaled(points,frame,start,depth,limit,scale) {
-    let bottom=cg_array();let top=cg_array();let i=0;
-    while i<cg_count(points) && !cg_error {
-        let uv=cg_at(points,i);let x=load64(uv);let y=load64(uv+8);
-        cg_push(bottom,pc_frame_point(frame,x,y,start,limit));
-        cg_push(top,pc_frame_point(frame,x*scale/1000000,y*scale/1000000,start+depth,limit));i=i+1;
+    let count=cg_count(points);let bottom=cg_reserve(count);let top=cg_reserve(count);let i=0;
+    if count>cg_vertex_limit || !cg_charge(count*2) {return cg_fail("Extrusion profile exceeds the vertex budget");}
+    let data=load64(points+16);let end=start+depth;
+    let u=load64(frame+8);let v=load64(frame+16);let w=load64(frame+24);
+    let origin=load64(frame);let axis=0;
+    if scale==1000000 && !load64(origin) && !load64(origin+8) && !load64(origin+16)
+        && cg_abs(start)<=limit && cg_abs(end)<=limit {
+        if load64(u)==1000000000 && !load64(u+8) && !load64(u+16) && !load64(v) && !load64(w) {
+            if load64(v+8)==1000000000 && !load64(v+16) && !load64(w+8) && load64(w+16)==1000000000 {axis=1;}
+            if !load64(v+8) && load64(v+16)== -1000000000 && load64(w+8)==1000000000 && !load64(w+16) {axis=2;}
+        }
+        if !load64(u) && load64(u+8)==1000000000 && !load64(u+16)
+            && !load64(v) && !load64(v+8) && load64(v+16)==1000000000
+            && load64(w)==1000000000 && !load64(w+8) && !load64(w+16) {axis=3;}
     }
-    return pc_prism_faces(points,bottom,top,load64(frame+32));
+    let pool=0;if axis && depth>100 && count<=cg_vertex_limit/2 {pool=m_take(count*64);}
+    let lower=load64(bottom+16);let upper=load64(top+16);
+    while i<count && !cg_error {
+        let uv=load64(data+i*8);let x=load64(uv);let y=load64(uv+8);
+        let a=0;let b=0;
+        if pool && cg_abs(x)<=limit && cg_abs(y)<=limit {
+            a=pool+i*64;b=a+32;
+            if axis==1 {
+                store64(a,x);store64(a+8,y);store64(a+16,start);
+                store64(b,x);store64(b+8,y);store64(b+16,end);
+            }else if axis==2 {
+                store64(a,x);store64(a+8,start);store64(a+16,-y);
+                store64(b,x);store64(b+8,end);store64(b+16,-y);
+            }else {
+                store64(a,start);store64(a+8,x);store64(a+16,y);
+                store64(b,end);store64(b+8,x);store64(b+16,y);
+            }
+        }else {
+            a=pc_frame_point(frame,x,y,start,limit);
+            b=pc_frame_point(frame,x*scale/1000000,y*scale/1000000,end,limit);
+        }
+        store64(lower+i*8,a);store64(upper+i*8,b);i=i+1;
+    }
+    if cg_error {return 0;}
+    store64(bottom,count);store64(top,count);
+    let faces=pc_prism_faces(points,bottom,top,load64(frame+32));
+    if faces && pool && !cg_error {store64(faces+24,cg_v(pool,count*2,0));}
+    return faces;
 }
 fn pc_prism_faces(points,bottom,top,mirrored) {
-    let faces=cg_array();
+    let faces=cg_reserve(cg_count(points)+2);
     if !pc_prism_caps(points,bottom,top,faces) {return 0;}
     let i=0;
     while i<cg_count(points) && !cg_error {

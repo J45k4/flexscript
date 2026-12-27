@@ -1,6 +1,7 @@
 // Native Linux Wayland connection and xdg-shell surface. All protocol requests
 // use the six-argument array API, and events use one typed array dispatcher.
 // This first client owns one window; the GUI backend will share its connection.
+import "client-callback.flex";
 import "protocols.flex";
 import "../../../../lib/ffi.flex";
 import "display.flex";
@@ -24,7 +25,7 @@ fn wl_watch(c,proxy,kind,user){
     let m=load64(c+200);while m && (load64(m) || load64(m+8)!=kind){m=load64(m+24);}
     if !m{m=alloc(40);if m<0{return wl_fail(c,"Wayland listener allocation failed");}store64(m+24,load64(c+200));store64(c+200,m);}
     store64(m,proxy);store64(m+8,kind);store64(m+16,c);store64(m+32,user);
-    if load64(c+472){wl_call(c,"wl_proxy_set_queue",proxy,load64(c+472),0,0,0,0);}let dispatcher=load64(c+480);if !dispatcher{dispatcher=native_callback(wl_dispatch);}
+    if load64(c+472){wl_call(c,"wl_proxy_set_queue",proxy,load64(c+472),0,0,0,0);}let dispatcher=load64(c+480);if !dispatcher{dispatcher=wl_dispatch_address();}
     if wl_int(c,"wl_proxy_add_dispatcher",proxy,dispatcher,m,m,0,0)!=0{return wl_fail(c,"Cannot install Wayland dispatcher");}return proxy;
 }
 fn wl_destroy(c,proxy,request){

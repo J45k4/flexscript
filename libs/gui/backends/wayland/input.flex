@@ -1,5 +1,6 @@
 // Native seat input. wl_keyboard keymaps/masks feed xkbcommon client state;
 // button grabs follow Wayland implicit-grab semantics. One seat/window for now.
+import "input-callback.flex";
 import "keyboard.flex";
 import "clipboard.flex";
 import "cursor.flex";
@@ -73,6 +74,6 @@ fn wi_client_open_flags(title,width,height,flags){
     let clipboard=wc_context();store64(w+224,clipboard);if !clipboard{xk_free(k);syscall(11,w,1024,0,0,0,0);return 0;}
     let cursor=wn_context();store64(w+248,cursor);if !cursor{wc_close(0,clipboard);xk_free(k);syscall(11,w,1024,0,0,0,0);return 0;}
     let ime=wm_context();store64(w+256,ime);if !ime{wn_close(0,cursor);wc_close(0,clipboard);xk_free(k);syscall(11,w,1024,0,0,0,0);return wl_fail(0,"Cannot allocate native IME state");}
-    let c=wl_client_open_flags(0,title,width,height,native_callback(wi_dispatch),w,flags);if !c{wm_close(0,ime);wn_close(0,cursor);wc_close(0,clipboard);xk_free(k);syscall(11,w,1024,0,0,0,0);return 0;}store64(w,c);return c;
+    let c=wl_client_open_flags(0,title,width,height,wi_dispatch_address(),w,flags);if !c{wm_close(0,ime);wn_close(0,cursor);wc_close(0,clipboard);xk_free(k);syscall(11,w,1024,0,0,0,0);return 0;}store64(w,c);return c;
 }
 fn wi_close(c){let w=load64(c+192);if w{wm_close(c,load64(w+256));wn_close(c,load64(w+248));wc_close(c,load64(w+224));xk_free(load64(w+16));syscall(11,w,1024,0,0,0,0);store64(c+184,0);store64(c+192,0);}return 0;}

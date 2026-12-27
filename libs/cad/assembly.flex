@@ -1,6 +1,7 @@
 // Driven rigid-body assemblies over the native tessellated CSG kernel.
 // A mate aligns two local frames, with motion along/about their local Z axis.
 import "mesh.flex";
+import "spatial-batches.flex";
 import "assembly-pattern.flex";
 import "assembly-hierarchy.flex";
 
@@ -457,7 +458,7 @@ fn ca_evaluate(assembly,pose) {
 }
 fn ca_bounds(shape) {
     let out=m_take(48);let k=0;
-    while k<3 {store64(out+k*8,500000001);store64(out+24+k*8,-500000001);k=k+1;}
+    while k<3 {store64(out+k*8,5000000001);store64(out+24+k*8,-5000000001);k=k+1;}
     let i=0;while i<cg_count(shape) && !cg_error {
         let verts=load64(cg_at(shape,i));let j=0;
         while j<cg_count(verts) && !cg_error {
@@ -470,13 +471,7 @@ fn ca_bounds(shape) {
     }
     return out;
 }
-fn ca_overlap(a,b) {
-    let k=0;while k<3 {
-        // Face/edge contact is not positive-volume interference.
-        if load64(a+24+k*8)<=load64(b+k*8) || load64(b+24+k*8)<=load64(a+k*8) {return 0;}k=k+1;
-    }
-    return 1;
-}
+fn ca_overlap(a,b) {return cg_box_near(a,b,0);}
 fn ca_volume(shape) {
     let volume=0;if !cg_count(shape) {return 0;}
     // Translate near the origin to reduce cancellation in tiny overlaps.
@@ -500,21 +495,48 @@ fn ca_collision_tree(entry) {
     if !tree {tree=cg_tree_from(polys);store64(entry+24,tree);}
     return cg_tree_copy(tree);
 }
-fn ca_check(solids) {
-    let result=j_object();let pairs=j_array();let candidates=cg_array();
+fn ca_entries(solids) {
     let total=cg_count(solids);let entries=m_take(total*32);let i=0;
     while i<total && !cg_error {
         let entry=entries+i*32;let solid=cg_at(solids,i);
         store64(entry,solid);store64(entry+8,ca_bounds(load64(solid+24)));
         store64(entry+16,0);store64(entry+24,0);i=i+1;
     }
-    i=0;
+    return entries;
+}
+// Send all poses together. Only the broad phase crosses the device
+// boundary. The original, ordered BSP tests decide every interference.
+fn ca_batch_masks(rows,total) {
+    let frames=cg_count(rows);let job=cg_pair_job(total,frames);
+    if !job {return 0;}
+    let dst=load64(job);let f=0;
+    while f<frames {
+        let entries=cg_at(rows,f);let i=0;
+        while i<total {
+            cg_compute_copy(dst,load64(entries+i*32+8),48);
+            dst=dst+48;i=i+1;
+        }
+        f=f+1;
+    }
+    return cg_pair_run(job,total,frames,0);
+}
+fn ca_check(solids) {
+    let rows=cg_reserve(1);let entries=ca_entries(solids);
+    if cg_error {return ca_error();}
+    cg_push(rows,entries);let n=cg_count(solids);
+    return ca_check_frame(entries,n,ca_batch_masks(rows,n),0);
+}
+fn ca_check_frame(entries,total,masks,frame) {
+    let result=j_object();let pairs=j_array();let candidates=cg_array();let i=0;
     while i<total && !cg_error {
         let a=entries+i*32;let j=i+1;
         while j<total && !cg_error {
             if !cg_step() {return ca_error();}
             let b=entries+j*32;
-            if ca_overlap(load64(a+8),load64(b+8)) {
+            let near=0;
+            if masks {near=cg_pair_bit(masks,total,frame,i,j);}
+            else {near=ca_overlap(load64(a+8),load64(b+8));}
+            if near {
                 let pair=m_take(16);store64(pair,a);store64(pair+8,b);cg_push(candidates,pair);
                 store64(a+16,load64(a+16)+1);store64(b+16,load64(b+16)+1);
             }
@@ -664,12 +686,20 @@ fn cad_assembly_sweep(source,from,to,samples) {
     if samples<2 || samples>17 {cg_fail("Motion checks require 2-17 uniformly spaced samples including endpoints");return ca_error();}
     if !ca_validate_pose(assembly,from) || !ca_validate_pose(assembly,to) {return ca_error();}
     let frames=j_array();let collisions=0;let index=0;let mates=load64(assembly+8);
+    let rows=cg_reserve(samples);let poses=cg_reserve(samples);let total=0;
     while index<samples && !cg_error {
         let pose=ca_pose_frame(mates,from,to,index,samples-1);
         let solids=ca_evaluate(assembly,pose);if cg_error {return ca_error();}
         let mesh=cg_tessellate(solids);if cg_error {return ca_error();}
         if !j_value(j_get(mesh,"closed")) {cg_fail("Assembly components must be closed oriented solids");return ca_error();}
-        let check=ca_check(solids);if cg_error {return ca_error();}
+        if index && total!=cg_count(solids) {cg_fail("Inconsistent assembly sweep");return ca_error();}
+        total=cg_count(solids);cg_push(rows,ca_entries(solids));cg_push(poses,pose);index=index+1;
+    }
+    if cg_error {return ca_error();}
+    let masks=ca_batch_masks(rows,total);index=0;
+    while index<samples && !cg_error {
+        let pose=cg_at(poses,index);
+        let check=ca_check_frame(cg_at(rows,index),total,masks,index);if cg_error {return ca_error();}
         if m_eq(j_string(check,"status"),"interference") {collisions=collisions+1;}
         cg_j_int(check,"sample",index);j_add(check,"pose",pose);j_add(frames,0,check);index=index+1;
     }

@@ -11,7 +11,7 @@ fn main(argc,argv) {
     h_add(sources,"libs/render/view.flex");
     h_add(sources,"libs/render/ui.flex");h_add(sources,"libs/render/sketch.flex");
     h_add(sources,"libs/render/webgpu.flex");h_add(sources,"libs/render/shaders-compiled.flex");
-    h_add(sources,"lib/native.flex");h_add(sources,"libs/math/fixed3.flex");
+    h_add(sources,"lib/native.flex");h_add(sources,"lib/ffi-words-call.flex");h_add(sources,"libs/math/fixed3.flex");
     let files=j_object();let i=0;while i<h_count(sources) {
         let source=h_at(sources,i);let prefix=5;if h_starts(source,"lib/") {prefix=4;}
         let name=h_slice(source+prefix,h_len(source)-prefix);

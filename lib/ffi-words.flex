@@ -1,7 +1,7 @@
 // Owned Linux x86-64 SysV adapter for 0..12 integer/pointer arguments.
 // No floating-point by-value arguments. Arrays of floats may be passed by pointer.
 // Code is written RW, then sealed RX. Contexts are private to one calling thread.
-import "native.flex";
+import "ffi-words-call.flex";
 // Preserve the established eleven-word helper used by GPU/render consumers.
 // Like its original implementation this compatibility context is thread-local
 // by convention. New code should use explicit owned contexts above/below.
@@ -23,6 +23,6 @@ fn ffi_words_context(){
 fn ffi_words_call(c,function,args,count){
     if !c || !function || count<0 || count>12 || (count && !args){return 0;}
     store64(c+16,function);let i=0;while i<12{let value=0;if i<count{value=load64(args+i*8);}store64(c+24+i*8,value);i=i+1;}
-    return native_call1(load64(c),c+16);
+    return ffi_words_invoke(load64(c),c+16);
 }
 fn ffi_words_free(c){if c{syscall(11,load64(c),4096,0,0,0,0);syscall(11,c,128,0,0,0,0);}return 0;}

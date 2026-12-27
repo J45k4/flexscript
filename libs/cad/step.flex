@@ -331,6 +331,13 @@ fn cst_points(mesh) {
 }
 
 fn pcad_step(doc,mesh,source_hash) {
+    // Restore the caller's mode on every exit, including a failed export.
+    let previous=cg_exchange_facets;cg_exchange_facets=1;
+    let result=cst_v1_assembly(doc,mesh,source_hash);
+    cg_exchange_facets=previous;
+    return result;
+}
+fn cst_v1_assembly(doc,mesh,source_hash) {
     if m_len(source_hash) {
         let i=0;while i<64 && j_hex(load8(source_hash+i))>=0 {i=i+1;}
         if i!=64 || load8(source_hash+i) {cg_fail("Invalid frozen source SHA-256");return ca_error();}
@@ -409,6 +416,7 @@ fn cst_flat(writer,poses,authored,parts,points,name) {
 fn cst_v4_assembly(project,item,writer) {
     cg_deadline=m_now()+30000;
     let data=j_get(item,"data");let rows=pc_assembly_poses(data);
+    if !cg_error && m_eq(j_string(data,"meshBudget"),"xl") {m_reserve_file(load64(writer),67108864);}
     let solids=cg_array();let variants=j_object();let prototypes=cg_array();let poses=j_array();
     let i=0;while i<cg_count(rows) && !cg_error {
         let row=cg_at(rows,i);let instance=load64(row+8);let id=j_string(instance,"partId");let scale=load64(row+40);

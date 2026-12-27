@@ -31,6 +31,20 @@ def main():
             assert data[:4] == b"\x7fELF"
             return data
 
+        # Large CAD projects can exceed 64K call sites. Disable inlining
+        # so each backend has to relocate and execute every one of them.
+        source.write_text(
+            "global visits=0;fn hit(){visits=visits+1;return visits;}\n"
+            + "".join(f"fn block{i}(){{" + "hit();" * 256 + "return 0;}\n" for i in range(256))
+            + "fn main(){" + "".join(f"block{i}();" for i in range(256))
+            + "if visits!=65536 {return 1;}return 42;}"
+        )
+        for mode in ("direct", "legacy-ir", "ir"):
+            compile_file(mode, "none")
+            p = subprocess.run([str(binary)], capture_output=True, timeout=10)
+            assert p.returncode == 42 and not p.stdout, (mode, p)
+            checks += 1
+
         for text, status, stdout in cases:
             source.write_text(text)
             for mode in ("direct", "legacy-ir", "ir", "registers", None):

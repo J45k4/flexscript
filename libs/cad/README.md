@@ -8,7 +8,8 @@ tessellated solids.
 For a JSON document with `units`, `nodes` and named `parts`, call
 `cg_mesh(j_parse(source))`. Check the returned object for an `error` field.
 The mesh includes indexed triangles, part bounds, oriented closure and
-estimated volume. Call `cg_stl(mesh)` before starting another geometry build.
+estimated volume. Call `cg_stl(mesh)` with a closed mesh to validate its
+float32 geometry and encode a binary STL. The input may be a saved mesh.
 On success the descriptor stores the data pointer at offset 0 and its byte
 length at offset 8. A zero result means export failed.
 
@@ -17,6 +18,14 @@ For imperative models call `cad_begin()`, construct solids using `cad_box`,
 For assemblies use `cad_assembly`, `cad_assembly_check`, `cad_assembly_sweep`
 or `cad_assembly_playback`. Sweeps evaluate discrete poses. An error indicates
 an incomplete check.
+
+See [native solid tools](solid-tools.md) for indexed mesh repair and
+simplification, 3D hulls, Minkowski operations, sliding clearance,
+adaptive deformation, vertex maps and sampled implicit surfaces.
+
+See [hybrid CAD compute](hybrid.md) for automatic CPU and GPU scheduling,
+batched overlap queries, native RDNA kernels and the device parity tests.
+Importing `cad` alone keeps the portable CPU path.
 
 For a software snapshot, import `cad/render.flex` and call
 `cad_render_rgb(mesh, width, height, view)`. The result points to

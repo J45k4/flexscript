@@ -3,6 +3,7 @@
 // One private registry/queue per GUI lifetime; one instrumented SDL window.
 // c+472 queue, +480 dispatcher, +488 protocol reference, +496 owner GUI record.
 // SDL record +696 points here only while it owns the observer.
+import "sdl-observer-callback.flex";
 global gd_context=0;
 fn gd_output_remove(c,id){let p=load64(c+448);let previous=0;let node=load64(p+56);while node{let next=load64(node+16);if load64(node+8)==id{if previous{store64(previous+16,next);}else{store64(p+56,next);}wl_destroy(c,load64(node),0);syscall(11,node,48,0,0,0,0);store64(p+64,load64(p+64)-1);return 1;}previous=node;node=next;}return 0;}
 fn gd_dispatch(metadata,proxy,opcode,message,args,unused){
@@ -26,7 +27,7 @@ fn gd_refresh(record,c){
 fn gd_open(record){
     let driver=gui_video_driver();if !driver || !wl_equal(driver,"wayland") || load64(record+648){return 0;}let c=gd_context;if c{if load64(c+112){return gui__fail(load64(c+120));}if load64(c+496) && load64(c+496)!=record{return 0;}if !gd_refresh(record,c){return 0;}return c;}
     c=alloc(512);if c<0{return 0;}bytes_fill(c,0,512);gd_context=c;store64(c+448,ws_context());store64(c+456,alloc(256));if load64(c+456)>0{bytes_fill(load64(c+456),0,256);}store64(c+464,wpd_context());if !load64(c+448) || load64(c+456)<0 || !load64(c+464){if load64(c+456)<0{store64(c+456,0);}gd_stop();return 0;}
-    let lib=ffi_open("libwayland-client.so.0");store64(c,lib);if !lib || !wp_protocol_init(lib){gd_stop();return 0;}store64(c+488,1);if !gd_refresh(record,c){gd_stop();return 0;}let queue=wl_call(c,"wl_display_create_queue",load64(c+8),0,0,0,0,0);store64(c+472,queue);store64(c+480,native_callback(gd_dispatch));if !queue{gd_stop();return 0;}store64(c+128,wl_int(c,"wl_display_get_fd",load64(c+8),0,0,0,0,0));let registry=wl_req(c,load64(c+8),1,ffi_symbol(lib,"wl_registry_interface"),wl_args(c,0,0,0,0,0,0),0);store64(c+16,wl_watch(c,registry,1,0));if !load64(c+16) || !wl_sync(c) || !wl_sync(c){gd_stop();return 0;}return c;
+    let lib=ffi_open("libwayland-client.so.0");store64(c,lib);if !lib || !wp_protocol_init(lib){gd_stop();return 0;}store64(c+488,1);if !gd_refresh(record,c){gd_stop();return 0;}let queue=wl_call(c,"wl_display_create_queue",load64(c+8),0,0,0,0,0);store64(c+472,queue);store64(c+480,gd_dispatch_address());if !queue{gd_stop();return 0;}store64(c+128,wl_int(c,"wl_display_get_fd",load64(c+8),0,0,0,0,0));let registry=wl_req(c,load64(c+8),1,ffi_symbol(lib,"wl_registry_interface"),wl_args(c,0,0,0,0,0,0),0);store64(c+16,wl_watch(c,registry,1,0));if !load64(c+16) || !wl_sync(c) || !wl_sync(c){gd_stop();return 0;}return c;
 }
 fn gd_enable(record,enabled){if !enabled{let c=load64(record+696);if !c{return 1;}gd_frame_cancel(c);return wpd_enable(c,0);}let c=gd_open(record);if !c || !wpd_enable(c,1){return 0;}store64(c+496,record);store64(record+696,c);return 1;}
 fn gd_pending(){let c=gd_context;if !c || !load64(c+472) || load64(c+112){return 0;}let n=wl_pending(c);if n<0{wl_fail(c,"SDL observer dispatch failed");wpd_cancel(c);gd_frame_cancel(c);return 0;}return n;}

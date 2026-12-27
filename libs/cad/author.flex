@@ -66,7 +66,7 @@ fn pc_append_sketch_entity(project,nodes,entity) {
     let tail=nodes+16;let has_solid=0;
     while load64(tail) {
         let row=load64(tail);let type=j_string(row,"type");
-        if m_eq(type,"extrude") || m_eq(type,"revolve") || m_eq(type,"loft") || m_eq(type,"edgeFinish") {has_solid=1;}
+        if m_eq(type,"extrude") || m_eq(type,"revolve") || m_eq(type,"loft") || m_eq(type,"edgeFinish") || m_eq(type,"solidTool") {has_solid=1;}
         tail=row+24;
     }
     j_add(nodes,0,entity);
@@ -217,10 +217,18 @@ fn cad_project_add_extrusion(project,sketch_id,profile,depth,operation) {
     return cad_project_add_extrusion_options(project,sketch_id,profile,depth,operation,"blind",0,"");
 }
 fn cad_project_add_extrusion_options(project,sketch_id,profile,depth,operation,end,flip,target_id) {
+    return cad_project_add_extrusion_at(project,sketch_id,profile,depth,operation,end,flip,target_id,0);
+}
+// A signed offset along the sketch normal for a blind extrusion. Like
+// depth, the imperative project API takes this distance in nanometres.
+fn cad_project_add_extrusion_at(project,sketch_id,profile,depth,operation,end,flip,target_id,offset) {
     cg_begin();
+    if offset< -5000000000 || offset>5000000000 || (offset && !m_eq(end,"blind")) {
+        return cg_fail("Start offset requires a blind extrusion within +/-5000 mm");
+    }
     if profile<1 || depth<=0 || depth>5000000000 {return cg_fail("Invalid extrusion profile or depth");}
     if !pc_extrusion_options_valid(operation,end,flip,target_id) {return 0;}
-    return pc_add_profile_feature(project,sketch_id,profile,operation,depth,0,cg_v(end,flip,target_id));
+    return pc_add_profile_offset(project,sketch_id,profile,operation,depth,0,cg_v(end,flip,target_id),offset);
 }
 fn cad_project_add_revolve(project,sketch_id,profile,a,b,angle,operation) {
     cg_begin();
@@ -229,6 +237,9 @@ fn cad_project_add_revolve(project,sketch_id,profile,a,b,angle,operation) {
     return pc_add_profile_feature(project,sketch_id,profile,operation,angle,axis,0);
 }
 fn pc_add_profile_feature(project,sketch_id,profile,operation,value,axis,options) {
+    return pc_add_profile_offset(project,sketch_id,profile,operation,value,axis,options,0);
+}
+fn pc_add_profile_offset(project,sketch_id,profile,operation,value,axis,options,offset) {
     if !m_eq(operation,"newBody") && !m_eq(operation,"join") && !m_eq(operation,"cut") {return cg_fail("Unknown solid operation");}
     let result=j_parse(j_encode(project));let part=cad_project_part(result);let nodes=pc_nodes(part);
     let profile_id=m_cat(sketch_id,m_cat("-profile-",m_int(profile)));let row=pc_first(nodes);
@@ -246,6 +257,7 @@ fn pc_add_profile_feature(project,sketch_id,profile,operation,value,axis,options
     cg_j_text(feature,"profileId",profile_id);cg_j_text(feature,"operation",operation);j_add(feature,field,cg_json_number(value));
     if axis {j_add(feature,"axis",axis);}
     if options {pc_write_extrusion_options(feature,load64(options),load64(options+8),load64(options+16));}
+    if offset {j_add(feature,"startOffset",cg_json_number(offset));}
     return pc_append_feature(result,feature);
 }
 fn pc_profile_ref(sketch,index) {
@@ -264,6 +276,31 @@ fn cad_project_add_loft(project,first,first_profile,second,second_profile,op) {
     cg_j_text(feature,"type","loft");cg_j_text(feature,"operation",op);
     let refs=j_array();j_add(refs,0,pc_profile_ref(j_string(from,"id"),first_profile));j_add(refs,0,pc_profile_ref(j_string(to,"id"),second_profile));
     j_add(feature,"profiles",refs);return pc_append_feature(result,feature);
+}
+// Append a data-only solid operation to a copy of the current native part.
+// Preserve the model on invalid dimensions, topology or references.
+fn cad_project_add_solid_tool(project,config) {
+    cg_begin();
+    let kind=j_string(config,"kind");let generator=cg_tool_generator(kind);
+    if !generator && !cg_tool_unary(kind) && !cg_tool_binary(kind) {return cg_fail("Unknown solid tool kind");}
+    let result=j_parse(j_encode(project));let part=cad_project_part(result);let nodes=pc_nodes(part);
+    if !nodes || !m_eq(j_string(part,"type"),"part") {return cg_fail("Select a native part for the solid tool");}
+    let index=pc_free_index(nodes,"native-tool-");let feature=j_parse(j_encode(config));
+    pc_remove_field(feature,"op");
+    cg_j_text(feature,"id",m_cat("native-tool-",m_int(index)));cg_j_text(feature,"type","solidTool");
+    if !m_len(j_string(feature,"name")) {cg_j_text(feature,"name",m_cat(kind,m_cat(" ",m_int(index))));}
+    let op=j_string(feature,"operation");
+    if !j_get(feature,"operation") {
+        op="modify";if generator {op="newBody";}
+        cg_j_text(feature,"operation",op);
+    }
+    if generator && !m_eq(op,"newBody") && !m_eq(op,"join") && !m_eq(op,"cut") {
+        return cg_fail("Generator operation must be newBody, join or cut");
+    }
+    if !generator && !m_eq(op,"modify") {return cg_fail("Expected modify for a solid modifier");}
+    if j_get(feature,"keepTool") && j_kind(j_get(feature,"keepTool"))!=5 {return cg_fail("keepTool must be boolean");}
+    if j_get(feature,"suppressed") {return cg_fail("Add the feature before suppressing it");}
+    return pc_append_feature(result,feature);
 }
 fn cad_project_add_edge_finish(project,kind,size,references) {
     cg_begin();
@@ -287,6 +324,9 @@ fn pc_append_feature(result,feature) {
     pc_remove_field(tree,"rollbackIndex");
     let mesh=cad_project_mesh(result);
     if j_get(mesh,"error") {return 0;}
+    if m_eq(j_string(feature,"type"),"solidTool") && (!j_value(j_get(mesh,"closed")) || !cg_stl_valid(mesh)) {
+        return cg_fail("Solid tool did not produce a closed manifold mesh");
+    }
     return result;
 }
 // A mixed selection becomes construction. An all-construction selection becomes profile geometry.
@@ -375,7 +415,7 @@ fn cad_project_world_sketch_paths(project,ids) {
             frame=pc_reference_frame(j_string(target,"plane"));
         }else if m_eq(kind,"face") {
             if !sources {
-                sources=cg_array();pc_walk_features(part,sources,cg_array());
+                sources=cg_array();pc_walk_features(part,sources,j_array());
                 if cg_error {return 0;}
             }
             let source=pc_find_source(sources,j_string(target,"sourceId"));

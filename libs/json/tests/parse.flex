@@ -27,6 +27,12 @@ fn main() {
     // Round trip through the writer.
     let text=j_encode(v);
     m_assert(m_eq(text,"{\"name\":\"puppy\",\"count\":42,\"ok\":true,\"gap\":null,\"list\":[1,-2,3.5,\"two\"]}"),"encode round trip");
+    // Parsed strings must survive reuse of the input buffer.
+    let input=m_slice("\"plain\"",7);let plain=j_parse(input);store8(input+1,88);
+    m_assert(m_eq(j_value(plain),"plain"),"plain string owns a copy");
+    m_assert(m_eq(j_value(j_parse("\"\"")),""),"empty string");
+    m_assert(m_eq(j_value(j_parse("\"prefix\\nend\"")),"prefix\nend"),"escaped value retains plain prefix");
+    m_assert(!j_parse("\"bad\ncontrol\"") && !j_parse("\"unfinished"),"missing delimiter or raw control");
     // String escapes and surrogate pairs.
     let e=j_parse("\"\\u0041\\n\\t\\\\\"");
     let evalue=j_value(e);

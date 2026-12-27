@@ -64,6 +64,12 @@ fn pc_v4_node_access(node,nodes) {
         if m_eq(type,"extrude") && j_get(node,"endCondition") && !m_eq(end,"blind") && !m_eq(end,"symmetric") && !m_eq(end,"through-all") && !m_eq(end,"up-to-body") {return m_cat("Unsupported extrusion extent: ",end);}
         return 0;
     }
+    if m_eq(type,"solidTool") {
+        let kind=j_string(node,"kind");let op=j_string(node,"operation");
+        if cg_tool_generator(kind) && (m_eq(op,"newBody") || m_eq(op,"join") || m_eq(op,"cut")) {return 0;}
+        if (cg_tool_unary(kind) || cg_tool_binary(kind)) && m_eq(op,"modify") {return 0;}
+        return m_cat("Unsupported solid tool: ",kind);
+    }
     if m_eq(type,"pipeSweep") || m_eq(type,"faceted") {return 0;}
     if m_eq(type,"edgeFinish") {
         let kind=j_string(node,"kind");if m_eq(kind,"chamfer") || m_eq(kind,"fillet") {return 0;}
@@ -176,7 +182,7 @@ fn cad_project_inspect_source(text) {
         let node=pc_first(j_get(doc,"nodes"));
         while node {
             let type=j_string(node,"type");
-            if !cg_modifier(type) && !cg_combines(type) && !m_eq(type,"box") && !m_eq(type,"extrude") && !m_eq(type,"revolve") && !m_eq(type,"sphere") && !m_eq(type,"cylinder") && !m_eq(type,"faceted") && !m_eq(type,"drilled-board") && !m_eq(type,"pcb-board") {return pc_access_issue(report,0,node,m_cat("Unsupported standalone feature: ",type));}
+            if !cg_tool_generator(type) && !cg_modifier(type) && !cg_combines(type) && !m_eq(type,"box") && !m_eq(type,"extrude") && !m_eq(type,"revolve") && !m_eq(type,"sphere") && !m_eq(type,"cylinder") && !m_eq(type,"faceted") && !m_eq(type,"drilled-board") && !m_eq(type,"pcb-board") {return pc_access_issue(report,0,node,m_cat("Unsupported standalone feature: ",type));}
             node=load64(node+24);
         }
         return pc_studio_access(report,doc);

@@ -7,6 +7,23 @@ build/flex-publish compiler/main.flex -o build/flex-wasm
 build/flex-wasm --target wasm32 examples/wasm/hello.flex -o examples/wasm/hello.wasm
 ```
 
+Applications that import the native GUI or `cad/hybrid.flex` can stage the
+SDK's browser modules in a private directory. Use the SDK root as the
+working directory. The source bundle and installer include `platform/wasm`.
+
+```sh
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+cp -aL lib libs "$stage/"
+cp -aL platform/wasm/. "$stage/"
+FLEXSCRIPT_LIB="$stage/libs" flexscript --target wasm32 /path/to/app.flex -o app.wasm
+```
+
+These modules disable native Wayland callbacks and select CPU geometry.
+A graphics host using `ffi_words_call` must handle the thunk through the
+`ffi_call` import and read the function plus twelve argument words from
+the descriptor. The normal native callback restrictions still apply.
+
 No Rust compiler, C compiler, assembler, linker, Emscripten or external WASM
 toolchain participates in emission. The same parser, import graph, diagnostics
 and word-based intermediate representation serve the VM and WebAssembly backend.

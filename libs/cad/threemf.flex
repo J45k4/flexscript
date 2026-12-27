@@ -27,30 +27,36 @@ fn mf_vertex(buffer,point) {
     m_text(buffer,"\" z=\"");m_text(buffer,cg_decimal(load64(point+16)));m_text(buffer,"\"/>\n");
     return 1;
 }
-fn mf_object(xml,part,id,vertices,count) {
-    let ids=m_take(count*8);let i=0;
-    while i<count {store64(ids+i*8,-1);i=i+1;}
+fn mf_object(xml,part,id,vertices,count,ids) {
+    // One workspace per file. Each object owns a disjoint range of tags.
+    let base=id*count;
     m_text(xml,"<object type=\"model\" id=\"");m_text(xml,m_int(id));
     m_text(xml,"\" name=\"");mf_xml_text(xml,j_string(part,"name"));m_text(xml,"\"><mesh><vertices>\n");
-    let faces=m_buffer();let next=0;let corner=0;
+    let next=0;
     let entry=pc_first(j_get(part,"triangles"));
     while entry {
         let index=j_value(entry);
         if j_kind(entry)!=1 || index<0 || index>=count {return cg_fail("Invalid 3MF vertex reference");}
         let slot=ids+index*8;
-        if load64(slot)<0 {
-            mf_vertex(xml,load64(vertices+index*8));store64(slot,next);next=next+1;
+        if load64(slot)<base {
+            mf_vertex(xml,load64(vertices+index*8));store64(slot,base+next);next=next+1;
         }
-        if corner==0 {m_text(faces,"<triangle v1=\"");}
-        else if corner==1 {m_text(faces,"\" v2=\"");}
-        else {m_text(faces,"\" v3=\"");}
-        m_text(faces,m_int(load64(slot)));
+        entry=load64(entry+24);
+    }
+    // Stream triangles to the file buffer. An XL part alone can exceed the
+    // normal eight MiB response limit even when the file fits comfortably.
+    m_text(xml,"</vertices><triangles>\n");
+    entry=pc_first(j_get(part,"triangles"));let corner=0;
+    while entry {
+        if corner==0 {m_text(xml,"<triangle v1=\"");}
+        else if corner==1 {m_text(xml,"\" v2=\"");}
+        else {m_text(xml,"\" v3=\"");}
+        m_text(xml,m_int(load64(ids+j_value(entry)*8)-base));
         corner=(corner+1)%3;
-        if !corner {m_text(faces,"\"/>\n");}
+        if !corner {m_text(xml,"\"/>\n");}
         entry=load64(entry+24);
     }
     if corner || !next {return cg_fail("Incomplete 3MF mesh");}
-    m_text(xml,"</vertices><triangles>\n");m_append(xml,m_data(faces),load64(faces+8));
     m_text(xml,"</triangles></mesh></object>\n");return 1;
 }
 fn mf_model(project,mesh) {
@@ -61,13 +67,16 @@ fn mf_model(project,mesh) {
     }
     if cg_error {return 0;}
     let xml=m_buffer();
+    if cg_triangle_limit>100000 {m_reserve_file(xml,33554432);}
+    let ids=m_take(count*8);i=0;
+    while i<count {store64(ids+i*8,0);i=i+1;}
     m_text(xml,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Title\">");
     let title=j_string(cad_project_item(project),"name");
     if cad_project_is_studio(project) {title=j_string(project,"name");if !m_len(title) {title="PCAD design";}}
     mf_xml_text(xml,title);m_text(xml,"</metadata>\n<metadata name=\"Application\">PuppyCAD</metadata>\n<resources>\n");
     let part=pc_first(j_get(mesh,"parts"));let id=1;let items=m_buffer();
     while part {
-        if !mf_object(xml,part,id,vertices,count) {return 0;}
+        if !mf_object(xml,part,id,vertices,count,ids) {return 0;}
         m_text(items,"<item objectid=\"");m_text(items,m_int(id));m_text(items,"\"/>\n");
         id=id+1;part=load64(part+24);
     }
@@ -94,6 +103,7 @@ fn cad_project_3mf(project) {
     if !j_value(j_get(mesh,"closed")) {return cg_fail("3MF export requires a closed solid");}
     let model=mf_model(project,mesh);if !model {return 0;}
     let zip=m_buffer();let central=m_buffer();let table=m_take(256*8);let i=0;
+    if cg_triangle_limit>100000 {m_reserve_file(zip,33554432);}
     while i<256 {
         let crc=i;let bit=0;
         while bit<8 {let mask=-(crc&1);crc=(crc>>1)^(0xedb88320&mask);bit=bit+1;}

@@ -1,20 +1,39 @@
+import "compute-math.flex";
+import "../../lib/bytes.flex";
+import "../../lib/lowering.flex";
+import "../../lib/f64.flex";
 import "json/tree.flex";
 import "monolith/support.flex";
 // Native CAD arithmetic. Coordinates are integer nanometres; normals use 1e9.
-// Model input/output uses millimetres. No GPU, FFI geometry kernel or host files.
+// Model input/output uses millimetres. Scalar arithmetic is shared by all CAD compute modes.
+lowering cg_root_bits "f64.sqrt" "native-x86_64";
+// Only a native host can install this pointer. No program or model
+// needs a dynamic clock. Portable builds keep the ordinary syscall.
+global cg_clock=0;
+global cg_timespec=0;
 global cg_error=0;
 global cg_work=0;
 global cg_deadline=0;
 global cg_work_limit=2000000;
 global cg_triangle_limit=10000;
 global cg_vertex_limit=16000;
+fn cg_now() {
+    if cg_clock {
+        let p=cg_timespec;
+        // clock_gettime(CLOCK_MONOTONIC, &ts) returns a C int.
+        if !(ffi_call(cg_clock,1,p,0,0,0,0)&4294967295) {
+            return load64(p)*1000+load64(p+8)/1000000;
+        }
+    }
+    return m_now();
+}
 fn cg_begin() {
     cg_error=0;
     cg_work=0;
     cg_work_limit=2000000;
     cg_triangle_limit=10000;
     cg_vertex_limit=16000;
-    cg_deadline=m_now()+1500;
+    cg_deadline=cg_now()+1500;
     return 0;
 }
 fn cg_fail(message) {
@@ -23,15 +42,48 @@ fn cg_fail(message) {
     }
     return 0;
 }
+// Charge bounded loops once per block without skipping a deadline check.
+fn cg_due() {
+    if cg_now()>cg_deadline {
+        return cg_fail("Geometry build exceeded its time budget");
+    }
+    return !cg_error;
+}
+fn cg_charge(n) {
+    let old=cg_work;cg_work=old+n;
+    if cg_work>cg_work_limit {
+        return cg_fail("Geometry work limit exceeded; reduce segments or split the design");
+    }
+    if (cg_work>>8)!=(old>>8) {return cg_due();}
+    return !cg_error;
+}
 fn cg_step() {
     cg_work=cg_work+1;
     if cg_work>cg_work_limit {
         return cg_fail("Geometry work limit exceeded; reduce segments or split the design");
     }
-    if cg_work%256==0 && m_now()>cg_deadline {
-        return cg_fail("Geometry build exceeded its time budget");
-    }
+    if !(cg_work&255) {return cg_due();}
     return !cg_error;
+}
+// Reclaim only temporary allocations above a saved cursor. Never
+// discard a diagnostic, which can refer to an arena-allocated string.
+fn cg_release(mark) {
+    if !cg_error {m_reset(load64(mark));m_restore(mark);}
+    return 0;
+}
+fn cg_zero_words(n) {
+    let data=m_take(n*8);let p=data;let end=data+n*8;
+    while p+32<=end {
+        store64(p,0);store64(p+8,0);store64(p+16,0);store64(p+24,0);p=p+32;
+    }
+    while p<end {store64(p,0);p=p+8;}
+    return data;
+}
+// Arrays hold length, capacity, data and optional packed vertex storage.
+// Reserve an exact number of entries for short rings. cg_push still checks
+// the current limit and grows the array for polygons split more than once.
+fn cg_reserve(n) {
+    let a=m_take(32+n*8);store64(a,0);store64(a+8,n);store64(a+16,a+32);store64(a+24,0);return a;
 }
 fn cg_int(n) {
     if n<0 {
@@ -45,20 +97,37 @@ fn cg_abs(n) {
     }
     return n;
 }
+// Normalize the positive integer into a binary64 significand, dropping
+// at most ten low bits. The rounded root differs from the true root
+// by less than 1e-6 even at the signed word limit. Check the neighbouring
+// integers with exact products, guarding the largest representable square.
+fn cg_root_bits(bits) {return f64_sqrt(bits);}
 fn cg_sqrt(n) {
-    if n<=0 {
-        return 0;
+    if n<=0 {return 0;}
+    if native_lowering_active() {
+        let k=word_high_bit(n);let sig=0;
+        if k>52 {sig=n>>(k-52);}else {sig=n<<(52-k);}
+        let bits=cg_root_bits(((k+1022)<<52)+sig);
+        let x=((bits&4503599627370495)|4503599627370496)>>(1075-(bits>>52));
+        if x>3037000499 || x*x>n {return x-1;}
+        if x<3037000499 && (x+1)*(x+1)<=n {return x+1;}
+        return x;
     }
-    let x=n;
-    let y=(x+1)/2;
-    while y<x {
-        x=y;
-        y=(x+n/x)/2;
-    }
+    // Start at the power of two just above the root. Integer Newton
+    // iteration descends to floor(sqrt(n)) without a binary64 conversion
+    // or an overflowing square, even at the signed word limit.
+    let bits=n;let shift=1;
+    if bits>=4294967296 {bits=bits>>32;shift=shift+16;}
+    if bits>=65536 {bits=bits>>16;shift=shift+8;}
+    if bits>=256 {bits=bits>>8;shift=shift+4;}
+    if bits>=16 {bits=bits>>4;shift=shift+2;}
+    if bits>=4 {shift=shift+1;}
+    let x=1<<shift;let y=(x+n/x)>>1;
+    while y<x {x=y;y=(x+n/x)>>1;}
     return x;
 }
 fn cg_array() {
-    let a=m_take(24);
+    let a=m_take(32);store64(a+24,0);
     store64(a,0);
     store64(a+8,0);
     store64(a+16,0);
@@ -76,33 +145,19 @@ fn cg_at(a,i) {
     }
     return load64(load64(a+16)+i*8);
 }
+fn cg_grow(a,n) {
+    let size=n*2;if size<8 {size=8;}
+    let data=m_take(size*8);
+    if n {bytes_copy(data,load64(a+16),n*8);}
+    store64(a+8,size);store64(a+16,data);
+    return 0;
+}
 fn cg_push(a,item) {
-    if !cg_step() {
-        return 0;
-    }
-    if !item {
-        return 0;
-    }
+    if !cg_step() || !item {return 0;}
     let n=load64(a);
-    let capacity=load64(a+8);
-    if n>=cg_vertex_limit {
-        return cg_fail("Geometry polygon/vertex limit exceeded");
-    }
-    if n==capacity {
-        let size=capacity*2;
-        if size<8 {
-            size=8;
-        }
-        let data=m_take(size*8);
-        let i=0;
-        while i<n {
-            store64(data+i*8,load64(load64(a+16)+i*8));
-            i=i+1;
-        }
-        store64(a+8,size);
-        store64(a+16,data);
-    }
-    store64(load64(a+16)+n*8,item);
+    if n>=cg_vertex_limit {return cg_fail("Geometry polygon/vertex limit exceeded");}
+    if n==load64(a+8) {cg_grow(a,n);}
+    store64(a+24,0);store64(load64(a+16)+n*8,item);
     store64(a,n+1);
     return item;
 }
@@ -162,87 +217,77 @@ fn cg_dot(a,b) {
                     f64_mul(f64_from_i64(az),f64_from_i64(bz))));
     return f64_to_i64_round(f64_div(dot,f64_from_i64(1000000000)));
 }
-fn cg_normal(a) {
-    let largest=cg_abs(load64(a));
-    let i=1;
-    while i<3 {
-        if cg_abs(load64(a+i*8))>largest {
-            largest=cg_abs(load64(a+i*8));
-        }
-        i=i+1;
-    }
-    if !largest {
+fn cg_normal(a) {return cg_normal_xyz(load64(a),load64(a+8),load64(a+16));}
+// Consume cross-product components directly. Only the resulting unit
+// vector needs an arena allocation, even for an oblique triangle.
+fn cg_normal_xyz(nx,ny,nz) {
+    if !nx && !ny {
+        if nz>0 {return cg_v(0,0,1000000000);}
+        if nz<0 {return cg_v(0,0,-1000000000);}
         return 0;
     }
+    if !nx && !nz {
+        if ny>0 {return cg_v(0,1000000000,0);}
+        return cg_v(0,-1000000000,0);
+    }
+    if !ny && !nz {
+        if nx>0 {return cg_v(1000000000,0,0);}
+        return cg_v(-1000000000,0,0);
+    }
+    let largest=cg_abs(nx);
+    if cg_abs(ny)>largest {largest=cg_abs(ny);}
+    if cg_abs(nz)>largest {largest=cg_abs(nz);}
     let divisor=largest/1000000000+1;
-    let x=load64(a)/divisor;
-    let y=load64(a+8)/divisor;
-    let z=load64(a+16)/divisor;
+    let x=nx/divisor;let y=ny/divisor;let z=nz/divisor;
     let length=cg_sqrt(x*x+y*y+z*z);
-    if !length {
-        return 0;
-    }
+    if !length {return 0;}
     return cg_v(x*1000000000/length,y*1000000000/length,z*1000000000/length);
 }
-fn cg_poly(vertices) {
-    if cg_error || cg_count(vertices)<3 {
-        return 0;
+// Compute a supporting plane without allocating three temporary vectors.
+// Cross products for metre-scale edges use the scaled general path.
+fn cg_triangle_normal(a,b,c) {
+    let ux=load64(b)-load64(a);let uy=load64(b+8)-load64(a+8);let uz=load64(b+16)-load64(a+16);
+    let vx=load64(c)-load64(a);let vy=load64(c+8)-load64(a+8);let vz=load64(c+16)-load64(a+16);
+    let extent=cg_abs(ux);
+    if cg_abs(uy)>extent {extent=cg_abs(uy);}
+    if cg_abs(uz)>extent {extent=cg_abs(uz);}
+    if cg_abs(vx)>extent {extent=cg_abs(vx);}
+    if cg_abs(vy)>extent {extent=cg_abs(vy);}
+    if cg_abs(vz)>extent {extent=cg_abs(vz);}
+    if extent>1000000000 {
+        return cg_normal(cg_cross(cg_v(ux,uy,uz),cg_v(vx,vy,vz)));
     }
-    let a=cg_at(vertices,0);
-    let i=2;
-    let normal=0;
-    while i<cg_count(vertices) && !normal {
-        let u=cg_sub(cg_at(vertices,i-1),a);
-        let v=cg_sub(cg_at(vertices,i),a);
-        let cross=cg_cross(u,v);
-        let extent=0;
-        let axis=0;
-        let area=0;
-        while axis<3 {
-            if cg_abs(load64(u+axis*8))>extent {
-                extent=cg_abs(load64(u+axis*8));
-            }
-            if cg_abs(load64(v+axis*8))>extent {
-                extent=cg_abs(load64(v+axis*8));
-            }
-            if cg_abs(load64(cross+axis*8))>area {
-                area=cg_abs(load64(cross+axis*8));
-            }
-            axis=axis+1;
-        }
-        if area>extent*4 {
-            normal=cg_normal(cross);
-        }
+    let nx=uy*vz-uz*vy;let ny=uz*vx-ux*vz;let nz=ux*vy-uy*vx;
+    let limit=extent*4;
+    if cg_abs(nx)<=limit && cg_abs(ny)<=limit && cg_abs(nz)<=limit {return 0;}
+    return cg_normal_xyz(nx,ny,nz);
+}
+fn cg_poly(vertices) {
+    if cg_error || cg_count(vertices)<3 {return 0;}
+    let data=load64(vertices+16);let a=load64(data);let i=2;
+    while i<load64(vertices) {
+        let n=cg_triangle_normal(a,load64(data+i*8-8),load64(data+i*8));
+        if n {return cg_v(vertices,n,cg_dot(n,a));}
         i=i+1;
     }
-    if !normal {
-        return 0;
-    }
-    let p=m_take(24);
-    store64(p,vertices);
-    store64(p+8,normal);
-    store64(p+16,cg_dot(normal,a));
-    return p;
+    return 0;
 }
 fn cg_face(out,a,b,c,d) {
-    let vertices=cg_array();
-    cg_push(vertices,a);
-    cg_push(vertices,b);
-    cg_push(vertices,c);
-    if d {
-        cg_push(vertices,d);
-    }
+    let n=3;if d {n=4;}
+    if n>cg_vertex_limit {return cg_fail("Geometry polygon/vertex limit exceeded");}
+    if !cg_charge(n) {return 0;}
+    let vertices=cg_reserve(n);store64(vertices,n);
+    store64(vertices+32,a);store64(vertices+40,b);store64(vertices+48,c);
+    if d {store64(vertices+56,d);}
     cg_push(out,cg_poly(vertices));
     return 0;
 }
 fn cg_flip(poly) {
-    let vertices=cg_array();
-    let old=load64(poly);
-    let i=cg_count(old)-1;
-    while i>=0 {
-        cg_push(vertices,cg_at(old,i));
-        i=i-1;
-    }
+    let old=load64(poly);let count=load64(old);
+    if !cg_charge(count) {return 0;}
+    let vertices=cg_reserve(count);store64(vertices,count);
+    let at=vertices+32;let source=load64(old+16);let i=count;
+    while i {i=i-1;store64(at,load64(source+i*8));at=at+8;}
     let n=load64(poly+8);
     store64(poly,vertices);
     store64(poly+8,cg_v(-load64(n),-load64(n+8),-load64(n+16)));
@@ -262,43 +307,6 @@ fn cg_copy(polys) {
         i=i+1;
     }
     return out;
-}
-fn cg_sin(angle) {
-    if angle%180000==0 {
-        return 0;
-    }
-    if angle%360000==90000 || angle%360000== -270000 {
-        return 1000000;
-    }
-    if angle%360000== -90000 || angle%360000==270000 {
-        return -1000000;
-    }
-    while angle>180000 {
-        angle=angle-360000;
-    }
-    while angle< -180000 {
-        angle=angle+360000;
-    }
-    if angle>90000 {
-        angle=180000-angle;
-    }
-    if angle< -90000 {
-        angle=-180000-angle;
-    }
-    let x=angle*3141593/180000;
-    let square=x*x/1000000;
-    let term=x;
-    let sum=x;
-    let i=1;
-    while i<8 {
-        term=-term*square/(1000000*(i*2)*(i*2+1));
-        sum=sum+term;
-        i=i+1;
-    }
-    return sum;
-}
-fn cg_cos(angle) {
-    return cg_sin(angle+90000);
 }
 fn cg_number(value) {return cg_number_bounded(value,5000);}
 fn cg_number_bounded(value,limit) {
@@ -368,25 +376,31 @@ fn cg_vector(value,optional) {
     let z=cg_number(p);
     return cg_v(x,y,z);
 }
-fn cg_decimal(n) {
-    let sign="";
-    if n<0 {
-        sign="-";
-        n=-n;
+// A CAD decimal fits in 24 bytes including sign and terminator. Emit the
+// fixed six-digit fraction in one word for the common integral case.
+fn cg_format_nm(buffer,n) {
+    let p=buffer+16;let negative=n<0;
+    if !negative {n= -n;}
+    let whole=n/1000000;let fraction=whole*1000000-n;
+    store64(p,0x003030303030302e);
+    if fraction {
+        let q=fraction/1000;let r=fraction-q*1000;
+        store8(p+1,48+q/100);store8(p+2,48+(q/10)%10);store8(p+3,48+q%10);
+        store8(p+4,48+r/100);store8(p+5,48+(r/10)%10);store8(p+6,48+r%10);
     }
-    let fraction=m_int(n%1000000);
-    while m_len(fraction)<6 {
-        fraction=m_cat("0",fraction);
-    }
-    return m_cat(sign,m_cat(m_int(n/1000000),m_cat(".",fraction)));
+    p=p-1;store8(p,48-whole%10);whole=whole/10;
+    while whole {p=p-1;store8(p,48-whole%10);whole=whole/10;}
+    if negative {p=p-1;store8(p,45);}
+    return p;
 }
+fn cg_decimal(n) {return cg_format_nm(m_take(24),n);}
 fn cg_json_number(n) {
     return j_new(6,cg_decimal(n));
 }
 // Owned output arrays retain a tail outside the standard 40-byte JSON header.
 // Only pass arrays created here; parsed document arrays remain ordinary JSON.
 fn cg_json_array() {
-    let row=m_take(48);let i=0;while i<6 {store64(row+i*8,0);i=i+1;}store64(row,3);return row;
+    return j_new(3,0);
 }
 fn cg_json_push(array,value) {
     store64(value+32,0);let tail=load64(array+40);

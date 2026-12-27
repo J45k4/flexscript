@@ -72,7 +72,8 @@ fn ni_acc_dead(pc,end) {
     if pc>=end {return 0;}let op=load64(ni_code+pc);return op==1 || op==3 || op==5 || op==28 || op==29;
 }
 fn ni_call(name,n,arity) {
-    if call_count>=65536 {fail("too many native IR calls");}
+    // Native lowering reuses the 131072-entry call table allocated by main.
+    if call_count>=131072 {fail("too many native IR calls");}
     native_temp_epoch=native_temp_epoch+1;native_reg_spill(1);emit(232);let c=calls+call_count*32;call_count=call_count+1;
     store64(c,name);store64(c+8,n);store64(c+16,output_size);store64(c+24,arity);emit32(0);
     if arity {native_stack_drop(arity*8);}native_reg_spill(0);return 0;
