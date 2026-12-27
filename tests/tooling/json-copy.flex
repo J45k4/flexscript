@@ -14,7 +14,11 @@ fn jc_bad(mode){
     else if h_equal(mode,"kind"){source=j_node(9,0);}
     else if h_equal(mode,"number"){source=j_node(6,"1,\"extra\":true");}
     else if h_equal(mode,"size"){let values=h_vec_sized(65537);store64(values,65537);source=j_node(3,values);}
-    else if h_equal(mode,"object-size"){let values=h_vec_sized(4097);store64(values,4097);source=j_node(4,values);}
+    else if h_equal(mode,"object-size"){
+        // The size check must reject this vector before reading any pairs.
+        let count=j_object_limit()+1;
+        let values=h_vec_sized(count);store64(values,count);source=j_node(4,values);
+    }
     else if h_equal(mode,"duplicate"){source=j_object();j_set(source,"same",j_node(0,0));let pair=h_take(16);store64(pair,"same");store64(pair+8,j_bool(0));h_add_sized(j_value(source),pair);}
     else{h_die("Unknown negative JSON copy fixture");}
     j_copy(source);h_die("Invalid JSON copy unexpectedly succeeded");return 0;
