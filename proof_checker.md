@@ -962,9 +962,10 @@ status. Verification does not establish correctness of the specification itself.
   are checked upper bounds; omitted frames use conservative transitive inference.
   Current parameter values in postconditions may differ from `old(parameter)`.
   Functional postcondition equalities can substitute symbolic values while
-  retaining the original predicate. Small branch-merged tail returns (up to 16
-  splits per root, excluding constant-literal returns) split along their arms
-  so postconditions are checked per branch without losing arm-specific facts.
+  retaining the original predicate. Functions with postconditions split small
+  branch-merged tail returns along their arms (up to 16 splits per root,
+  excluding constant-literal returns) to check each branch with its own facts.
+  Inlined helpers without postconditions keep a shared tail.
   A weak contract may leave a valid caller
   unproved; strengthening the callee's contract can supply the missing fact.
   No persistent cache is used. The call graph includes both validated executable
@@ -1252,7 +1253,7 @@ publication is claimed.
 | --- | --- |
 | Optional roots, contract attachment/scope, ordered requirements, exact return checking, command options, vacuity, and source diagnostics | `proof-source.flex`, `proof-verify.flex`; source suite: 230 checks; trusted suite includes strict-policy and duplicate-option checks. |
 | Exact word operations, traps, constant multiply/shift/cancellation optimizations, finite-word counterexamples, and checked proof evidence | Word suite: 357,460 checks across 16,998 assignments; universal properties: 27,479; Boolean/model/tree checking: 14,118; learning/resolution checking: 23,927. Checkers import the shared CNF representation without importing or invoking search propagation. |
-| Mutable globals, entry snapshots, inferred/explicit effects, modular dependencies, recursion, tail splitting, and termination | State: 147 checks; modular: 123; loops: 129. Wrong ranks, missing measures, non-constant decreases, branch-merged tails, unreachable abstract states, and transitive failure/termination dependencies are exercised. |
+| Mutable globals, entry snapshots, inferred/explicit effects, modular dependencies, recursion, tail splitting, and termination | State: 147 checks; modular: 128; loops: 129. Wrong ranks, missing measures, non-constant decreases, branch-merged tails, unreachable abstract states, and transitive failure/termination dependencies are exercised. |
 | Ghost isolation, proof-only termination, `pure;` executable functions, specification functions, lemmas, and bounded quantifiers | Ghost: 113 checks; proof functions: 216; quantifiers: 132. Erasure, illegal flows, recursive contract rejection, `pure;` sharing/termination, binary-search bound narrowing, empty ranges, and safety of every instance are covered. |
 | Aliased byte/word memory, permissions, string literals, old snapshots, frames, release, allocation, freshness, and loop/call heap abstraction | Memory engine: 26,367 checks; source regions: 215; lifetimes: 132; allocations: 156. Includes independent whole-interval completion, static read-only string literals and replay, corrupted abstraction evidence, use after release, factory/recursive allocation, fresh frames, and release/reallocation loops. |
 | Explicit external assumptions and honest partial/conditional/unproved outcomes | Trusted suite: 142 checks, plus lifetime/allocation cases. Concrete replay stops at trusted bodies; impossible assumed normal-return contracts and `--no-trusted` violations are rejected. |

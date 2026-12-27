@@ -4,6 +4,11 @@ fn suite(compiler) {
     t_init(compiler);
     let p=ps_verify("ensures result==old(x); fn helper(x){return x;} ensures result==x; fn first(x){return helper(x);} ensures result==x; fn second(x){return helper(helper(x));}",0,"Verified roots: 3/3");
     t_assert(pm_test_count(h_out(p),"VERIFY helper\n")==1,"callee body was checked repeatedly");
+    // Splitting the inlined comparison at its return used to exhaust the
+    // caller's default solver budget on the final non-empty range check.
+    let slice="requires total>=0 && total<=1000000;requires offset>=0 && offset<=1000000;requires limit>0 && limit<=100000;ensures old(total>=offset+limit) || result==old(total);ensures old(total<offset+limit) || result==old(offset+limit);ensures (result>old(offset))==old(offset<total);fn end(total,offset,limit){return earlier(total,offset+limit);}";
+    ps_verify(h_cat("fn earlier(a,b){if a<b{return a;}return b;}",slice),0,"Verified roots: 1/1");
+    ps_verify(h_cat("fn earlier(a,b){return b;}",slice),1,"COUNTEREXAMPLE: postcondition in end");
     ps_verify("requires n>=0; ensures result==0; decreases n; fn countdown(n){if n==0{return 0;}return countdown(n-1);}",0,"termination by checked recursive measures");
     ps_verify("requires n>=0; decreases n; fn countdown(n){if n==0{return 0;}return countdown(n-1);}",0,"Verified roots: 1/1");
     ps_verify("requires n>=0; ensures result==old(n); decreases n; fn count(n){if n==0{return 0;}n=n-1;return count(n)+1;}",0,"Verified roots: 1/1");

@@ -287,7 +287,10 @@ fn vf_execute_if_split(state,node,cont) {
 fn vf_execute_list(state,child,tail_cont) {
     while child && !vf_problem && !load64(vf_context+72) && load64(state+24)!= -1 {
         let rest=load64(child+48);
-        if load64(child)==14 {
+        // Split a return to check its postconditions on each arm. Without
+        // postconditions an inlined helper just rejoins those arms at the
+        // caller, duplicating the tail and consuming the root's split budget.
+        if load64(child)==14 && pm_clause(load64(state),2) {
             let cont=0;
             if rest && !tail_cont && vf_tail_splits<16 && vf_small_tail(rest,12) {cont=rest;}
             else if !rest && tail_cont && vf_tail_splits<16 {cont=tail_cont;}
