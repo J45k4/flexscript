@@ -58,11 +58,13 @@ fn pc_projection_curve_delta(a,b) {
     return delta;
 }
 
-fn pc_projection_fit_curve(points,path,representative,reversed,closed,has_curved) {
+fn pc_projection_fit_curve(points,path,representative,reversed,closed) {
     let count=cg_count(path);let n=cg_count(points);
-    // Keep a straight polygon as lines even when all vertices fit a circle.
-    if n<6 || !has_curved {return 0;}
+    if n<6 {return 0;}
     let a=cg_at(points,0);let b=cg_at(points,n/3);let c=cg_at(points,2*n/3);
+    // Fit an open arc through both shared endpoints. Extrapolating from
+    // interior chords can leave a nanometre gap at the closing line.
+    if !closed {b=cg_at(points,n/2);c=cg_at(points,n-1);}
     let center=pc_projection_circle_center(a,b,c);if !center {return 0;}
     let radius=pc_line_span(center,a);
     if radius<=1 || radius>5000000000 || cg_abs(load64(center))>5000000000 || cg_abs(load64(center+8))>5000000000 {return 0;}
@@ -95,14 +97,16 @@ fn pc_projection_fit_curve(points,path,representative,reversed,closed,has_curved
 // two ends. A branch or noncircular run leaves its original segments intact.
 fn pc_projection_curve_trace(first,start,curved) {
     let path=cg_array();let points=cg_array();let vertex=start;let edge=first;
-    let closed=0;let has_curved=0;let representative=first;let reversed=start!=load64(first+8);
+    let closed=0;let representative=first;let reversed=start!=load64(first+8);
     let degree=24;let visited=32;
     if curved {degree=32;visited=40;}
     while edge && !load64(edge+visited) && !load64(edge+48) && !cg_error {
+        // A straight chord can complete a cycle of points on a circle.
+        // Leave the line intact and fit just the curved run in the next pass.
+        if load64(load64(edge)+48) {return 0;}
         store64(edge+visited,1);cg_push(path,edge);cg_push(points,load64(vertex+8));
         let backward=vertex!=load64(edge+8);
         if load64(edge+24)<load64(representative+24) {representative=edge;reversed=backward;}
-        if !load64(load64(edge)+48) {has_curved=1;}
         if backward {vertex=load64(edge+8);}else {vertex=load64(edge+16);}
         if vertex==start {closed=1;edge=0;}
         else if load64(vertex+degree)==2 {edge=pc_projection_curve_next(vertex,edge,curved);}
@@ -112,7 +116,7 @@ fn pc_projection_curve_trace(first,start,curved) {
         if !curved || load64(vertex+degree)!=1 {return 0;}
         cg_push(points,load64(vertex+8));
     }
-    let curve=pc_projection_fit_curve(points,path,representative,reversed,closed,has_curved);
+    let curve=pc_projection_fit_curve(points,path,representative,reversed,closed);
     if !curve {return 0;}
     let i=0;while i<cg_count(path) {store64(cg_at(path,i)+48,curve);i=i+1;}
     store64(representative+56,1);return 1;
@@ -133,7 +137,7 @@ fn pc_projection_face_curves(edges,frame) {
     i=0;
     while i<cg_count(graph) && !cg_error {
         let edge=cg_at(graph,i);let a=load64(edge+8);let b=load64(edge+16);
-        if !load64(edge+32) && load64(a+24)==2 && load64(b+24)==2 {pc_projection_curve_trace(edge,a,0);}
+        if !load64(edge+32) && !load64(load64(edge)+48) && load64(a+24)==2 && load64(b+24)==2 {pc_projection_curve_trace(edge,a,0);}
         i=i+1;
     }
     i=0;
