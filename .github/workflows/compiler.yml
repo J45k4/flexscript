@@ -35,7 +35,7 @@ jobs:
             printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
           fi
           sudo apt-get update
-          sudo apt-get install --yes bubblewrap openssl ca-certificates gcc g++ clang unzip xvfb xauth libx11-dev qemu-system-x86 libsdl2-dev libsdl2-ttf-dev libfontconfig1 fonts-dejavu-core fonts-noto-core fonts-noto-cjk libxtst6 libgl1-mesa-dri libglx-mesa0 glslang-tools libegl1 libegl-mesa0 libsqlite3-0 libzstd1 python3 python3-pil qemu-user lld libglib2.0-0t64
+          sudo apt-get install --yes z3 bubblewrap openssl libsodium-dev tzdata ca-certificates gcc g++ clang unzip xvfb xauth libx11-dev qemu-system-x86 libsdl2-dev libsdl2-ttf-dev libfontconfig1 fonts-dejavu-core fonts-noto-core fonts-noto-cjk libxtst6 libgl1-mesa-dri libglx-mesa0 glslang-tools libegl1 libegl-mesa0 libsqlite3-0 libzstd1 python3 python3-pil qemu-user lld libglib2.0-0t64
           sudo apt-get install --yes pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
           # Ubuntu's default unconfined user-namespace policy denies the
           # network setup needed by --unshare-all. Permit namespaces for this
@@ -103,6 +103,7 @@ jobs:
       - name: Test all-Flexscript proof engines and exact word circuits
         run: |
           build/tools/test-proof
+          build/tools/test-proof-models build/stage2
           build/tools/test-proof-learning
           build/tools/test-proof-words
           build/tools/test-proof-properties
@@ -118,6 +119,9 @@ jobs:
           build/tools/test-proof-quantifiers build/stage2
           build/tools/test-proof-functions build/stage2
           build/tools/test-proof-trusted build/stage2
+
+      - name: Cross-check generated model proofs and counterexamples
+        run: python3 scripts/test-model-crosscheck.py --compiler build/stage2
 
       - name: Verify production ELF and VM proof obligations
         env:
@@ -142,6 +146,12 @@ jobs:
 
       - name: Test the game engine on native and Wasm
         run: build/tools/test-game --compiler build/stage2
+
+      - name: Verify and test web service libraries
+        run: |
+          Z3=z3 sh scripts/verify-web.sh build/stage2
+          python3 scripts/test-web.py --compiler build/stage2
+          bun test ./tests/web-services/sync.test.js
 
       - name: Test installed libraries and Monolith native and browser apps
         run: |

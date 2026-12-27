@@ -1,5 +1,7 @@
 # Bounded JSON
 
+Import `"json/nodes.flex"` for bounded byte-span parsing, member updates and traversal. Import `"json/decimal.flex"` for checked fixed-point conversion. See [web services](../../docs/web-services.md#encoding-and-time).
+
 Use `import "json/tree.flex";` for a bounded, nonfatal JSON parser and
 writer. The library runs in native Flexscript and the checked VM, and it
 allocates through the shared monolith memory helpers, so a failed parse

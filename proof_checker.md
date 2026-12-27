@@ -82,6 +82,95 @@ own limits. Circuit exhaustion reports an unresolved proof.
 root from 1 through 131,072. The default is 65,536. Larger memory and frame
 proofs can exhaust the word table while Boolean gates remain available.
 
+## Mathematical models
+
+`flexscript verify model.smt2 [--budget=N] [--no-trusted]` checks named
+mathematical claims directly in Flexscript. The model language has exact
+integers, Booleans and maps from integers to integers. A model can describe
+the state before and after a transaction, including reads from a symbolic
+database, conditional writes and recovery decisions. Source proofs in
+`.flex` files retain the [word semantics](#exact-word-semantics-and-safety)
+of the compiled program. A model proof leaves the correspondence between
+the model and the implementation as a separate obligation.
+
+Each claim has a name, an isolated frame, a check of the starting state,
+then a check with the negated property added. For example, a write to one
+key must preserve the value at a different key.
+
+```smt2
+(set-logic QF_AUFLIA)
+(echo "preserve-other")
+(push 1)
+(declare-const before (Array Int Int))
+(declare-const key Int)
+(declare-const other Int)
+(assert (distinct key other))
+(define-fun after () (Array Int Int) (store before key 7))
+(check-sat)
+(assert (not (= (select after other) (select before other))))
+(check-sat)
+(pop 1)
+```
+
+The [model reader](libs/proof/model/input.flex) accepts a restricted
+quantifier-free SMT-LIB dialect. It supports `QF_LIA`, `QF_NIA`, `QF_AUFLIA`
+and `QF_AUFNIA`, an optional `:timeout` in milliseconds, nonrecursive
+`define-fun`, simultaneous `let`, typed `ite`, Boolean connectives, chained
+comparisons, binary `distinct`, and integer addition, subtraction and
+multiplication. Arithmetic lowering handles terms through degree two.
+For a positive divisor, `div` rounds down and `mod` gives a nonnegative
+remainder. The verifier must justify the sign of a symbolic divisor before
+using quotient bounds. Only constant multipliers and divisors are accepted
+in linear logics. Reads through `store` and conditional writes split on key
+equality. Equal keys share a value even when their expressions differ.
+Map equality requires a common base and checks every key written on either
+side. No trusted external declarations are admitted.
+
+The [native verifier](libs/proof/models.flex) reports a proof only after
+replaying a concrete premise witness and refuting every alternative for the
+negated claim. It expands definitions, splits Boolean cases and rewrites
+map reads. Integer projection searches for contradictions using sparse
+polynomials, factor bounds and complementary integer cases. A separate
+[arithmetic checker](libs/proof/model/certificate.flex) validates each
+derivation from the branch premises. It checks nonnegative linear
+combinations, products of nonnegative rows, squares and integer cuts
+with exact divisibility of the nonconstant coefficients. Each arithmetic
+refutation must end in a negative constant asserted to be nonnegative.
+These checks depend on the native reader, rewriting and case rules,
+arithmetic, checker and compiler.
+
+For a counterexample the [evaluator](libs/proof/model/witness.flex) runs
+the premises and negated claim on a complete assignment, including finite
+overrides of a zero map. Search tries small values, then the limits in each
+symbol's comparisons and their immediate neighbors before widening the search.
+This replay bypasses polynomial lowering. A search
+miss, inconsistent premises, unsupported construct or resource limit returns
+`UNPROVED`. Both a counterexample and an unresolved claim cause a nonzero
+exit. Search is incomplete. The default work budget is 200,000,000 units
+per model. Inputs are limited to 1 MiB of ASCII, 128 declarations per frame,
+65,535 term nodes per file, 128 MiB of scratch space and 512 base-billion
+digits per integer allocation. Exceeding capacity fails without wrapping.
+
+After building the test tools, run the native tests with the first command.
+The [word proofs](tests/proof-models/word.flex) use the existing bit-vector
+engine on the [production digit functions](libs/proof/model/digits.flex).
+They check intermediate word ranges, carry and borrow, decimal parsing and
+the quotient search midpoint. A temporary carry mutation must fail at the
+radix boundary. Two [integer models](tests/proof-models/digits.smt2) check
+the tighter base-billion ranges and the quotient/remainder identities.
+These are local arithmetic checks. The surrounding limb loops, memory
+management and solver remain part of the trusted implementation.
+
+The optional second command compares generated claims and every concrete
+witness with Z3. It includes pairs of correct and deliberately broken claims
+for signed division, wide products, map aliases, queue writes and retries.
+The verifier requires neither Python nor an external solver.
+
+```sh
+build/tools/test-proof-models build/flexscript
+python3 scripts/test-model-crosscheck.py --compiler build/flexscript
+```
+
 ## Contract placement and scope
 
 Contracts appear before the function, where documentation comments commonly go:

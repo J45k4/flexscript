@@ -30,6 +30,11 @@ fn suite(compiler) {
     h_save(source,"import \"game\"; fn main(){return game_ticks_due(1000000,60);}");
     tl_compile(installed,source,t_binary,60);
     // Only copied app sources and the installed prefix are used from here.
+    h_save(source,h_read(h_join(prefix,"share/flexscript/examples/web-services/tools.flex")));
+    h_compile(installed,source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
+    h_save(source,h_read(h_join(prefix,"share/flexscript/examples/web-services/sync.flex")));
+    h_compile(installed,source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
+    t_assert(h_equal(h_read("libs/monolith/sync.js"),h_read(h_join(prefix,"share/flexscript/libs/monolith/sync.js"))),"installed sync module");
     h_save(source,h_read("examples/monolith/counter.flex"));
     h_compile(installed,source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
     h_check(h_run(h_args(installed,"run",source,"--help",0,0)),0,"Usage: app [PORT [STATE-PATH]]\nBinds only 127.0.0.1.\n");t_checks=t_checks+1;
@@ -87,6 +92,11 @@ fn suite(compiler) {
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,0);
     h_save(source,"import \"game/native.flex\"; fn main(){return !game_view();}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,0);
+    h_save(source,h_read(h_join(second,"share/flexscript/examples/web-services/tools.flex")));
+    h_compile(h_join(second,"bin/flexscript"),source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
+    h_save(source,h_read(h_join(second,"share/flexscript/examples/web-services/sync.flex")));
+    h_compile(h_join(second,"bin/flexscript"),source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
+    t_assert(h_equal(h_read("libs/monolith/sync-store.js"),h_read(h_join(second,"share/flexscript/libs/monolith/sync-store.js"))),"bundled sync store");
     h_setenv("FLEXSCRIPT_LIB",original);return t_done();
 }
 fn main(argc,argv) {return t_entry(argc,argv);}

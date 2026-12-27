@@ -1,5 +1,19 @@
 # Monolith
 
+The [request API](../../docs/web-services.md#http-and-monolith) supports explicit routing, form data, retained work and event streams via `import "monolith/requests.flex";`.
+
+Use [route and record permissions](../../docs/web-services.md#route-and-record-permissions)
+with `import "monolith/permissions.flex";`. Register each allowed method and path,
+authenticate each request, and let the dispatcher enforce browser, administrator
+and named scope requirements. Ownership and ordered role checks also work in
+record filters. See the [clock service](../../examples/web-services/tools.flex).
+
+[Optimistic updates and offline sync](../../docs/web-services.md#optimistic-updates-and-offline-sync)
+are optional per resource. Pair `sync.js` and `sync-store.js` with
+`import "monolith/sync-flexdb.flex";` to commit changes and retry receipts
+together. The [notebook](../../examples/web-services/sync.flex) demonstrates
+replay across process restarts. A public offline shell can use `sync-worker.js`.
+
 Optional native web apps for Flexscript: keyed HTML/SSE UI updates, bundled
 browser assets, and separate SQLite/schema modules.
 

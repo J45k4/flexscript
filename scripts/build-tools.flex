@@ -14,6 +14,7 @@ fn main(argc,argv) {
     h_add(names,"test-network");
     h_add(names,"test-vm");
     h_add(names,"test-proof");
+    h_add(names,"test-proof-models");
     h_add(names,"test-proof-learning");
     h_add(names,"test-proof-words");
     h_add(names,"test-proof-properties");

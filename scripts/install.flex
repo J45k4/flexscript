@@ -19,7 +19,11 @@ fn main(argc,argv) {
     h_mkdir(h_dir(destination));h_mkdir(share);
     install_copy("libs",h_join(share,"libs"));install_copy("lib",h_join(share,"lib"));
     install_copy("platform/wasm",h_join(share,"platform/wasm"));
+    // The FlexDB schema and query extensions import this standalone hook.
+    h_mkdir(h_join(share,"compiler"));
+    install_copy("compiler/transform-sdk.flex",h_join(share,"compiler/transform-sdk.flex"));
     install_copy("examples/monolith",h_join(share,"examples/monolith"));
+    install_copy("examples/web-services",h_join(share,"examples/web-services"));
     h_mkdir(h_join(share,"examples/ui"));install_copy("examples/ui/counter.flex",h_join(share,"examples/ui/counter.flex"));install_copy("examples/ui/counter-view.flex",h_join(share,"examples/ui/counter-view.flex"));install_copy("examples/ui/desktop-counter.flex",h_join(share,"examples/ui/desktop-counter.flex"));
     install_copy("examples/online",h_join(share,"examples/online"));
     install_copy("examples/relay",h_join(share,"examples/relay"));
@@ -33,6 +37,7 @@ fn main(argc,argv) {
     install_copy("scripts/lib/host.flex",h_join(share,"scripts/lib/host.flex"));
     h_mkdir(h_join(share,"docs"));install_copy("docs/monolith.md",h_join(share,"docs/monolith.md"));
     install_copy("docs/ui.md",h_join(share,"docs/ui.md"));
+    install_copy("docs/web-services.md",h_join(share,"docs/web-services.md"));
     install_copy("docs/render.md",h_join(share,"docs/render.md"));
     install_copy("docs/game-multiplayer.md",h_join(share,"docs/game-multiplayer.md"));
     install_copy("docs/game.md",h_join(share,"docs/game.md"));

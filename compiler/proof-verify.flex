@@ -4,6 +4,7 @@ import "proof-replay.flex";
 import "proof-loop.flex";
 import "proof-modular.flex";
 import "../libs/proof.flex";
+import "../libs/proof/models.flex";
 // Symbolic execution of the supported source subset. Every safety/assertion/
 // postcondition obligation is guarded by its actual execution path.
 global vf_context=0;
@@ -521,7 +522,7 @@ fn vf_root_check(f) {
     syscall(11,vf_inputs,load64(f+56)*8+8,0,0,0,0);vf_query_release();vl_release_models();pm_release_models();vm_release();pw_release(vf_context);return success;
 }
 fn proof_main(argc,argv) {
-    if argc<3 || argc>8 {print(2,"Usage: flexscript verify source.flex [--budget=N] [--circuit-gates=N] [--circuit-words=N] [--defer-memory-aliases] [--no-trusted]\n");return 1;}
+    if argc<3 || argc>8 {print(2,"Usage: flexscript verify model.smt2 [--budget=N] [--no-trusted]\n       flexscript verify source.flex [--budget=N] [--circuit-gates=N] [--circuit-words=N] [--defer-memory-aliases] [--no-trusted]\n");return 1;}
     let option_index=3;let budget_seen=0;let gates_seen=0;let words_seen=0;vf_no_trusted=0;vf_defer_memory_aliases=0;
     while option_index<argc {let option=load64(argv+option_index*8);
         if up_text(option,"--no-trusted") {if vf_no_trusted {print(2,"duplicate --no-trusted option\n");return 1;}vf_no_trusted=1;}
@@ -542,7 +543,14 @@ fn proof_main(argc,argv) {
             if vf_circuit_words<1 {print(2,"verification circuit word limit must be 1..131072\n");return 1;}
         }else {print(2,"expected --budget=N, --circuit-gates=N, --circuit-words=N, --defer-memory-aliases, or --no-trusted\n");return 1;}option_index=option_index+1;
     }
-    pf_verifying=1;compiler_initialize();source_path=load64(argv+16);load_module(source_path);
+    let file=load64(argv+16);let size=length(file);
+    if size>=5 && up_text(file+size-5,".smt2") {
+        if gates_seen || words_seen || vf_defer_memory_aliases {
+            print(2,"circuit and memory options apply only to source proofs\n");return 1;
+        }
+        return !ms_verify(file,vf_budget);
+    }
+    pf_verifying=1;compiler_initialize();source_path=file;load_module(source_path);
     if tx_count {print(1,"UNPROVED: program extensions require post-expansion proof binding\n");return 1;}pf_prepare();
     if pf_lowerings {print(1,"UNPROVED: lowering declarations require verified operation bindings\n");return 1;}
     // Validate executable syntax and every call, including unreachable and

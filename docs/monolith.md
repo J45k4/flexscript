@@ -172,6 +172,16 @@ Apps owning their HTTP routes can instead import `monolith/web.flex` for the
 HTTP/form/SSE loop with `app_init`, `app_request`, and `app_tick` hooks. This is
 a separate entry point; it does not import the keyed UI server.
 
+## Optimistic updates and offline sync
+
+Apps that own their routes can add [Monolith sync](web-services.md#optimistic-updates-and-offline-sync)
+per resource. Use `sync.js` for pending projections and `sync-store.js` for
+the account's IndexedDB queue. The host can add `sync-worker.js` for a public
+offline shell. Import `monolith/sync-flexdb.flex` in the native server to
+record retry results in the same transaction as the application write.
+See the [notebook example](../examples/web-services/sync.flex) and
+[verification commands](web-services.md#reproducing-verification).
+
 ## Verification
 
 ```sh
@@ -211,8 +221,9 @@ explicit widget/style properties, with native Android and DOM adapters.
 
 ## Current scope
 
-The listener binds to loopback. There are no accounts, per-client views,
-automatic migrations, HTTPS termination, or offline writes. Actions use a random
+The keyed UI listener binds to loopback. Its default server has no accounts,
+per-client views, automatic migrations, HTTPS termination or built-in offline
+action queue. Actions use a random
 process token and reject foreign Host/Origin headers. HTML/JSON values are
 escaped and SQLite values are bound parameters. The keyed server currently
 allows 2,048 UI nodes, 64 connections, 32 SSE subscribers, 8-KiB headers, 4-KiB

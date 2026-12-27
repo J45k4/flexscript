@@ -1,5 +1,7 @@
 # Native HTTP client
 
+For incoming requests, import `"http/server.flex"`. The [loopback server guide](../../docs/web-services.md#http-and-monolith) covers framing, receive limits and the connection lifecycle.
+
 `import "http";` (or `import "libs/http.flex";` from the repository root) provides
 a native Linux x86-64 HTTP/1.1 client. Request generation, response parsing,
 redirects, streaming, deadlines, cancellation and connection ownership are

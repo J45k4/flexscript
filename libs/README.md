@@ -24,8 +24,19 @@ low-level adapters in `lib/` remain available and can be imported directly.
 - [`git`](git/README.md): native Git client library and `flexgit` CLI with pure
   Flexscript SHA-1, zlib/DEFLATE, packfiles, index, Myers diff, 3-way merge,
   and Smart HTTP(S)/local remote transport.
-- [`http`](http/README.md): native HTTP/HTTPS requests, incremental streaming,
-  deadlines and cancellation, with verified OpenSSL TLS and no libcurl.
+- [`http`](http/README.md) provides native HTTP/HTTPS requests, incremental
+  streaming, deadlines and cancellation with verified OpenSSL TLS.
+  [`http/server.flex`](../docs/web-services.md#http-and-monolith) accepts
+  bounded loopback requests and supports retained connections.
+- [`auth` and `oauth`](../docs/web-services.md#authentication-and-oauth)
+  handle credentials, rate limits, passkeys, PKCE and token rotation.
+- [`mcp`](../docs/web-services.md#mcp-tools) handles JSON-RPC, tool
+  registration, argument validation and scope checks.
+- [Monolith sync](../docs/web-services.md#optimistic-updates-and-offline-sync)
+  provides optional optimistic updates, a persistent browser queue and
+  transactionally stored FlexDB receipts.
+- [`encoding` and `datetime`](../docs/web-services.md#encoding-and-time)
+  handle binary and URI encoding, calendar arithmetic, time zones and intervals.
 - [`websocket`](websocket/README.md): native RFC 6455 framing and upgrades, with
   incremental client/server codecs and verified TCP/TLS/mTLS stream helpers.
 - [`video`](video/README.md) reads MP4, M4A and MOV and [encodes and decodes](video/export.md)
@@ -51,6 +62,8 @@ low-level adapters in `lib/` remain available and can be imported directly.
   depth passes, textures and shared SetaScript water/atmosphere shaders.
 - [`monolith`](monolith/README.md): native web apps with keyed HTML/SSE updates,
   bundled browser assets, and optional SQLite persistence and schema tooling.
+  [Route and record permissions](../docs/web-services.md#route-and-record-permissions)
+  support protected native callbacks, named scopes and per-resource roles.
 - [`test`](test/README.md): self-hosted unit/integration testing assertions,
   subprocess/filesystem helpers, and the `flextest` test runner.
 
