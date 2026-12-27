@@ -6,7 +6,6 @@ requires vm_jit_error_count>=0 && vm_jit_error_count<=3*(slot-1);
 requires vm_jit_branch_count>=0 && vm_jit_branch_count<=slot-1;
 requires output_limit==67108864;
 requires vm_mode==0 && native_branch_mode==0;
-requires !native_register_frame || !native_reg_replay;
 requires vm_restricted!=0;
 requires vm_heap_used>=16 && vm_heap_used<=1000000000;
 requires vm_heap>0 && vm_heap<=0x7fffffffffffffff-vm_heap_used;

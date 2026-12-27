@@ -511,7 +511,7 @@ fn vm_revoke(state) {
     store64(state+96,memory);return 0;
 }
 fn vm_grow(state) {vm_used=1;vm_allocated=1;store64(state+96,pb_grow(vm_memory,load64(state+96),load64(state+24)));return 0;}
-// Native replay keeps persistent byte writes and allocation ranges over the
+// Native replay keeps persistent stores and allocation ranges over the
 // independently completed initial interval map. No program pointer is ever
 // dereferenced. A native node is (parent, kind, pointer, length, value/identity).
 fn rm_reset_choices() {rm_identity=0;let row=vm_choices;while row {store64(row+32,0);row=load64(row+24);}return 0;}
@@ -661,8 +661,16 @@ fn rm_check_access(state,event) {
     let info=load64(state+120);let write=load64(event+16);let regions=load64(info+8);let declared=load64(load64(state)+96);let kind="read frame";
     if write==1 {regions=load64(info+16);declared=load64(load64(state)+112);kind="write frame";}
     if write==2 {regions=load64(info+32);declared=pm_clause(load64(state),9);kind="release frame";}if !declared {return 0;}
-    let i=0;while i<load64(event+8) && !vr_stopped {let address=load64(event)+i;let current=rm_metadata(load64(event+40),address,24);let old=rm_metadata(load64(state+104),address,24);
-        if !vr_stopped && !rm_contains(regions,address) && !(current && current!=old) && (write || !rm_in_string(address)) {vr_failure(state,load64(event+24),kind);}i=i+1;}return 0;
+    let i=0;while i<load64(event+8) && !vr_stopped {
+        let address=load64(event)+i;
+        // Only an access outside the declared region needs a freshness check.
+        if !rm_contains(regions,address) && (write || !rm_in_string(address)) {
+            let current=rm_metadata(load64(event+40),address,24);
+            let old=rm_metadata(load64(state+104),address,24);
+            if !vr_stopped && !(current && current!=old) {vr_failure(state,load64(event+24),kind);}
+        }
+        i=i+1;
+    }return 0;
 }
 fn rm_effect(state,node,p,bytes,write,snapshot) {
     let ancestor=state;while ancestor && !vr_stopped {let info=load64(ancestor+120);let event=rm_take(48);if !event {return 0;}
@@ -687,8 +695,12 @@ fn rm_prepare(state) {
     }store64(info,1);let event=load64(info+24);while event && !vr_stopped {rm_check_access(state,event);event=load64(event+32);}return 0;
 }
 fn rm_byte(snapshot,address) {while snapshot && !vr_stopped {if !vr_tick() {return 0;}
-    if load64(snapshot+8)==1 && load64(snapshot+16)==address {return load64(snapshot+32);}
-    if load64(snapshot+8)==3 && rm_member(load64(snapshot+16),load64(snapshot+24),address) {return 0;}snapshot=load64(snapshot);
+    let start=load64(snapshot+16);
+    if rm_member(start,load64(snapshot+24),address) {
+        if load64(snapshot+8)==3 {return 0;}
+        return (load64(snapshot+32)>>((address-start)*8))&255;
+    }
+    snapshot=load64(snapshot);
 }
 if vm_string_count {
     let out=alloc(8);if out>=0 {let found=rm_string_byte(address,out);let value=load64(out);syscall(11,out,8,0,0,0,0);if found {return value;}}
@@ -705,7 +717,14 @@ fn rm_eval(state,node,entry,kind) {
     let bytes=1;if kind==2 || kind==4 {bytes=8;}let write=kind>=3;rm_effect(state,node,p,bytes,write,snapshot);if vr_stopped {return 0;}
     let permitted=rm_range(snapshot,p,bytes,write,0);if vr_stopped || load64(rm_model+64) {vr_stopped=1;return 0;}
     if !permitted {let label="memory read safety";if write {label="memory write safety";}vr_failure(state,node,label);vr_stopped=1;return 0;}
-    let value=0;i=0;while i<bytes && !vr_stopped {if write {let cell=rm_take(40);if !cell {return 0;}store64(cell,snapshot);store64(cell+8,1);store64(cell+16,p+i);store64(cell+24,1);store64(cell+32,(load64(args+8)>>(i*8))&255);snapshot=cell;}
-        else {value=value|(rm_byte(snapshot,p+i)<<(i*8));}i=i+1;
-    }if write {store64(state+96,snapshot);return load64(args+8);}return value;
+    if write {
+        // Keep one node per source store. Resolve overlapping byte/word
+        // writes newest first in rm_byte, including unaligned accesses.
+        let cell=rm_take(40);if !cell {return 0;}
+        store64(cell,snapshot);store64(cell+8,1);store64(cell+16,p);
+        store64(cell+24,bytes);store64(cell+32,load64(args+8));
+        store64(state+96,cell);return load64(args+8);
+    }
+    let value=0;i=0;while i<bytes && !vr_stopped {value=value|(rm_byte(snapshot,p+i)<<(i*8));i=i+1;}
+    return value;
 }

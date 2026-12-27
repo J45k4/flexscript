@@ -43,12 +43,12 @@ fn baremetal_callback() {
 fn native_callback_address(name,size) {
     if call_count>=131072 {fail("too many calls");}
     let skip=jump(233);let address=output_size;
-    bm_hex("55 48 89 E5 57 56 52 51 41 50 41 51 E8");
+    nx_prologue();bm_hex("57 56 52 51 41 50 41 51 E8");
     let site=calls+call_count*32;store64(site,name);store64(site+8,size);
     store64(site+16,output_size);store64(site+24,6);call_count=call_count+1;emit32(0);
     // This trampoline has its own frame, independent of the enclosing
     // function's register allocation and saved-register epilogue.
-    bm_hex("C9 C3");patch_jump(skip);bm_hex("48 8D 05");emit32(address-output_size-4);return 0;
+    nx_return();patch_jump(skip);bm_hex("48 8D 05");emit32(address-output_size-4);return 0;
 }
 fn baremetal_initialize() {
     let base=4194304;

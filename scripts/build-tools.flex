@@ -61,6 +61,9 @@ fn main(argc,argv) {
     h_add(names,"mnist-infer");
     h_add(names,"test-lowering");
     h_add(names,"test-native-size");
+    h_add(names,"test-native-elf");
+    h_add(names,"test-native-guard");
+    h_add(names,"test-proof-elf");
     h_add(names,"test-cpu-cxx");
     h_add(names,"test-f64");
     h_add(names,"test-f64-math");

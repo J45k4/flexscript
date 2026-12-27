@@ -33,6 +33,6 @@ fn native_link() {
     }
     syscall(11,queue,function_count*8,0,0,0,0);
     native_link_replay=1;output_size=0;function_count=0;global_count=0;call_count=0;
-    ffi_fixup_count=0;ffi_dynamic=0;let i=0;while i<40 {store8(ffi_entries+i,0);i=i+1;}
+    ffi_dynamic=0;let i=0;while i<40 {store8(ffi_entries+i,0);i=i+1;}
     initialize_output();compile_modules();resolve();native_link_replay=0;return 0;
 }

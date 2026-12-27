@@ -222,8 +222,24 @@ fn pb_probe(memory,array,address,parent) {
     }
     return row;
 }
+// A pair of opposite constant bits proves two addresses unequal on every
+// path. Earlier byte stores at such addresses preserve this cell's contents,
+// allocation identity and permissions. Do not elide ranges or symbolic
+// aliases. Large disjoint records otherwise require quadratic cache space.
+fn pb_distinct_bit(memory,a,b) {
+    let i=0;
+    while i<load64(load64(memory)) {
+        let x=load64(a+i*8);let y=load64(b+i*8);
+        if (x==1 && y== -1) || (x== -1 && y==1) {return 1;}
+        i=i+1;
+    }
+    return 0;
+}
 fn pb_lookup(memory,state,address,depth) {
     let c=load64(memory);if load64(memory+112) || load64(c+72) || depth>256 || !pb_state_valid(memory,state) || !pb_word_valid(memory,address) {return pb_bad(memory);}
+    while load64(state)==1 && pb_distinct_bit(memory,address,load64(state+16)) && pb_constant(memory,load64(state+24),1) {
+        state=load64(state+8);
+    }
     let i=0;while i<load64(memory+64) {let cached=load64(memory+56)+i*48;if load64(cached)==state && pb_same(memory,load64(cached+8),address) {return cached;}i=i+1;}
     let kind=load64(state);let parent=0;let other=0;let condition=load64(state+40);
     if !kind {parent=pb_probe(memory,state,address,0);}

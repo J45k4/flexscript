@@ -18,14 +18,14 @@ fn b_compare(a,b) {
 fn b_manifest() {
     let p=h_ok(h_args("git","ls-files","--cached","--others","--exclude-standard","-z"));
     let size=h_size(load64(p+16));
-    let names=h_vec();
+    let names=h_vec_sized(j_object_limit());
     let data=h_out(p);
     let i=0;
     let start=0;
     while i<size {
         if !load8(data+i) {
             if i>start {
-                h_add(names,h_slice(data+start,i-start));
+                h_add_sized(names,h_slice(data+start,i-start));
             }
             start=i+1;
         }

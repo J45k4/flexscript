@@ -19,13 +19,7 @@ fn suite(compiler) {
         t_program(h_replace(h_replace(j_s(item,"source"),"{work}",t_work),"{root}",root));
         t_compile();
         h_check(h_run(h_args(t_binary,0,0,0,0,0)),j_n(item,"status"),j_s(item,"stdout"));
-        let elf=h_read(t_binary);
-        let headers=load8(elf+56)|(load8(elf+57)<<8);
-        let expected=1;
-        if j_n(item,"dynamic") {
-            expected=4;
-        }
-        t_assert(headers==expected,"FFI ELF linkage");
+        t_assert(h_elf(t_binary,0)==j_n(item,"dynamic"),"FFI ELF linkage");
         h_env=env;
         h_reset(mark);
         i=i+1;

@@ -2,6 +2,7 @@ import "lib/harness.flex";
 import "lib/build.flex";
 import "lib/signing.flex";
 import "lib/tls-fixture.flex";
+import "../tests/elf-validator/cases.flex";
 global tu_compiler=0;
 global tu_payload=0;
 global tu_wrong=0;
@@ -106,7 +107,7 @@ fn tu_no_staging(dir) {
     let names=h_entries(dir);
     let i=0;
     while i<h_count(names) {
-        h_assert(!h_starts(h_at(names,i),"flex.upgrade."),"upgrade staging directory leaked");
+        h_assert(!h_starts(h_at(names,i),"flexscript.upgrade."),"upgrade staging directory leaked");
         i=i+1;
     }
     return 0;
@@ -139,6 +140,18 @@ fn tu_reject(name,message,settings) {
     h_assert(h_has(h_err(p),message),h_err(p));
     tu_unchanged();
     t_checks=t_checks+1;
+    return 0;
+}
+// Sign a correctly checksummed artifact with one damaged ELF field. It
+// must fail layout validation before staging or probing the candidate.
+fn tu_bad_elf(name,data,size,at,mask) {
+    let file=h_join(t_work,h_cat("artifact-",name));
+    let saved=load8(data+at);
+    store8(data+at,saved^mask);
+    h_save_bytes(file,data,size,384);
+    store8(data+at,saved);
+    tu_reject(name,"not a native Linux",tu_setting("binary",file));
+    tu_requests(4);
     return 0;
 }
 fn tu_control(key,value) {
@@ -208,6 +221,8 @@ fn suite(compiler) {
     tu_wrong=tu_build("wrong","fn main(){return 0;}");
     tu_broken=tu_build("broken","fn main(){return 7;}");
     tu_hanging=tu_build("hanging","fn main(){syscall(7,0,0,60000,0,0,0);return 0;}");
+    t_assert(ev_image(tu_wrong),"static ELF layout");
+    t_assert(ev_image(tu_payload),"dynamic ELF layout");
     tu_fixture("success",j_object());
     tu_success();
     tu_requests(4);
@@ -337,11 +352,15 @@ fn suite(compiler) {
     let truncated=h_join(t_work,"artifact-truncated");
     h_save_bytes(truncated,data,size-1,384);
     tu_reject("truncated","not a native Linux",tu_setting("binary",truncated));
-    store8(data+18,3);
-    store8(data+19,0);
-    let arch=h_join(t_work,"artifact-architecture");
-    h_save_bytes(arch,data,size,384);
-    tu_reject("architecture","not a native Linux",tu_setting("binary",arch));
+    tu_bad_elf("architecture",data,size,18,62^3);
+    let ph=load64(data+32);
+    tu_bad_elf("load-permissions",data,size,ph+2*56+4,2);
+    if load8(data+16)==3 {
+        tu_bad_elf("executable-stack",data,size,ph+7*56+4,1);
+        tu_bad_elf("empty-relro",data,size,ph+6*56+40+1,16);
+        let tags=load64(data+ph+5*56+8);
+        tu_bad_elf("missing-bind-now",data,size,tags+144+8,8);
+    }
     tu_reject("version-mismatch","version does not match",tu_setting("binary",tu_wrong));
     tu_reject("probe-failed","command failed",tu_setting("binary",tu_broken));
     tu_fixture("uppercase",tu_setting("manifest",h_cat3(h_slice(upper,64)," *",h_cat(tu_name,"\r\n"))));

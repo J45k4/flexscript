@@ -65,7 +65,6 @@ lemma fn jit_metered_error_end(began,cursor,next) {
 
 requires output_limit==67108864;
 requires vm_mode==0 && native_branch_mode==0;
-requires !native_register_frame || !native_reg_replay;
 requires vm_restricted!=0;
 requires vm_heap_used>=16 && vm_heap_used<=1000000000;
 requires vm_heap>0 && vm_heap<=0x7fffffffffffffff-vm_heap_used;
@@ -108,7 +107,7 @@ fn jit_emit_body(op,arg,pc,start) {
         proof {jit_body_extent_weaken(before,output_size,4,56);}
         return 0;
     }else if op==9 {
-        epilogue();
+        vm_jit_return();
         proof {jit_body_extent_weaken(before,output_size,2,2);}
         return 0;
     }else if op==10 || op==11 || op==12 {
@@ -140,7 +139,6 @@ lemma fn jit_body_extent_weaken(before,after,lower,upper) {
 
 requires output_limit==67108864;
 requires vm_mode==0 && native_branch_mode==0;
-requires !native_register_frame || !native_reg_replay;
 requires vm_restricted!=0;
 requires vm_heap_used>=16 && vm_heap_used<=1000000000;
 requires vm_heap>0 && vm_heap<=0x7fffffffffffffff-vm_heap_used;

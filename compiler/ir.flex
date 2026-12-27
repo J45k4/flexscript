@@ -98,25 +98,25 @@ fn ir_native() {
     while i<function_count {store64(entries+i*8,load64(functions+i*32+16));i=i+1;}
     output=alloc(output_limit);if output<0 {fail("cannot allocate native output");}output_size=0;vm_mode=0;initialize_output();
     word_io_native();
-    let state_at=output_size;let k=16;while k<vm_heap_used {emit(load8(vm_heap+k));k=k+1;}
+    let state_at=nx_copy(vm_heap+16,vm_heap_used-16);
     i=0;while i<function_count {
         let f=functions+i*32;let start=load64(entries+i*8);let end=size;
         if i+1<function_count {end=load64(entries+(i+1)*8);}
         let slots=load64(code+start+8);let arity=load64(f+24);store64(f+16,output_size);
-        emit(85);emit(72);emit(137);emit(229);emit(72);emit(129);emit(236);emit32(((slots*8+15)/16)*16);
-        immediate(0);let k=0;while k<slots {vm_jit_local(k,1);k=k+1;}
-        k=0;while k<arity {emit(72);emit(139);emit(133);emit32(16+(arity-k-1)*8);vm_jit_local(k,1);k=k+1;}
+        nx_prologue();emit(72);emit(129);emit(236);emit32(nx_frame_bytes(slots));
+        immediate(0);let k=0;while k<slots {native_rbp(137,0,nx_slot(k));k=k+1;}
+        k=0;while k<arity {emit(72);emit(139);emit(133);emit32(16+(arity-k-1)*8);native_rbp(137,0,nx_slot(k));k=k+1;}
         let pc=start+16;while pc<end {
             store64(map+pc/2,output_size);let op=load64(code+pc);let arg=load64(code+pc+8);
             if op==1 {immediate(arg);}else if op==2 {push_value();}
-            else if op==3 || op==4 {vm_jit_local(arg,op==4);}
+            else if op==3 || op==4 {let kind=139;if op==4 {kind=137;}native_rbp(kind,0,nx_slot(arg));}
             else if op==5 || op==6 {
-                emit(72);emit(186);emit64(4194304+state_at+arg-16);emit(72);if op==5 {emit(139);}else {emit(137);}emit(2);
+                emit(72);if op==5 {emit(139);}else {emit(137);}emit(5);nx_ref(state_at+arg-16);
             }else if op==21 || op==22 {
-                let base=4194304+state_at+(arg&4294967295)-16;let span=arg>>32;
+                let base=state_at+(arg&4294967295)-16;let span=arg>>32;
                 if op==21 {emit(72);emit(137);emit(193);}else {emit(89);} // rcx = index
                 emit(72);emit(129);emit(249);emit32(span);let safe=jump(130);emit(15);emit(11);patch_jump(safe);
-                emit(72);emit(186);emit64(base);emit(72);if op==21 {emit(139);}else {emit(137);}emit(4);emit(202);
+                emit(72);emit(141);emit(21);nx_ref(base);emit(72);if op==21 {emit(139);}else {emit(137);}emit(4);emit(202);
             }else if op==19 || op==20 {ir_native_word_io(op==20);}
             else if op==7 {binary(arg);}else if op==9 {epilogue();}
             else if op==8 {

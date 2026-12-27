@@ -31,6 +31,12 @@ different instructions while still checking the new emitter's fixed point.
 The final core then compiles the real imported compiler into stage 1. Stage 1
 builds stage 2; stage 2 builds stage 3. Stages 2 and 3 must be byte-identical.
 
+The published seed can emit the historical fixed-address format for
+`core-seed`. The rebuilt core and all full stages use the
+[hardened native ELF layout](native-elf.md). Their Linux startup requires
+`getrandom` and `mprotect`. Release packaging checks the new layout of
+both executables.
+
 The full compiler requires the Linux x86-64 glibc loader and libc. HTTPS upgrades
 load OpenSSL 3 lazily. Programs without FFI remain standalone. The static core
 needs no loader, libc, OpenSSL, Rust or other compiler to run, and can build the
@@ -81,10 +87,10 @@ HTTP responses are checked-in data under `tests/tooling/`; they require no code
 generator at build or test time. `scripts/test-harness.flex` checks the harness
 itself, including literal argv, pipe draining, malformed JSON and timeouts.
 
-Bootstrap runs 1,822 compiler/runtime checks: 252 core, 92 local imports,
-200 HTTP/HTTPS imports, 176 upgrades, 74 signatures, 48 FFI, 76 networking, 894 VM/JIT
-and 10 clean-room checks. It also
-runs 29 host-harness checks. Bubblewrap verifies the core's self-rebuild, native
+Bootstrap runs 1,909 compiler and runtime checks across 257 core, 92 local import,
+200 HTTP/HTTPS import, 188 upgrade, 78 signature, 48 FFI, 76 networking, 960 VM/JIT
+and 10 clean-room cases. It also runs 29 host-harness checks.
+Bubblewrap verifies the core's self-rebuild, native
 hello and imported hello, and VM interpretation in an empty root with an empty
 environment and no network, toolchain or libc.
 

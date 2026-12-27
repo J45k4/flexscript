@@ -42,8 +42,11 @@ lemma fn io_flag_init_rank(pc,size) {
     io_flag_rank_decreases(size>>4,pc>>4,(pc+16)>>4);
 }
 
+// Expose both steps to the caller, where next and index are shifted PCs.
 requires n<=16777216 && index>=0 && index<n;
 requires next==index+1;
+ensures n-next==n-(index+1);
+ensures n-(index+1)<n-index;
 ensures n-next<n-index;
 lemma fn io_flag_rank_decreases(n,index,next) {
     io_flag_rank_successor(n,index);

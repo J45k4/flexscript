@@ -1,4 +1,13 @@
 import "lib/harness.flex";
+// ELF headers contain NULs. Search every file byte, including the data segment.
+fn ns_contains(data,size,needle) {
+    let n=h_len(needle);let at=0;
+    while at<=size-n {
+        if h_bytes(data+at,needle,n) {return 1;}
+        at=at+1;
+    }
+    return 0;
+}
 fn ns_reject(body,message) {
     t_program(body);let before=h_sha(t_binary);let p=h_run(h_args(t_compiler,t_fixture,"-o",t_binary,0,0));h_check(p,1,0);
     t_assert(h_has(h_err(p),message) && t_location(h_err(p)),"unreachable code still receives located diagnostics");
@@ -9,9 +18,11 @@ fn suite(compiler) {
     t_program(h_cat3("global state=0;fn unused(){return ffi_open(\"",marker,"\");}fn dead_a(){return dead_b();}fn dead_b(){return dead_a();}fn leaf(n){if n{return leaf(n-1)+1;}return 40;}fn main(){state=2;return leaf(0)+state;}"));
     t_compile();h_ok(h_args(t_compiler,"--native-link","all",t_fixture,"-o",all));
     h_check(h_run(h_args(t_binary,0,0,0,0,0)),42,"");h_check(h_run(h_args(all,0,0,0,0,0)),42,"");
-    let data=h_read(t_binary);let small=h_file_size;let retained=h_has(data,"UNREACHABLE_PAYLOAD_");h_read(all);let large=h_file_size;
-    t_assert(!retained && large>small+16384,"unreachable functions and literal payloads are removed");h_elf(t_binary,1);
-    t_assert(!h_has(data,"/lib64/ld-linux-x86-64.so.2"),"unreachable FFI does not require the dynamic loader");
+    let data=h_read(t_binary);let small=h_file_size;let full=h_read(all);let large=h_file_size;
+    t_assert(large>small+16384 && ns_contains(full,large,marker) && !ns_contains(data,small,"UNREACHABLE_PAYLOAD_"),
+        "unreachable functions and literal payloads are removed");
+    h_elf(t_binary,1);
+    t_assert(h_elf(all,0) && !ns_contains(data,small,"/lib64/ld-linux-x86-64.so.2"),"unreachable FFI does not require the dynamic loader");
     ns_reject("fn bad(){return missing();}fn main(){return 0;}","undefined function");
     ns_reject("fn bad(){return missing;}fn main(){return 0;}","undefined variable");
     ns_reject("fn bad(){return f(1);}fn f(){}fn main(){return 0;}","wrong function argument count");

@@ -121,7 +121,7 @@ fn nr_spill(storing) {
     let index = 0;
     while index < 3 {
         if native_spill_mask & (1 << index) {
-            native_rbp(op, 8 + index, -8 * (slots + index + 1));
+            native_rbp(op, 8 + index, nx_slot(slots + index));
         }
         index = index + 1;
     }

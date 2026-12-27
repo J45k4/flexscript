@@ -9,9 +9,12 @@ requires readable_bytes(address,1);
 ensures load8(address)==load8(other);
 lemma fn copy_record_same_byte(address,other) {}
 
-requires earlier>0 && later>earlier;
+// Compare the selected bytes through the end of the destination and start of the source.
+requires earlier>0 && earlier<=last && last<first && first<=later;
 ensures disjoint_bytes(earlier,1,later,1);
-lemma fn copy_record_ordered_bytes(earlier,later) {
+lemma fn copy_record_ordered_bytes(earlier,last,first,later) {
+    assert earlier<first;
+    assert earlier<later;
     assert later>0;
     assert earlier!=later;
 }
@@ -27,8 +30,7 @@ lemma fn copy_record_separate_source(to,from,i,observe) {
     assert from>to+31;
     assert to+i>=to && to+i<=to+31;
     assert from+observe>=from && from+observe<=from+31;
-    assert to+i<from+observe;
-    copy_record_ordered_bytes(to+i,from+observe);
+    copy_record_ordered_bytes(to+i,to+31,from,from+observe);
 }
 
 requires i>=0 && i<32 && observe>=0 && observe<32 && i!=observe;
@@ -127,7 +129,7 @@ fn net_copy_call_record(to,from,n,observe) {
     return 0;
 }
 
-requires index>=0 && index<65536;
+requires index>=0 && index<131072;
 requires prior>=0 && prior<=index;
 requires live==0 || live==1;
 ensures prior+live>=prior;
@@ -165,7 +167,7 @@ lemma fn call_record_non_pc_byte_separate(record,observe) {
     assert record+observe>0;
 }
 
-requires call_count>=1 && call_count<=65536;
+requires call_count>=1 && call_count<=131072;
 requires i>=0 && i<call_count;
 requires calls_used>=0 && calls_used<=i;
 requires pc>=0 && pc<=268435440 && (pc&15)==0;

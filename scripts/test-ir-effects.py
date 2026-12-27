@@ -8,6 +8,8 @@ import struct
 import subprocess
 import tempfile
 
+from native_elf_check import native_code
+
 ROOT = Path(__file__).resolve().parents[1]
 ALL = 2047
 MASK = (1 << 64) - 1
@@ -155,7 +157,7 @@ def main():
             app = work / ('native-' + mode)
             subprocess.run([compiler, '--ir-opt', mode, str(source), '-o', str(app)], check=True)
             assert subprocess.run([str(app)]).returncode == 42
-            sizes[mode] = app.stat().st_size
+            sizes[mode] = len(native_code(app.read_bytes()))
             wasm = work / (mode + '.wasm')
             subprocess.run([compiler, '--ir-opt', mode, '--target', 'wasm32', str(source), '-o', str(wasm)], check=True)
             checks += 2

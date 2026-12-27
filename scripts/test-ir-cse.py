@@ -11,6 +11,8 @@ import struct
 import subprocess
 import tempfile
 
+from native_elf_check import native_code
+
 ROOT = Path(__file__).resolve().parents[1]
 MASK = (1 << 64) - 1
 
@@ -181,7 +183,7 @@ def main():
                             ('control', 'let a=x*y;let b=a;return a+b;')):
             source.write_text('fn compute(x,y){'+body+'}fn main(argc,argv){return compute(argc,7);}')
             compile_file(work / label)
-            sizes[label] = (work / label).stat().st_size
+            sizes[label] = len(native_code((work / label).read_bytes()))
         assert sizes['duplicate'] == sizes['control'], sizes
         checks += 1
     print(f'IR CSE: {checks:,} word-oracle/backend checks pass; native, VM/JIT, Wasm and CPU C++ execute; GPU targets compile'

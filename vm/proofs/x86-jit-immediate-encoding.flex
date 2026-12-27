@@ -21,6 +21,17 @@ ensures output_size==old(output_size)+1;
 ensures load8(output+old(output_size))==(b&255);
 PRODUCTION_MOV_EMIT
 
+// Use the same exact byte writer for the JIT's independent LEAVE and RET.
+requires output_limit==67108864;
+requires output_size>=0 && output_size<=output_limit-2;
+requires writable_bytes(output,67108864);
+modifies output_size,native_address_site,native_boolean_end,bytes(output+output_size,2);
+ensures output_size==old(output_size)+2;
+ensures load8(output+old(output_size))==201;
+ensures load8(output+old(output_size)+1)==195;
+ensures result==0;
+PRODUCTION_VM_JIT_RETURN
+
 requires output_limit==67108864;
 requires output_size>=0 && output_size<=output_limit-4;
 requires writable_bytes(output,67108864);

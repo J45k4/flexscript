@@ -548,7 +548,9 @@ fn proof_main(argc,argv) {
     // Validate executable syntax and every call, including unreachable and
     // unrequested bodies. No binary is written and no source code is executed.
     // Unlike normal linking, verification also accepts libraries without main.
-    compile_module_range(0);let call_index=0;
+    // The syntax pass uses the direct native emitter, including its
+    // out-of-line storage for global initializers and string literals.
+    initialize_output();compile_module_range(0);let call_index=0;
     while call_index<call_count {let site=calls+call_index*32;let index=find(functions,function_count,load64(site),load64(site+8));
         if index<0 {if !ffi_resolve(load64(site),load64(site+8),load64(site+24)) {locate_name(load64(site));fail("undefined function");}}
         else if load64(functions+index*32+24)!=load64(site+24) {locate_name(load64(site));fail("wrong function argument count");}

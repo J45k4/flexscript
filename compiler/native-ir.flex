@@ -90,7 +90,6 @@ fn ni_literal(arg) {
 }
 fn ni_emit(start,end,arity) {
     if ir_opt_enabled && ni_register_pipeline { return no_emit(start,end,arity); }
-    ni_literal_ref_count=ni_literal_ref_begin;
     ni_depth=0;ni_block=0;native_temp_epoch=0;native_binary_cached=0;ni_acc_begin=output_size;native_spill_slots=arity;
     let frame=native_frame(arity);let pc=start+16;let fixes=0;
     while pc<end {
@@ -100,7 +99,7 @@ fn ni_emit(start,end,arity) {
         else if op==28 {ni_literal(arg);ni_acc_begin=at;}
         else if op==29 {let target=functions+arg*32;native_callback_address(load64(target),load64(target+8));ni_acc_begin=at;}
         else if op==3 || op==4 {native_local(arg,op==4);if op==4 && native_spill_slots<=arg {native_spill_slots=arg+1;}ni_acc_begin=at;}
-        else if op==5 || op==6 {emit(72);if op==5 {emit(139);}else {emit(137);}emit(5);emit32(ni_data+arg-16-output_size-4);ni_acc_begin=at;}
+        else if op==5 || op==6 {emit(72);if op==5 {emit(139);}else {emit(137);}emit(5);nx_ref(ni_data+arg-16);ni_acc_begin=at;}
         else if op==2 {
             let r=ni_stack+ni_depth*32;store64(r,output_size);store64(r+8,ni_acc_begin);store64(r+16,native_temp_epoch);store64(r+24,ni_block);ni_depth=ni_depth+1;
             if load8(ni_binary_push+pc/16) {native_expression_push();}else {push_value();}
@@ -151,18 +150,18 @@ fn native_ir_finish() {
         if op>=10 && op<=12 {store8(ni_targets+arg/16,1);if arg<=pc {store64(ni_loops+arg/2,load64(ni_loops+arg/2)+1);store64(ni_loops+(pc+16)/2,load64(ni_loops+(pc+16)/2)-1);}}
         pc=pc+16;
     }
-    output_limit=67108864;output=alloc(output_limit);if output<0 {fail("cannot allocate native source output");}output_size=0;call_count=0;ffi_fixup_count=0;ffi_dynamic=0;
-    initialize_output();ni_data=output_size;i=0;while i<global_count*8 {emit(load8(vm_heap+16+i));i=i+1;}
+    output_limit=67108864;output=alloc(output_limit);if output<0 {fail("cannot allocate native source output");}output_size=0;call_count=0;ffi_dynamic=0;
+    initialize_output();ni_data=nx_copy(vm_heap+16,global_count*8);
     i=0;while i<global_count {store64(globals+i*32+16,ni_data+i*8);i=i+1;}
     native_link_replay=1;i=0;while i<function_count {
         let f=functions+i*32;store64(f+16,output_size);
         if load64(ni_live+i*8) {
             let start=load64(ni_entries+i*8);let end=ni_size;if i+1<function_count {end=load64(ni_entries+(i+1)*8);}
             let arity=load64(f+24);slots=load64(ni_code+start+8);native_reg_begin();ni_analyze(start,end,arity);native_reg_replay=1;native_frame_hint=slots;
-            let beginning=output_size;ni_literal_ref_begin=ni_literal_ref_count;let before_calls=call_count;native_branch_begin();ni_emit(start,end,arity);let original_end=output_size;let saved=native_branch_relax();
-            if saved {output_size=beginning;call_count=before_calls;ni_emit(start,end,arity);if output_size!=original_end-saved {fail("native IR branch replay differs");}}
+            let beginning=output_size;let before_refs=nx_count;let before_calls=call_count;native_branch_begin();ni_emit(start,end,arity);let original_end=output_size;let saved=native_branch_relax();
+            if saved {nx_count=before_refs;output_size=beginning;call_count=before_calls;ni_emit(start,end,arity);if output_size!=original_end-saved {fail("native IR branch replay differs");}}
             native_branch_end();native_register_frame=0;native_reg_replay=0;native_spill_slots=-1;native_spill_mask=-1;lowering_entry(f);
         }i=i+1;
     }
-    native_link_replay=0;ni_literals_finish();resolve();return 0;
+    native_link_replay=0;resolve();return 0;
 }

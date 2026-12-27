@@ -92,6 +92,14 @@ jobs:
           xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24 -nolisten tcp' \
             build/tools/test-gui build/stage2 --gui --report build/gui-report.json
 
+      - name: Check native PIE layouts, memory permissions and stack guards
+        run: |
+          build/tools/test-native-elf build/stage2 --report build/native-elf-tests.json
+          build/tools/test-native-guard build/stage2 --report build/native-guard-tests.json
+          build/stage2 tests/elf-validator/main.flex -o build/test-elf-validator
+          build/test-elf-validator build/seed/flexscript-0.0.1-linux-x86_64 \
+            build/tools-seed/flexscript-0.0.5-linux-x86_64 build/core build/stage2
+
       - name: Test all-Flexscript proof engines and exact word circuits
         run: |
           build/tools/test-proof
@@ -111,10 +119,18 @@ jobs:
           build/tools/test-proof-functions build/stage2
           build/tools/test-proof-trusted build/stage2
 
-      - name: Verify production VM proof obligations
+      - name: Verify production ELF and VM proof obligations
         env:
           FLEXSCRIPT_PROOF_TIMEOUT_MS: '3600000'
-        run: build/tools/test-proof-vm build/stage2
+        run: |
+          # Both suites read the same compiler and use private fixture directories.
+          # Wait for both reports and fail the job if either verifier fails.
+          build/tools/test-proof-elf build/stage2 --report build/proof-elf-tests.json &
+          elf_pid=$!
+          status=0
+          build/tools/test-proof-vm build/stage2 --report build/proof-vm-tests.json || status=$?
+          wait "$elf_pid" || status=$?
+          exit "$status"
 
       - name: Install the WebAssembly test host
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -364,6 +380,10 @@ jobs:
             build/network-tests.json
             build/vm-tests.json
             build/native-size-tests.json
+            build/native-elf-tests.json
+            build/native-guard-tests.json
+            build/proof-elf-tests.json
+            build/proof-vm-tests.json
             build/wasm-tests.json
             build/gpu-tests.json
             build/sass-tests.json

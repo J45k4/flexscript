@@ -17,18 +17,18 @@ fn net_copy(to,from,n) {let i=0;
     decreases n-i;
     while i<n {PRODUCTION_BYTE_COPYi=i+1;}return 0;}
 
-requires count>=1 && count<=65536;
+requires count>=1 && count<=131072;
 requires index>=0 && index<count;
 ensures index*32>=0 && index*32<=count*32-32;
 lemma fn io_call_table_record_offset(index,count) {
-    assert index<=65535;
+    assert index<=131071;
     assert index+1<=count;
     assert index*32+32==(index+1)*32;
     assert (index+1)*32<=count*32;
     assert count*32-32>=0;
 }
 
-requires count>=1 && count<=65536;
+requires count>=1 && count<=131072;
 requires index>=0 && index<count;
 requires writable_bytes(table,count*32);
 ensures writable_bytes(table+index*32,32);
@@ -67,18 +67,18 @@ lemma fn io_relocation_site_permissions(flags,map,at,count) {
     assert at/2>=0 && at/2<=count*8-8;
     io_relocation_map_span(map,at/2,count);
 }
-requires i>=0 && i<count && count<=65536;
+requires i>=0 && i<count && count<=131072;
 requires used>=0 && used<=i;
 ensures i+1>=0 && i+1<=count;
 ensures used+1>=0 && used+1<=i+1;
 lemma fn io_relocation_cursor_step(i,used,count) {
-    assert i<=65535;
-    assert used<=65535;
+    assert i<=131071;
+    assert used<=131071;
     assert i+1<=count;
     assert used+1<=i+1;
 }
 requires used>=0 && used<=i;
-requires i>=0 && i<count && count<=65536;
+requires i>=0 && i<count && count<=131072;
 ensures used<count;
 lemma fn io_relocation_used_in_table(used,i,count) {
     io_relocation_cursor_step(i,used,count);
@@ -87,7 +87,7 @@ lemma fn io_relocation_used_in_table(used,i,count) {
 
 
 requires count>=0 && count<=16777216;
-requires call_count>=1 && call_count<=65536;
+requires call_count>=1 && call_count<=131072;
 requires i>=0 && i<call_count;
 requires calls_used>=0 && calls_used<=i && calls_used<call_count;
 requires writable_bytes(calls,call_count*32);
@@ -124,7 +124,7 @@ fn io_relocate_guarded_call(count,i,calls_used) {
 }
 
 requires count>=0 && count<=16777216;
-requires call_count>=0 && call_count<=65536;
+requires call_count>=0 && call_count<=131072;
 requires writable_bytes(calls,call_count*32);
 requires readable_bytes(io_flags,count);
 requires readable_bytes(io_map,(count+1)*8);
@@ -160,7 +160,7 @@ fn io_relocate_guarded_calls(count) {
     return calls_used;
 }
 
-requires index>=0 && index<count && count<=65536;
+requires index>=0 && index<count && count<=131072;
 requires writable_bytes(base,count*32);
 ensures base+index*32>0 && base+index*32<=0x7fffffffffffffe0;
 lemma fn record_table_address(base,index,count) {
@@ -168,10 +168,10 @@ lemma fn record_table_address(base,index,count) {
     assert writable_bytes(base+index*32,32);
 }
 
-requires lower>=0 && higher>=0 && lower<higher && higher<65536;
+requires lower>=0 && higher>=0 && lower<higher && higher<131072;
 ensures higher*32-lower*32>=32;
 lemma fn record_table_ordered_offsets(lower,higher) {
-    assert higher-lower>=1 && higher-lower<=65535;
+    assert higher-lower>=1 && higher-lower<=131071;
     assert higher*32-lower*32==(higher-lower)*32;
     assert (higher-lower)*32>=32;
 }
@@ -179,7 +179,7 @@ lemma fn record_table_ordered_offsets(lower,higher) {
 
 requires earlier>0 && earlier<=0x7fffffffffffffe0;
 requires later>0 && later<=0x7fffffffffffffe0;
-requires distance>=32 && distance<=2097120;
+requires distance>=32 && distance<=4194272;
 requires later-earlier==distance;
 ensures disjoint_bytes(earlier,32,later+16,8);
 ensures disjoint_bytes(earlier+16,8,later+16,8);
@@ -192,7 +192,7 @@ lemma fn record_table_later_pc_separation(earlier,later,distance) {
 
 requires earlier>=0 && earlier<count;
 requires later>=0 && later<count;
-requires earlier<later && count<=65536;
+requires earlier<later && count<=131072;
 requires writable_bytes(table,count*32);
 ensures disjoint_bytes(table+earlier*32,32,table+later*32+16,8);
 ensures disjoint_bytes(table+earlier*32+16,8,table+later*32+16,8);
@@ -204,24 +204,24 @@ lemma fn record_table_untouched_later_pc(table,count,earlier,later) {
     let to=table+later*32;
     let distance=later*32-earlier*32;
     assert to-from==distance;
-    assert later<=65535;
-    assert later*32<=2097120;
+    assert later<=131071;
+    assert later*32<=4194272;
     assert earlier*32>=0;
-    assert distance<=2097120;
+    assert distance<=4194272;
     record_table_later_pc_separation(from,to,distance);
 }
 
 requires used>=0 && used<=i;
-requires i>=0 && i<watch && watch<65536;
+requires i>=0 && i<watch && watch<131072;
 ensures used<watch;
 lemma fn record_table_used_is_before_watch(used,i,watch) {
-    assert i<=65534;
-    assert used<=65534;
+    assert i<=131070;
+    assert used<=131070;
     assert used<=watch-1;
 }
 
 
-requires count>=1 && count<=65536;
+requires count>=1 && count<=131072;
 requires index>=0 && index<count;
 requires updated>=0 && updated<=index+1;
 ensures index+1>=0 && index+1<=count;
@@ -233,16 +233,16 @@ lemma fn record_table_loop_advance(count,index,updated) {
     assert count-(index+1)>=0;
 }
 
-requires i>=0 && i<=count && count<=65536;
+requires i>=0 && i<=count && count<=131072;
 requires used>=0 && used<=i;
 ensures used>=0 && used<=count;
 lemma fn record_table_loop_count(used,i,count) {
-    assert i<=65536;
-    assert used<=65536;
+    assert i<=131072;
+    assert used<=131072;
 }
 
 requires count>=0 && count<=16777216;
-requires call_count>=0 && call_count<=65536;
+requires call_count>=0 && call_count<=131072;
 requires writable_bytes(calls,call_count*32);
 requires readable_bytes(io_flags,count);
 requires readable_bytes(io_map,(count+1)*8);

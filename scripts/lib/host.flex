@@ -796,31 +796,50 @@ fn h_sha(path) {
     let data=h_read(path);
     return h_sha_bytes(data,h_file_size);
 }
+fn h_elf_segment(ph,kind,flags) {
+    h_assert(load64(ph)==(kind|(flags<<32)),"unexpected ELF segment type or permissions");
+    return 0;
+}
+// Return whether the executable uses the dynamic loader. Four headers mean
+// dynamic linkage for an ET_EXEC seed, but standalone linkage for a PIE.
 fn h_elf(path,standalone) {
     let p=h_read(path);
     let n=h_file_size;
     h_assert(n>=120 && load8(p)==127 && h_bytes(p+1,"ELF",3) && load8(p+4)==2 && load8(p+5)==1 && load8(p+6)==1 && ((load8(p+19)<<8)|load8(p+18))==62,"expected Linux x86-64 ELF");
+    let kind=load8(p+16)|(load8(p+17)<<8);
     let offset=load64(p+32);
     let size=load8(p+54)|(load8(p+55)<<8);
     let count=load8(p+56)|(load8(p+57)<<8);
-    h_assert(count==1 || (!standalone && count==4),"unexpected ELF program headers");
-    let i=0;
-    while i<count {
-        h_assert(offset+i*size+4<=n,"ELF header out of bounds");
-        let expected=1;
-        if count==4 {
-            if i==0 {
-                expected=6;
-            }else if i==1 {
-                expected=3;
-            }else if i==3 {
-                expected=2;
-            }
-        }
-        h_assert((load64(p+offset+i*size)&0xffffffff)==expected,"unexpected ELF segment");
-        i=i+1;
+    h_assert(size==56 && offset>=64 && offset<=n-count*size,"invalid ELF program header table");
+    let legacy=kind==2;
+    h_assert((legacy && (count==1 || count==4)) || (kind==3 && offset==64 && (count==4 || count==8)),"unexpected ELF program headers");
+    let dynamic=(legacy && count==4) || count==8;
+    h_assert(!standalone || !dynamic,"expected standalone ELF");
+    let ph=p+offset;
+    if dynamic {
+        h_elf_segment(ph,6,4); // PHDR
+        h_elf_segment(ph+size,3,4); // INTERP
+        ph=ph+2*size;
     }
-    return 0;
+    if legacy {
+        h_elf_segment(ph,1,7); // Published bootstrap compilers emitted one RWX LOAD.
+        ph=ph+size;
+    }else {
+        h_elf_segment(ph,1,4);
+        h_elf_segment(ph+size,1,5);
+        h_elf_segment(ph+2*size,1,6);
+        ph=ph+3*size;
+    }
+    if dynamic {
+        h_elf_segment(ph,2,6); // DYNAMIC
+        ph=ph+size;
+        if !legacy {
+            h_elf_segment(ph,0x6474e552,4); // GNU_RELRO
+            ph=ph+size;
+        }
+    }
+    if !legacy {h_elf_segment(ph,0x6474e551,6);} // GNU_STACK
+    return dynamic;
 }
 fn h_entries(path) {
     let fd=syscall(2,path,0x90000,0,0,0,0);

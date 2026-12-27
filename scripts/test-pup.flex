@@ -32,6 +32,11 @@ fn tp_source_frontend() {
     let source="global x=41;fn add(x){return x+1;}fn main(){let p=alloc(8);store64(p,add(x));return load64(p)+load8(\"ok\")-111;}";
     tp_plugin(source,"");h_save(t_fixture,"arbitrary domain input");
     h_ok(tp_args(t_fixture,0,t_binary));h_check(h_run(h_args(t_binary,0,0,0,0,0)),42,"");t_assert(1,"FSX1 native uses normal native compiler");
+    let buffered=h_args(t_compiler,"--frontend",tp_frontend,"--word-io","buffered",t_fixture);
+    h_add(buffered,"-o");h_add(buffered,t_binary);
+    let rejected=h_check(h_run(buffered),1,0);
+    t_assert(h_has(h_err(rejected),"buffered word I/O requires native FIR"),"FSX1 cannot supply a buffered FIR device");
+    h_check(h_run(h_args(t_binary,0,0,0,0,0)),42,"");
     let modes=h_args("--interpret","--jit",0,0,0,0);let i=0;
     while i<2 {let args=h_args(t_compiler,"run",h_at(modes,i),"--restricted","--frontend",tp_frontend);h_add(args,t_fixture);h_check(h_run(args),42,"");t_assert(1,"FSX1 VM route");i=i+1;}
     let wasm=h_join(t_work,"source.wasm");h_ok(tp_args(t_fixture,"wasm32",wasm));tp_wasm(wasm,42);

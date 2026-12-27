@@ -26,6 +26,12 @@ Run source with `flexscript run app.flex`, and check signed release updates
 with `flexscript upgrade --check`. Upgrade replaces the invoked executable at
 its installed path, so installations named `flexscript` keep that name.
 
+Older updaters reject position-independent executables. Follow the
+[one-time transition instructions](upgrade.md#moving-to-position-independent-executables)
+when moving from the old layout. The [hardened compiler](native-elf.md)
+and programs it builds require Linux `getrandom` and `mprotect` at startup.
+Rebuild existing programs to apply the new protections.
+
 For an older installation named `~/.local/bin/flex`, verify that it belongs to
 Flexscript before moving it aside. Do not rename or remove a system lexer.
 Setaworld resolves `flexscript` from PATH, with `FLEX` as an explicit executable

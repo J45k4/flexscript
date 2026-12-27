@@ -46,11 +46,11 @@ fn main(argc,argv) {
 The [client example](examples/client.flex) also supports shell, file
 transfer and forwarding. To build it and the [echo service](examples/echo-server.flex)
 from the repository root, set `FLEXSCRIPT` to a current compiler or use
-the local build.
+the [local bootstrap build](../../docs/bootstrapping.md).
 
 ```sh
 export FLEXSCRIPT_LIB="$PWD/libs"
-compiler=${FLEXSCRIPT:-build/orbit/flexscript}
+compiler=${FLEXSCRIPT:-build/stage2}
 mkdir -p build/ssh
 "$compiler" --native-pipeline direct libs/ssh/examples/client.flex -o build/ssh/flexssh
 "$compiler" --native-pipeline direct libs/ssh/examples/echo-server.flex -o build/ssh/echo-server
@@ -207,8 +207,8 @@ untrusted input and enforce application permissions explicitly.
 ## Check the implementation
 
 ```sh
-FLEXSCRIPT=build/orbit/flexscript tests/ssh/run.sh
-INTEROP=1 FLEXSCRIPT=build/orbit/flexscript tests/ssh/run.sh
+FLEXSCRIPT=build/stage2 tests/ssh/run.sh
+INTEROP=1 FLEXSCRIPT=build/stage2 tests/ssh/run.sh
 ```
 
 The [runner](../../tests/ssh/run.sh) builds and exercises both native
@@ -229,7 +229,7 @@ and system services alone.
 Treat this as a new implementation with a deliberately small protocol
 profile. The contracts and interoperability tests cover specific
 properties. Full protocol security, timing resistance, physical erasure
-and the emitted machine code still need independent review. The current
-Linux x86-64 compiler emits a single writable and executable ELF load
-segment for these examples. Static linking removes runtime dependencies
-but does not provide write/execute separation.
+and the emitted machine code still need independent review. Rebuild the
+examples with the [hardened Linux x86-64 compiler](../../docs/native-elf.md)
+to get separate executable and writable pages, a non-executable stack,
+position-independent code and stack guards. Both examples remain static.

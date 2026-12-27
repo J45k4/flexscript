@@ -92,6 +92,7 @@ fn frontend_source_accept(blob,size) {
         || load64(blob+24)!=size-64 || load64(blob+32) || load64(blob+40) || load64(blob+48) || load64(blob+56) {fail("invalid source frontend result (FSX1)");}
     let i=64;while i<size {if !load8(blob+i) {fail("source frontend result contains a zero byte");}i=i+1;}
     if frontend_ir_target {fail("--target ir requires portable FIR, not generated source");}
+    if word_io_buffered {fail("buffered word I/O requires native FIR compilation");}
     let text=alloc(size-63);if text<0 {fail("cannot allocate generated source");}net_copy(text,blob+64,size-64);
     store64(modules+8,text);store64(modules+16,size-64);store64(modules+48,0);
     frontend_language=0;function_count=0;global_count=0;call_count=0;output_size=0;

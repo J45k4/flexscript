@@ -7,6 +7,7 @@ import "x86-emission.flex";
 import "vm-emission.flex";
 import "word-operations.flex";
 import "backends/x86_64.flex";
+import "native-validate.flex";
 import "backends/arm64.flex";
 import "backends/arm64-object.flex";
 import "backends/baremetal.flex";
@@ -76,8 +77,6 @@ global module_urls = 0;
 global url_import_allowed = 1;
 global source_deadline = 0;
 global ffi_entries = 0;
-global ffi_fixups = 0;
-global ffi_fixup_count = 0;
 global ffi_dynamic = 0;
 global baremetal_target = 0;
 global native_main_call = 132;
@@ -292,7 +291,12 @@ fn test_rax() {if vm_mode {return 0;}emit(72);emit(133);emit(192);return 0;}
 // MOV EAX zero-extends; MOV r64,imm32 sign-extends. Both preserve flags, unlike
 // XOR-based zeroing, and avoid an imm64 for the common small word constants.
 fn immediate(n) {if vm_mode {vm_emit(1,n);return 0;}if n>=0 && n<=4294967295 {emit(184);emit32(n);}else if n>=(-2147483648) && n<0 {emit(72);emit(199);emit(192);emit32(n);}else {emit(72);emit(184);emit64(n);}return 0;}
-fn epilogue() {if vm_mode {vm_emit(9,0);return 0;}if native_register_frame && native_reg_replay {native_reg_pushes(native_reg_callee_count,1);}emit(201);emit(195);return 0;}
+fn epilogue() {
+    if vm_mode {vm_emit(9,0);return 0;}
+    nx_check();
+    if native_register_frame && native_reg_replay {native_reg_pushes(native_reg_callee_count,1);}
+    emit(201);emit(195);return 0;
+}
 fn push_value() {if vm_mode {vm_emit(2,0);}else {let address=native_address_site;emit(80);native_address_site=address;}return 0;}
 
 fn find(table, count, name, size) {
@@ -342,7 +346,7 @@ fn variable(name, size, storing) {
         if storing { emit(137); } else { emit(139); }
         emit(5);
         let target = load64(globals + index * 32 + 16);
-        emit32(target - output_size - 4);
+        if baremetal_target {emit32(target-output_size-4);}else {nx_ref(target);}
     }
     return 0;
 }
@@ -403,7 +407,8 @@ fn native_local(slot,storing) {
     if reg==1 {emit(72);emit(137);if storing {emit(195);}else {emit(216);}return 0;}
     if reg>=2 && reg<=5 {if storing {emit(73);emit(137);emit(194+reg);}else {emit(76);emit(137);emit(208+reg*8);}return 0;}
     if reg>=6 {if storing {emit(73);emit(137);emit(186+reg);}else {emit(76);emit(137);emit(144+reg*8);}return 0;}
-    let offset=-8*(slot+1);if native_register_frame && native_reg_replay && slot<native_parameter_count {offset=16+(native_parameter_count-slot-1)*8;}
+    let offset=nx_slot(slot);if baremetal_target {offset=-8*(slot+1);}
+    if native_register_frame && native_reg_replay && slot<native_parameter_count {offset=16+(native_parameter_count-slot-1)*8;}
     let op=139;if storing {op=137;}native_rbp(op,0,offset);return 0;
 }
 fn native_rbp(op,reg,offset) {
@@ -421,16 +426,16 @@ fn native_reg_select() {
 fn native_reg_spill(storing) {
     if !native_register_frame || !native_reg_replay {return 0;}
     if nr_shared_spills {return nr_spill(storing);}
-    let limit=slots;if native_spill_slots>=0 {limit=native_spill_slots;}let slot=0;while slot<limit {let reg=load64(native_reg_map+slot*8);if reg>=6 && (native_spill_mask&(1<<(reg-6))) {let op=139;if storing {op=137;}native_rbp(op,reg+2,-8*(slot+1));}slot=slot+1;}return 0;
+    let limit=slots;if native_spill_slots>=0 {limit=native_spill_slots;}let slot=0;while slot<limit {let reg=load64(native_reg_map+slot*8);if reg>=6 && (native_spill_mask&(1<<(reg-6))) {let op=139;if storing {op=137;}native_rbp(op,reg+2,nx_slot(slot));}slot=slot+1;}return 0;
 }
 fn native_frame(count) {
-    native_parameter_count=count;emit(85);emit(72);emit(137);emit(229);let frame=0;let bytes=-1;
-    if native_frame_hint>=0 {bytes=((native_frame_hint*8+15)/16)*16;}
+    native_parameter_count=count;nx_prologue();let frame=0;let bytes=-1;
+    if native_frame_hint>=0 {bytes=nx_frame_bytes(native_frame_hint);}
     if bytes!=0 {emit(72);if bytes>0 && bytes<=127 {emit(131);emit(236);frame=(-output_size)-1;emit(bytes);}else {emit(129);emit(236);frame=output_size;emit32(0);}}
     if native_register_frame && native_reg_replay {native_reg_pushes(native_reg_callee_count,0);}
     let i=0;while i<count {let copy=1;if native_register_frame && native_reg_replay && !load64(native_reg_map+i*8) {copy=0;}if copy {native_rbp(139,0,16+(count-i-1)*8);native_local(i,1);}i=i+1;}return frame;
 }
-fn native_frame_patch(frame) {let bytes=((slots*8+15)/16)*16;if frame>0 {patch32(frame,bytes);}else if frame<0 {store8(output-frame-1,bytes);}return 0;}
+fn native_frame_patch(frame) {let bytes=nx_frame_bytes(slots);if frame>0 {patch32(frame,bytes);}else if frame<0 {store8(output-frame-1,bytes);}return 0;}
 fn native_stack_drop(bytes) {emit(72);if bytes<=127 {emit(131);emit(196);emit(bytes);}else {emit(129);emit(196);emit32(bytes);}return 0;}
 
 // Fold a whole, pure local-index expression into LEA. The source segment must
@@ -662,8 +667,8 @@ fn prefix() {
         if vm_mode {let address=vm_string_literal();if native_ir_target {vm_emit(28,(vm_string_size<<32)|address);next();return 0;}if esp32_target {address=address+esp_data_base;}else if rv_target {address=address+rv_data_base;}if a64_object {vm_emit(23,address);}else {if arm64_target {address=address+a64_data_base;}immediate(address);}next();return 0;}
         let start = token_start + 1;
         let end = token_start + token_size - 1;
-        let skip = jump(233);
-        let address = output_size;
+        let skip=0;let address=nx_used;
+        if baremetal_target {skip=jump(233);address=output_size;}
         while start < end {
             let c = load8(source + start);
             start = start + 1;
@@ -675,12 +680,11 @@ fn prefix() {
                 else if c == 116 { c = 9; }
                 else if c == 48 { c = 0; }
             }
-            emit(c);
+            if baremetal_target {emit(c);}else {nx_byte(c);}
         }
-        emit(0);
-        patch_jump(skip);
-        emit(72); emit(141); emit(5);
-        emit32(address - output_size - 4);
+        if baremetal_target {emit(0);patch_jump(skip);}else {nx_byte(0);}
+        emit(72);emit(141);emit(5);
+        if baremetal_target {emit32(address-output_size-4);}else {nx_ref(address);}
         next();
     } else if token == 256 {
         let name = source + token_start;
@@ -832,7 +836,7 @@ fn global_definition() {
         let address=vm_allocate(8);if address<0 {fail("VM memory limit exceeded by globals");}
         store64(vm_address(address,8),value);store64(entry+16,address);return 0;
     }
-    emit64(value);
+    if baremetal_target {emit64(value);}else {store64(entry+16,nx_word(value));}
     return 0;
 }
 
@@ -872,14 +876,17 @@ fn function_definition() {
         vm_patch_function_slots(frame,slots);tx_function_site(function_count-1,definition_start);return 0;
     }
     let body=token_start;let before_calls=call_count;let start=output_size;
+    let before_data=nx_used;let before_refs=nx_count;
     let frame=native_frame(count);depth=0;block();immediate(0);epilogue();native_frame_patch(frame);
     if native_register_frame {
+        nx_used=before_data;nx_count=before_refs;
         let expected_slots=slots;native_reg_select();native_reg_replay=1;native_frame_hint=expected_slots;output_size=start;call_count=before_calls;pos=body;next();slots=count;local_count=count;depth=0;native_loop_depth=0;
         native_branch_begin();
         frame=native_frame(count);block();immediate(0);epilogue();native_frame_patch(frame);
         if slots!=expected_slots {fail("native local replay differs");}
         let original_end=output_size;let saved=native_branch_relax();
         if saved {
+            nx_used=before_data;nx_count=before_refs;
             output_size=start;call_count=before_calls;pos=body;next();slots=count;local_count=count;depth=0;native_loop_depth=0;
             frame=native_frame(count);block();immediate(0);epilogue();native_frame_patch(frame);
             if slots!=expected_slots || output_size!=original_end-saved {fail("native branch layout differs");}
@@ -1615,29 +1622,7 @@ fn up_manifest(name) {
     }
     return found;
 }
-fn up_native(bytes,size) {
-    if size<120 || load8(bytes)!=127 || !equal(bytes+1,3,"ELF",3)
-        || load8(bytes+4)!=2 || load8(bytes+5)!=1 || load8(bytes+6)!=1
-        || up_u16(bytes+16)!=2 || up_u16(bytes+18)!=62 || up_u16(bytes+52)!=64
-        || up_u16(bytes+54)!=56 {return 0;}
-    let phoff=load64(bytes+32);let count=up_u16(bytes+56);
-    if phoff<64 || (count!=1 && count!=4) || phoff>size-count*56 {return 0;}
-    let i=0;let loads=0;let dynamic=0;let interpreter=0;let entry=load64(bytes+24);
-    while i<count {
-        let ph=bytes+phoff+i*56;let kind=up_u32(ph);
-        let offset=load64(ph+8);let file_size=load64(ph+32);
-        if offset<0 || file_size<0 || offset>size || file_size>size-offset {return 0;}
-        if kind==1 {
-            if loads || offset || load64(ph+16)!=4194304 || file_size!=size || load64(ph+40)<size
-                || entry<4194424 || entry>=4194304+size {return 0;}loads=1;
-        } else if kind==3 {
-            if interpreter || file_size!=28 || !equal(bytes+offset,28,"/lib64/ld-linux-x86-64.so.2\0",28) {return 0;}interpreter=1;
-        } else if kind==2 {if dynamic || file_size<16 || file_size%16 {return 0;}dynamic=1;}
-        else if kind!=6 {return 0;}
-        i=i+1;
-    }
-    return loads && ((count==1 && !dynamic && !interpreter) || (count==4 && dynamic && interpreter));
-}
+fn up_native(bytes,size) {return nv_native(bytes,size);}
 
 fn up_resolve_target() {
     up_target=alloc(4096); if up_target<0 { return 0; }
@@ -2000,13 +1985,12 @@ fn compiler_initialize() {
     calls = alloc(131072 * 32);
     lowering_entries=alloc(2048*32);lowering_count=0;
     ffi_entries = alloc(40);
-    ffi_fixups = alloc(64);
     modules = alloc(512 * 64);
     module_urls = alloc(512 * 8);
     input_stat = alloc(144);
     tx_sites=alloc(source_function_capacity*24);tx_literal_flags=alloc(source_function_capacity*8);tx_requests=alloc(16*48);tx_inputs=alloc(8192*16);
     if source < 0 || output < 0 || globals < 0 || functions < 0 || locals < 0
-        || lowering_entries<0 || calls < 0 || modules < 0 || module_urls < 0 || input_stat < 0 || ffi_entries<0 || ffi_fixups<0
+        || lowering_entries<0 || calls < 0 || modules < 0 || module_urls < 0 || input_stat < 0 || ffi_entries<0
         || tx_sites<0 || tx_literal_flags<0 || tx_requests<0 || tx_inputs<0 { fail("memory allocation failed"); }
     return 0;
 }

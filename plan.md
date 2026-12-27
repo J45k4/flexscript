@@ -933,9 +933,10 @@ contents across the call.
 Hardware traces of 26 native returns observed the expected result and
 error words, five consumed fuel units on normal paths, and four on division
 traps. All sampled returns reached the saved caller address with the stack
-and preserved registers restored. The leaf mapping was RX. The current
-x86-64 compiler executable has a writable and executable ELF load segment.
-Separation of that host segment from guest memory remains a proof obligation.
+and preserved registers restored. The leaf mapping was RX. The x86-64
+compiler used for this trace had a writable and executable ELF load segment.
+Rebuilt compilers now [separate the host mappings](docs/native-elf.md).
+Separation of host state from guest memory remains a proof obligation.
 
 The writeback profile passed all four roots. The focused JIT gate passed
 80 checks and the rebuilt VM passed 480 runtime checks. The checker replayed

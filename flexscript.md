@@ -291,7 +291,7 @@ VM startup supplies an empty environment.
 
 | Mode | Contract |
 | --- | --- |
-| Native Linux, default compilation target | Direct x86-64 ELF emission. Programs using no dynamic-library loading need no libc; host addresses and syscalls are unrestricted by the compiler. |
+| Native Linux, default compilation target | Direct [position-independent x86-64 ELF emission](docs/native-elf.md) with separate code and data pages, a non-executable stack and stack guards. Static programs need no libc. Host addresses and syscalls are unrestricted by the compiler. |
 | `flexscript run app.flex` | Trusted VM execution with native pointers, syscalls and FFI, subject to the VM's execution limits. |
 | `run --interpret` / `run --jit` | Select interpretation or eager compilation of eligible functions; ordinary word semantics stay the same. The default mode JIT-compiles eligible hot functions. |
 | `run --restricted` | Checked guest memory, explicit host capabilities, fuel and deadline enforcement. |

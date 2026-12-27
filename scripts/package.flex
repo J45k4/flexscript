@@ -1,5 +1,15 @@
 import "lib/build.flex";
 import "lib/library-package.flex";
+import "../compiler/native-validate.flex";
+
+// The updater can still read older signed releases. New assets must have
+// the hardened layout, with a static core and a dynamically linked CLI.
+fn pk_native(path,dynamic) {
+    let image=h_read(path);
+    h_assert(nv_native(image,h_file_size) && load8(image+16)==3 && load64(image+56)==4+4*dynamic,
+        h_cat("unexpected native release layout in ",path));
+    return 0;
+}
 fn pk_checks(report,key,count,minimum) {
     let tests=j_need(report,key);
     let results=j_need(tests,"results");
@@ -39,14 +49,14 @@ fn main(argc,argv) {
     pk_checks(report,"tests",3,84);
     pk_checks(report,"import_tests",2,46);
     pk_checks(report,"url_import_tests",2,100);
-    pk_checks(report,"upgrade_tests",2,88);
+    pk_checks(report,"upgrade_tests",2,94);
     pk_checks(report,"signature_tests",2,37);
     pk_checks(report,"ffi_tests",2,24);
     pk_checks(report,"network_tests",2,38);
     pk_checks(report,"vm_tests",2,447);
     h_assert(j_n(clean,"checks")>=10,"missing clean-room verification");
-    h_elf(binary,0);
-    h_elf(core,1);
+    pk_native(binary,1);
+    pk_native(core,0);
     h_check(h_run(h_args(h_real(binary),"--version",0,0,0,0)),0,h_cat3("flexscript ",version,"\n"));
     h_mkdir(dist);
     let name=h_cat3("flexscript-",version,"-linux-x86_64");
@@ -81,6 +91,7 @@ fn main(argc,argv) {
         i=i+1;
     }
     h_text(notes,h_cat3("- ",h_int(j_n(clean,"checks"))," clean-room checks without a toolchain or libc.\n\n"));
+    h_text(notes,"The compiler and static core are position-independent executables. Older updaters that accept only ET_EXEC need a one-time verified installation. See `docs/upgrade.md` before migrating. Startup requires Linux `getrandom` and `mprotect`. Rebuild existing programs to get the new memory protections.\n\n");
     h_text(notes,"The full compiler requires the Linux x86-64 glibc loader and libc. HTTPS upgrades require OpenSSL 3 and a trusted CA store. Upgrades verify the Ed25519 signature over version-bound checksums before downloading or executing a candidate. The separate static core can rebuild the full compiler without libc.\n\nThe full compiler provides `flexscript run [options] app.flex` with trusted execution by default and a baseline x86-64 JIT. Use `--restricted` for guest memory isolation and explicit host capabilities. HTTP/HTTPS source imports are enabled by default; `--no-url-imports` disables downloads. Restricted mode requires `--allow-url-imports` to enable downloads. The core supports `run --interpret`. See `docs/vm.md` and `docs/signing.md`.\n\nBuild orchestration, tests, packaging and signing are written in Flexscript. See `docs/bootstrapping.md` to reproduce the build without Python or Rust using released compiler binaries.\n\n");
     h_text(notes,h_cat3("Compiler SHA-256: `",checksum,"`\n"));
     h_text(notes,h_cat3("\nSource libraries and Monolith examples: `",libraries,"`. Extract the bundle and compile `scripts/install.flex` with this compiler; run it with `--compiler PATH --prefix PREFIX` to install the compiler and its source libraries together. `flexscript upgrade` updates the executable only.\n"));

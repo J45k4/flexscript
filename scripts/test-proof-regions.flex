@@ -1,6 +1,23 @@
 import "lib/proof-harness.flex";
+
+// Match the largest native ELF header. A byte store follows two overlapping
+// words, then a later unaligned load must see the newest value at each byte.
+// The false postcondition forces independent concrete replay of all stores.
+fn ps_record_replay() {
+    let src=h_buffer();
+    h_text(src,"requires writable_bytes(4096,512);reads bytes(4096,512);modifies bytes(4096,512);");
+    h_text(src,"ensures result!=0xfe33221198ff5432;fn replay_record(){");
+    h_text(src,"store64(4096,0xfedcba9876543210);store64(4101,0x88776655fe332211);store8(4099,0x1ff);");
+    let at=4112;
+    while at<4608 {h_text(src,h_cat3("store64(",h_int(at),",42);"));at=at+8;}
+    h_text(src,"return load64(4097);}");
+    let check=ps_verify_option(h_data(src),1,"COUNTEREXAMPLE: postcondition in replay_record","--defer-memory-aliases");
+    t_assert(h_has(h_out(check),"concrete replay:"),"record write counterexample did not replay");
+    return 0;
+}
 fn suite(compiler) {
     t_init(compiler);
+    ps_record_replay();
     ps_verify("requires writable_bytes(p,1);ensures result==(old(v)&255);fn byte(p,v){store8(p,v);return load8(p);}",0,"Verified roots: 1/1");
     ps_verify("requires writable_bytes(p,8);reads bytes(p,8);modifies bytes(p,8);ensures load64(p)==old(v);fn word(p,v){store64(p,v);return load64(p);}",0,"Verified roots: 1/1");
     ps_verify("requires writable_bytes(p,8);ensures result==old(v);fn wrong(p,v){store64(p,v+1);return load64(p);}",1,"COUNTEREXAMPLE: postcondition");

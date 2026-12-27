@@ -10,6 +10,8 @@ import struct
 import subprocess
 import tempfile
 
+from native_elf_check import native_code
+
 ROOT = Path(__file__).resolve().parent.parent
 MASK = (1 << 64) - 1
 
@@ -97,7 +99,7 @@ def main():
         # Compare sizes with the same emitter. The default also inlines calls.
         legacy = [compile_file(source, work / f"legacy-{mode}", mode,
                                extra=("--native-pipeline", "legacy-ir")) for mode in ("none", "basic")]
-        assert len(legacy[1]) < len(legacy[0]), "native compilation bypassed shared optimization"
+        assert len(native_code(legacy[1])) < len(native_code(legacy[0])), "native compilation bypassed shared optimization"
         assert native[0] == legacy[0], "disabling optimization changed the IR emitter"
         direct = [compile_file(source, work / f"direct-{mode}", mode, extra=("--native-pipeline", "direct")) for mode in ("none", "basic")]
         assert direct[0] == direct[1], "IR mode unexpectedly changes the direct reference emitter"

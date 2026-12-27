@@ -7,6 +7,8 @@ import struct
 import subprocess
 import tempfile
 
+from native_elf_check import native_code
+
 MASK = (1 << 64) - 1
 OPS = {"==": (0x94, lambda a, b: a == b), "!=": (0x95, lambda a, b: a != b),
        "<": (0x9C, lambda a, b: a < b), ">": (0x9F, lambda a, b: a > b),
@@ -31,7 +33,7 @@ def main():
             if mode:
                 args += ["--native-link", mode]
             subprocess.run(args + [str(source), "-o", str(binary)], check=True)
-            return binary.read_bytes()
+            return native_code(binary.read_bytes())
 
         # Small fixtures contain no data literals. Check actual instruction
         # encodings, including each signed condition and its inverse.

@@ -477,6 +477,39 @@ fn bm_distinct_cells() {
     bm_close(memory);return 0;
 }
 
+fn bm_disjoint_record() {
+    // This 512-byte record is larger than the recursive lookup depth. Use
+    // a small cache to ensure reads do not materialize every old snapshot.
+    let c=pw_context(64,131072,65536);
+    let memory=pb_context(c,544,1024,1100,16);
+    bm_check(memory,"disjoint record context");
+    pb_defer_probe_congruence(memory);
+    let state=load64(memory+176);let out=h_take(16);let i=0;
+    while i<512 {
+        bm_check(pb_store(memory,state,pw_constant(c,4096+i),pw_constant(c,i+73),8,1,out),"disjoint record store");
+        state=load64(out);i=i+8;
+    }
+    i=0;while i<512 {
+        bm_check(pb_load(memory,state,pw_constant(c,4096+i),8,out) && pb_constant(memory,load64(out),i+73),
+            "disjoint record readback");
+        i=i+8;
+    }
+    bm_check(load64(memory+64)<=1024,"disjoint byte stores require at most two rows per address");
+    bm_close(memory);
+
+    // If even one address bit is unknown, both the alias and non-alias
+    // cases must still be represented when all known bits agree.
+    memory=bm_context(8);c=load64(memory);state=load64(memory+176);
+    let index=pw_bits(c,pw_input(c),pw_constant(c,1),38);
+    let base=pw_constant(c,10);let at=pw_add(c,base,index);
+    bm_check(pb_store(memory,state,base,pw_constant(c,17),1,1,out),"first store");
+    bm_check(pb_store(memory,load64(out),at,pw_constant(c,42),1,1,out),"possibly aliasing store");
+    let cell=pb_lookup(memory,load64(out),base,0);
+    let expected=pw_choose(c,pw_truth(c,index),pw_constant(c,17),pw_constant(c,42));
+    bm_query(memory,-pw_equal(c,load64(cell+16),expected),2,"symbolic store alias lost");
+    bm_close(memory);return 0;
+}
+
 fn bm_late_snapshot_observations() {
     let memory=bm_context(8);let c=load64(memory);let root=load64(memory+176);
     let length=pw_constant(c,8);let base=pw_constant(c,10);
@@ -501,7 +534,7 @@ fn main(argc,argv) {
     h_environment(argc,argv);bm_geometry();bm_membership_oracle();bm_subspan_geometry();h_print(1,"PASS: memory geometry and membership oracle\n");bm_alias();h_print(1,"PASS: memory aliasing\n");bm_ranges();
     bm_symbolic_subranges(0,0);bm_symbolic_subranges(1,0);bm_symbolic_subranges(0,1);bm_symbolic_subranges(1,1);
     bm_symbolic_subranges(0,2);bm_symbolic_subranges(1,2);h_print(1,"PASS: memory ranges\n");
-    bm_content_permission_snapshots();bm_small_disjoint_spans();bm_path_store();
+    bm_content_permission_snapshots();bm_small_disjoint_spans();bm_path_store();bm_disjoint_record();
     bm_store();h_print(1,"PASS: byte stores\n");bm_word();h_print(1,"PASS: word stores\n");bm_frames();h_print(1,"PASS: memory frames\n");bm_lifetime();h_print(1,"PASS: lifetimes\n");bm_allocations();h_print(1,"PASS: allocations\n");
     bm_fresh_frames();h_print(1,"PASS: allocation frames\n");bm_offsets();h_print(1,"PASS: wrapped address offsets\n");
     bm_native_permissions();h_print(1,"PASS: native interval oracle\n");bm_address_identities();h_print(1,"PASS: address identities\n");bm_completion();h_print(1,"PASS: concrete memory completion and corruption checks\n");

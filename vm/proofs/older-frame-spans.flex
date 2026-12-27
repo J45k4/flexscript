@@ -25,12 +25,8 @@ lemma fn vm_older_record_separation(frames,prior,depth,field) {
     assert prior*40+40==(prior+1)*40;
     proof {vm_frame_stride_order(prior+1,depth);}
     assert prior*40+field+8<=depth*40;
-    let older=frames+(prior*40+field);
-    let newer=frames+depth*40;
-    // Comparing with an empty span checks validity independently of overlap.
-    assert disjoint_bytes(older,8,0,0);
-    assert disjoint_bytes(newer,40,0,0);
-    assert newer-older>=8;
+    vm_older_word_offset(prior,field);
+    vm_older_offset_separation(frames,prior*40+field,depth);
 }
 
 requires writable_bytes(frames,40960);

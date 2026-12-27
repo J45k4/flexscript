@@ -127,12 +127,16 @@ fn suite(compiler) {
     let existing=h_join(t_work,"existing");
     h_save(existing,"keep me");
     t_reject("tests/invalid/undefined-variable.flex",existing,"undefined variable");
-    h_save(existing,h_repeat("old",10000));
+    // Compare with a fresh output so page alignment cannot hide a stale tail.
+    t_compile();
+    let fresh=h_read(t_binary);
+    let fresh_size=h_file_size;
+    h_save(existing,h_repeat("old",fresh_size));
     syscall(90,existing,384,0,0,0,0);
     h_compile(t_compiler,t_fixture,existing);
     h_check(h_run(h_args(existing,0,0,0,0,0)),42,"");
-    h_read(existing);
-    t_assert(h_file_size<1000,"output not truncated");
+    let replaced=h_read(existing);
+    t_assert(h_file_size==fresh_size && h_bytes(replaced,fresh,fresh_size),"output not truncated");
     t_program("fn main() {\n  // diagnostic location\n  return @;\n}\n");
     let p=h_run(h_args(t_compiler,t_fixture,"-o",h_join(t_work,"location"),0,0));
     h_check(p,1,0);

@@ -55,12 +55,31 @@ executed, including its `--version` probe. See [Release signing](signing.md).
 
 Signature enforcement begins with 0.0.4. The published 0.0.2 binary predates
 the upgrade command. The published 0.0.3 updater
-checks HTTPS and checksums but does not enforce release signatures. Install the
-0.0.4 through a trusted one-time installation;
-later upgrades enforce the pinned key automatically. Updating from 0.0.3 uses
-its older checks, so that first transition does not gain signature enforcement
-retroactively. Rename the binary to `flex` if desired. The static core cannot
+checks HTTPS and checksums but does not enforce release signatures. Use a
+[verified installation](installation.md) to move to a current compiler.
+Later upgrades enforce the pinned key automatically. The static core cannot
 perform HTTPS upgrades.
+
+## Moving to position-independent executables
+
+Earlier updaters recognize only the historical `ET_EXEC` files. They
+reject a new `ET_DYN` compiler at the ELF validation step, even with a
+valid signature and digest. A successful `--check` only confirms that a
+release is available.
+
+Use a trusted one-time installation of the new compiler, verifying its
+[signed release manifest](signing.md) and binary digest before replacing
+the executable. Another option for release maintainers is a separately
+signed transition release built in the legacy format with the new
+validator. An old installation must actually install that release before
+moving to PIE. The updater does not automatically traverse intermediate
+versions.
+
+The [new validator](../compiler/native-validate.flex) recognizes both
+historical release layouts and the [hardened layout](native-elf.md).
+It checks the load ranges and flags, stack permissions, dynamic linkage
+and relocation destinations. The installed compiler's signature, digest,
+version and atomic replacement checks still apply.
 
 ## Verification
 

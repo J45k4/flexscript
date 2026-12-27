@@ -31,15 +31,19 @@ with tempfile.TemporaryDirectory(prefix='native-literals-',dir=ROOT/'build') as 
  assert pair,'deterministic FNV collision fixture was not found'
  a,b=pair;build(f'fn main(){{let a="{a}";let b="{b}";let c="{a}";if a==b || a!=c{{return 1;}}if load8(a)!={ord(a[0])} || load8(b)!={ord(b[0])}{{return 2;}}return 42;}}','shared');run();checks+=1
  # Large repeated literals and branches test relocation replay and the size win.
+ literal='repeated literal payload for native pooling'
  body='let total=0;let i=0;while i<3{'
- for i in range(80):body+=f'if i!={i}{{let p="repeated literal payload for native pooling";total=total+load8(p);}}'
+ for i in range(80):body+=f'if i!={i}{{let p="{literal}";total=total+load8(p);}}'
  body+='i=i+1;}return total%200;'
  text='fn unused(){return "unreachable_literal_marker";}fn main(){'+body+'}'
  reference=build(text,'writable');ref_run=subprocess.run([str(binary)],capture_output=True)
  pooled=build(text,'shared');pool_run=subprocess.run([str(binary)],capture_output=True)
- assert ref_run.returncode==pool_run.returncode and len(pooled)<len(reference)-2000,(len(reference),len(pooled))
+ assert ref_run.returncode==pool_run.returncode==3*79*ord(literal[0])%200
+ # Count actual copies so alignment gaps cannot mask a pooling regression.
+ payload=literal.encode()+b'\0'
+ assert reference.count(payload)==80 and pooled.count(payload)==1
  assert b'unreachable_literal_marker' not in pooled
- assert build(text,'shared')==pooled,'literal pool layout is nondeterministic';checks+=3
+ assert build(text,'shared')==pooled,'literal pool layout is nondeterministic';checks+=4
  original=binary.read_bytes()
  for flags in (['--native-literals','bad'],['--native-literals','shared','--native-literals','writable'],['--native-literals','shared','--native-pipeline','direct'],['--native-literals','shared','--target','wasm32']):
   result=subprocess.run([str(compiler),*flags,str(source),'-o',str(binary)],capture_output=True)

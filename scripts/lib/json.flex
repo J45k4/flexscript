@@ -29,6 +29,8 @@ fn j_array() {
 fn j_object() {
     return j_node(4,h_vec_sized(16));
 }
+// The bootstrap manifest stores one field per file in the source tree.
+fn j_object_limit() {return 8192;}
 fn j_bool(n) {
     return j_node(5,n!=0);
 }
@@ -56,7 +58,7 @@ fn j_set(o,key,value) {
     }
     let n=h_count(fields);let capacity=load64(fields-8);
     if n==capacity {
-        h_assert(capacity<4096,"JSON object field limit");let next=h_vec_sized(capacity*2);
+        h_assert(capacity<j_object_limit(),"JSON object field limit");let next=h_vec_sized(capacity*2);
         h_copy(next,fields,(n+1)*8);store64(o+8,next);fields=next;
     }
     let pair=h_take(16);
@@ -382,7 +384,7 @@ fn j_copy_at(p,depth) {
     if kind==0{return j_node(0,0);}if kind==1{return j_int(value);}if kind==5{return j_bool(value);}
     if kind==2{return j_string(h_slice(value,h_len(value)));}
     if kind==6{h_assert(j_raw_number(value),"invalid raw JSON numeric metadata");return j_node(6,h_slice(value,h_len(value)));}
-    h_assert(kind==3 || kind==4,"unknown JSON node kind");let count=h_count(value);let limit=65536;if kind==4{limit=4096;}h_assert(count>=0 && count<=limit,"JSON collection limit");let capacity=16;while capacity<count{capacity=capacity*2;}let items=h_vec_sized(capacity);let out=j_node(kind,items);let i=0;
+    h_assert(kind==3 || kind==4,"unknown JSON node kind");let count=h_count(value);let limit=65536;if kind==4{limit=j_object_limit();}h_assert(count>=0 && count<=limit,"JSON collection limit");let capacity=16;while capacity<count{capacity=capacity*2;}let items=h_vec_sized(capacity);let out=j_node(kind,items);let i=0;
     while i<count{let item=h_at(value,i);if kind==4{let key=load64(item);h_assert(key,"JSON object key expected");key=h_slice(key,h_len(key));h_assert(!j_get(out,key),"duplicate JSON object key");let pair=h_take(16);store64(pair,key);store64(pair+8,j_copy_at(load64(item+8),depth+1));h_add_sized(items,pair);}else{h_add_sized(items,j_copy_at(item,depth+1));}i=i+1;}return out;
 }
 fn j_copy(p){return j_copy_at(p,1);}

@@ -12,7 +12,7 @@ lemma fn record_table_ordered_spans(earlier,later) {
 
 requires lower>=0 && lower<count;
 requires higher>=0 && higher<count;
-requires lower<higher && count<=65536;
+requires lower<higher && count<=131072;
 requires writable_bytes(base,count*32);
 ensures disjoint_bytes(base+lower*32,32,base+higher*32,32);
 ensures disjoint_bytes(base+higher*32,32,base+lower*32,32);
@@ -38,16 +38,16 @@ lemma fn record_table_disjoint_field(writer,observed,field) {
 }
 
 requires i>=0 && i<watch;
-requires watch<call_count && call_count<=65536;
+requires watch<call_count && call_count<=131072;
 ensures i<call_count;
 ensures call_count>=1;
 lemma fn record_table_prefix_cursor(i,watch,call_count) {
-    assert watch<=65535;
-    assert i<=65534;
+    assert watch<=131071;
+    assert i<=131070;
 }
 
 requires count>=0 && count<=16777216;
-requires call_count>=0 && call_count<=65536;
+requires call_count>=0 && call_count<=131072;
 requires writable_bytes(calls,call_count*32);
 requires readable_bytes(io_flags,count);
 requires readable_bytes(io_map,(count+1)*8);
@@ -100,26 +100,26 @@ fn io_relocate_prefix_preserves_original_call_pc(count,watch) {
 }
 
 requires watch>=0 && watch<used;
-requires used<=i && i<65536;
+requires used<=i && i<131072;
 ensures watch<i;
 lemma fn record_table_compacted_before_iteration(watch,used,i) {
-    assert used<=65535;
-    assert watch<=65534;
+    assert used<=131071;
+    assert watch<=131070;
 }
 
 requires watch>=0 && watch<used_at_start;
 requires used_at_start<=current;
-requires current<=updated && updated<=65536;
+requires current<=updated && updated<=131072;
 ensures updated>watch;
 ensures updated>=used_at_start;
 lemma fn record_table_compacted_count_advances(watch,used_at_start,current,updated) {
-    assert watch<=65535;
-    assert used_at_start<=65536;
-    assert current<=65536;
+    assert watch<=131071;
+    assert used_at_start<=131072;
+    assert current<=131072;
 }
 
 requires count>=0 && count<=16777216;
-requires call_count>=0 && call_count<=65536;
+requires call_count>=0 && call_count<=131072;
 requires writable_bytes(calls,call_count*32);
 requires readable_bytes(io_flags,count);
 requires readable_bytes(io_map,(count+1)*8);
@@ -181,14 +181,14 @@ fn io_relocate_preserves_compacted_call(count,start,used_at_start,watch) {
 }
 
 requires rank>=0 && rank<=watch;
-requires watch<call_count && call_count<=65536;
+requires watch<call_count && call_count<=131072;
 requires next==rank+1;
 ensures rank<next;
 ensures next<=watch+1;
 ensures watch+1<=call_count;
 lemma fn record_table_selected_successor(rank,watch,call_count,next) {
-    assert rank<=65535;
-    assert watch<=65535;
+    assert rank<=131071;
+    assert watch<=131071;
 }
 
 requires count>=1 && count<=16777216;
@@ -198,7 +198,7 @@ lemma fn record_table_observed_pc_bound(pc,count) {
     assert count*16<=268435456;
 }
 
-requires count>=1 && count<=65536;
+requires count>=1 && count<=131072;
 requires index>=0 && index<count;
 requires writable_bytes(table,count*32);
 requires disjoint_bytes(table,count*32,watched,8);
@@ -209,7 +209,7 @@ lemma fn record_table_keeps_word(table,count,index,watched) {
     assert index*32+16>=0 && index*32+16<=count*32-8;
 }
 
-requires count>=1 && count<=65536;
+requires count>=1 && count<=131072;
 requires index>=0 && index<count;
 requires writable_bytes(table,count*32);
 requires disjoint_bytes(table,count*32,watched,1);
@@ -220,7 +220,7 @@ lemma fn record_table_keeps_flag(table,count,index,watched) {
     assert index*32+16>=0 && index*32+16<=count*32-8;
 }
 
-requires count>=1 && count<=65536;
+requires count>=1 && count<=131072;
 requires used>=0 && used<=i && i<count;
 requires writable_bytes(table,count*32);
 ensures table+used*32<=table+i*32;
@@ -237,7 +237,7 @@ lemma fn record_table_destination_order(table,count,used,i) {
 }
 
 requires count>=1 && count<=16777216;
-requires call_count>=1 && call_count<=65536;
+requires call_count>=1 && call_count<=131072;
 requires watch>=0 && watch<call_count;
 requires byte>=0 && byte<8;
 requires pc>=0 && pc<=count*16-16 && (pc&15)==0;

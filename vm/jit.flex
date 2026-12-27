@@ -15,6 +15,11 @@ fn vm_jit_begin_staging() {
     output=vm_jit_buffer;output_size=0;output_limit=67108864;vm_mode=0;
     return bytecode_limit;
 }
+// JIT frames contain VM slots and context. Only an ELF image has a guard
+// page and a relocation pass to resolve native stack checks.
+fn vm_jit_return() {
+    emit(201);emit(195);return 0;
+}
 fn vm_jit_load_context() {
     emit(76);emit(139);emit(157);emit32(vm_jit_context_slot);return 0;
 }
@@ -166,7 +171,7 @@ fn vm_jit_compile(index) {
             emit(72);emit(129);emit(249);emit32(arg>>32);vm_jit_error_jump(131,3);
             emit(72);emit(186);emit64(vm_heap+(arg&4294967295));emit(72);if op==21 {emit(139);}else {emit(137);}emit(4);emit(202);
         }else if op==7 {if arg==47 || arg==37 {vm_jit_division_guard();}native_binary(arg);}
-        else if op==9 {epilogue();}
+        else if op==9 {vm_jit_return();}
         else if op==10 || op==11 || op==12 {
             if arg<=pc {vm_jit_clock();}
             let kind=233;if op==11 {kind=132;test_rax();}else if op==12 {kind=133;test_rax();}
@@ -178,11 +183,11 @@ fn vm_jit_compile(index) {
         map_slot=map_slot+1;
     }
     // Keep all failure exits outside guest control-flow targets.
-    let failure=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(9);immediate(0);epilogue();
-    let fuel=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(1);immediate(0);epilogue();
-    let division=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(2);immediate(0);epilogue();
-    let bounds=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(3);immediate(0);epilogue();
-    let timeout=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(8);immediate(0);epilogue();
+    let failure=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(9);immediate(0);vm_jit_return();
+    let fuel=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(1);immediate(0);vm_jit_return();
+    let division=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(2);immediate(0);vm_jit_return();
+    let bounds=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(3);immediate(0);vm_jit_return();
+    let timeout=output_size;vm_jit_load_context();emit(73);emit(199);emit(67);emit(16);emit32(8);immediate(0);vm_jit_return();
     // Relocation patches existing bytes. Restore the frontend limit before
     // either relocation outcome returns to the interpreter.
     output_limit=bytecode_limit;

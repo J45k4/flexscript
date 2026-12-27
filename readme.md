@@ -1,5 +1,9 @@
 # FlexScript
 
+The [native Linux x86-64 compiler](docs/native-elf.md) emits position-independent
+executables with separate code and data pages, a non-executable stack,
+stack guards and full RELRO for dynamic programs.
+
 The [native RDNA4 renderer](libs/render/path/README.md) runs ordinary
 Flexscript scenes in a game or as a path-traced film. Start with
 [one small scene](examples/orbit/minimal.flex), [Periapsis and its flight

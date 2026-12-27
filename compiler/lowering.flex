@@ -108,7 +108,7 @@ fn lowering_native_result(wide) {
 }
 fn lowering_entry(entry) {
     let op=lowering_lookup(load64(entry),load64(entry+8),0);if !op {return 0;}
-    store64(entry+16,output_size);emit(85);emit(72);emit(137);emit(229);
+    store64(entry+16,output_size);nx_prologue();
     let i=0;let count=load64(entry+24);
     while i<count {emit(72);emit(139);emit(133);emit32(16+(count-i-1)*8);emit(80);i=i+1;}
     lowering_native(op);epilogue();return 0;

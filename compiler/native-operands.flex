@@ -60,10 +60,10 @@ fn no_local_register(slot) {
 
 fn no_local_offset(slot) {
     if slot < native_parameter_count { return 16 + (native_parameter_count - slot - 1) * 8; }
-    return -8 * (slot + 1);
+    return nx_slot(slot);
 }
 
-fn no_spill_offset(index) { return -8 * (slots + index + 4); }
+fn no_spill_offset(index) { return nx_slot(slots + index + 3); }
 
 fn no_register(kind, value) {
     if kind == 3 { return value; }
@@ -329,7 +329,6 @@ fn no_write(op) {
 }
 
 fn no_emit(start, end, arity) {
-    ni_literal_ref_count = ni_literal_ref_begin;
     no_stack = ni_stack;
     no_depth = 0;
     no_used = 0;
@@ -365,12 +364,12 @@ fn no_emit(start, end, arity) {
         } else if op == 5 {
             let reg = no_temp(0);
             no_rex(1, reg, 0); emit(139); emit(((reg & 7) * 8) | 5);
-            emit32(ni_data + arg - 16 - output_size - 4);
+            nx_ref(ni_data + arg - 16);
             no_acc_reg(reg);
         } else if op == 6 {
             let reg = no_materialize(no_kind, no_value, 1);
             no_rex(1, reg, 0); emit(137); emit(((reg & 7) * 8) | 5);
-            emit32(ni_data + arg - 16 - output_size - 4);
+            nx_ref(ni_data + arg - 16);
         } else if op == 7 {
             let left = no_pop();
             no_alu(arg, load64(left), load64(left + 8));

@@ -8,6 +8,8 @@ import struct
 import subprocess
 import tempfile
 
+from native_elf_check import native_code
+
 ROOT = Path(__file__).resolve().parents[1]
 MASK = (1 << 64) - 1
 
@@ -145,7 +147,7 @@ def main():
         actual = work / 'size-after'
         subprocess.run([baseline or compiler, '--native-pipeline', 'ir' if baseline else 'direct', str(source), '-o', str(reference)], check=True)
         subprocess.run([compiler, '--native-pipeline', 'legacy-ir', str(source), '-o', str(actual)], check=True)
-        before, after = reference.stat().st_size, actual.stat().st_size
+        before, after = (len(native_code(path.read_bytes())) for path in (reference, actual))
         assert after < before, (before, after)
         checks += 1
     print(f'IR liveness: {checks:,} CFG/oracle, fallback and call-preservation checks pass; call fixture {before} -> {after} bytes')

@@ -1,22 +1,15 @@
 // Native Linux x86-64 ELF startup, call relocation and System V FFI.
 // Entry dispatch also selects the shared word-IR and freestanding paths.
+import "native-image.flex";
+import "../native-guard.flex";
+
 fn initialize_output() {
     if vm_mode {return 0;}
     if baremetal_target {return baremetal_initialize();}
-    let i = 0;
-    while i < 120 { emit(0); i = i + 1; }
-    store8(output, 127); store8(output + 1, 69);
-    store8(output + 2, 76); store8(output + 3, 70);
-    store8(output + 4, 2); store8(output + 5, 1); store8(output + 6, 1);
-    store8(output + 16, 2); store8(output + 18, 62);
-    patch32(20, 1); store64(output + 24, 4194424);
-    store64(output + 32, 64);
-    store8(output + 52, 64); store8(output + 54, 56); store8(output + 56, 1);
-    patch32(64, 1); patch32(68, 7);
-    store64(output + 80, 4194304); store64(output + 88, 4194304);
-    store64(output + 112, 4096);
+    nx_begin();nx_start();
     // Establish round-to-nearest, gradual underflow and masked FP exceptions.
     emit(104);emit32(8064);emit(15);emit(174);emit(20);emit(36);emit(72);emit(131);emit(196);emit(8);
+    emit(233);nx_dispatch=output_size;emit32(0); // dynamic startup replaces fall-through
     emit(72); emit(139); emit(4); emit(36); emit(80);
     emit(72); emit(141); emit(68); emit(36); emit(16); emit(80);
     emit(232); native_main_call=output_size; emit32(0);
@@ -59,7 +52,7 @@ fn resolve() {
     }
     if ffi_dynamic { ffi_finish(load64(entry+16)); }
     if baremetal_target {baremetal_finish();}
-    else {store64(output + 96, output_size);store64(output + 104, output_size);}
+    else {nx_finish();}
     return 0;
 }
 
@@ -70,10 +63,7 @@ fn ffi_argument(reg,offset) {
     emit(139); emit(133|((reg&7)<<3)); emit32(offset); return 0;
 }
 fn ffi_indirect(symbol) {
-    emit(255); emit(21);
-    store64(ffi_fixups+ffi_fixup_count*16,output_size);
-    store64(ffi_fixups+ffi_fixup_count*16+8,symbol);
-    ffi_fixup_count=ffi_fixup_count+1; emit32(0); return 0;
+    emit(255);emit(21);nx_ref(-2-symbol);return 0;
 }
 fn ffi_resolve(name,size,count) {
     let kind=-1; let arity=7;
@@ -87,7 +77,7 @@ fn ffi_resolve(name,size,count) {
     if count!=arity {locate_name(name);fail("wrong FFI argument count");}
     let cached=load64(ffi_entries+kind*8); if cached {return cached;}
     let at=output_size;store64(ffi_entries+kind*8,at);
-    emit(85);emit(72);emit(137);emit(229); // preserve rbp
+    nx_prologue();
     if kind==0 {ffi_argument(7,16);emit(190);emit32(2);ffi_dynamic=1;}
     else if kind==1 {ffi_argument(7,24);ffi_argument(6,16);ffi_dynamic=1;}
     else {
@@ -98,55 +88,34 @@ fn ffi_resolve(name,size,count) {
     if kind<2 {ffi_indirect(kind);} else {emit(255);emit(208);}
     if kind==3 {emit(72);emit(152);} // sign extend C int
     else if kind==4 {emit(137);emit(192);} // zero extend C unsigned int
-    epilogue();return at;
-}
-fn ffi_align() {while output_size%8 {emit(0);}return 0;}
-fn ffi_tag(tag,value) {emit64(tag);emit64(value);return 0;}
-fn ffi_phdr(kind,flags,offset,size,alignment) {
-    emit32(kind);emit32(flags);emit64(offset);emit64(4194304+offset);
-    emit64(4194304+offset);emit64(size);emit64(size);emit64(alignment);return 0;
+    nx_return();return at;
 }
 fn ffi_finish(main_address) {
     // C runtime startup initializes environ, TLS and libc before calling our
     // stack-ABI main, and returns through libc for orderly library cleanup.
     let main_bridge=output_size;
-    emit(85);emit(72);emit(137);emit(229);emit(87);emit(86);
-    emit(232);emit32(main_address-output_size-4);
-    emit(72);emit(131);emit(196);emit(16);epilogue();
-    let start=output_size;store64(output+24,4194304+start);
+    nx_prologue();emit(87);emit(86);
+    emit(232);emit32(nx_disp(output_size,main_address));
+    word_io_exit();
+    nx_return();
+    patch32(nx_dispatch,nx_disp(nx_dispatch,output_size));
     emit(49);emit(237);emit(73);emit(137);emit(209); // rbp=0, r9=rtld_fini
     emit(94);emit(72);emit(137);emit(226); // argc -> rsi, argv -> rdx
     emit(72);emit(131);emit(228);emit(240);emit(80);emit(84);
     emit(69);emit(49);emit(192);emit(49);emit(201);
-    emit(72);emit(141);emit(61);emit32(main_bridge-output_size-4);
+    emit(72);emit(141);emit(61);emit32(nx_disp(output_size,main_bridge));
     ffi_indirect(2);emit(244);
-    ffi_align();let got=output_size;emit64(0);emit64(0);emit64(0);
-    let i=0;while i<ffi_fixup_count {
-        let at=load64(ffi_fixups+i*16);let symbol=load64(ffi_fixups+i*16+8);
-        patch32(at,got+symbol*8-at-4);i=i+1;
-    }
-    let strings=output_size;
-    let names="\0dlopen\0dlsym\0__libc_start_main\0libc.so.6\0";
-    i=0;while i<42 {emit(load8(names+i));i=i+1;}
-    ffi_align();let symbols=output_size;i=0;while i<24 {emit(0);i=i+1;}
-    i=0;while i<3 {
-        let name_offset=1;if i==1 {name_offset=8;}else if i==2 {name_offset=14;}
-        emit32(name_offset);emit(18);emit(0);emit(0);emit(0);emit64(0);emit64(0);i=i+1;
-    }
-    let hashes=output_size;emit32(1);emit32(4);emit32(1);
-    emit32(0);emit32(2);emit32(3);emit32(0);
-    ffi_align();let relocations=output_size;i=0;while i<3 {
-        emit64(4194304+got+i*8);emit64(((i+1)<<32)|6);emit64(0);i=i+1;
-    }
-    let dynamic=output_size;
-    ffi_tag(1,32);ffi_tag(4,4194304+hashes);ffi_tag(5,4194304+strings);ffi_tag(10,42);
-    ffi_tag(6,4194304+symbols);ffi_tag(11,24);ffi_tag(7,4194304+relocations);
-    ffi_tag(8,72);ffi_tag(9,24);ffi_tag(0,0);
-    let interpreter=output_size;names="/lib64/ld-linux-x86-64.so.2";
-    i=0;while i<=length(names) {emit(load8(names+i));i=i+1;}
-    ffi_align();let headers=output_size;let total=headers+224;
-    store64(output+32,headers);store8(output+56,4);
-    ffi_phdr(6,4,headers,224,8);ffi_phdr(3,4,interpreter,28,1);
-    ffi_phdr(1,7,0,total,4096);ffi_phdr(2,6,dynamic,160,8);
+    return 0;
+}
+
+// Interpreter, names, symbols, hash and relocation records fit in the
+// read-only header page. The loader only writes to the first RW page.
+// Its GOT and dynamic table become read-only before control reaches us.
+fn ffi_metadata(rw) {
+    net_copy(output+512,"/lib64/ld-linux-x86-64.so.2",28);
+    net_copy(output+544,"\0dlopen\0dlsym\0__libc_start_main\0libc.so.6\0",42);
+    nx_symbols(output+592);
+    nx_relocations(output+720,rw);
+    nx_dynamic(output+rw);
     return 0;
 }

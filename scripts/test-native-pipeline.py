@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from native_elf_check import native_code
+
 
 def main():
     compiler = str(Path(os.environ.get("FLEX_COMPILER", "build/flex")).resolve())
@@ -87,8 +89,9 @@ def main():
         p = subprocess.run([str(binary)], capture_output=True, timeout=5)
         optimized = compile_file("legacy-ir")
         q = subprocess.run([str(binary)], capture_output=True, timeout=5)
-        assert p.returncode == q.returncode
-        assert len(optimized) <= len(direct), (len(direct), len(optimized))
+        assert p.returncode == q.returncode == 1 + 3 * sum(range(2, 9))
+        direct_size, optimized_size = len(native_code(direct)), len(native_code(optimized))
+        assert optimized_size <= direct_size, (direct_size, optimized_size)
         default = compile_file(None)
         q = subprocess.run([str(binary)], capture_output=True, timeout=5)
         assert p.returncode == q.returncode

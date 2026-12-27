@@ -1051,7 +1051,8 @@ fn vp_vm_call_fetch_checks(module,link_profile,native_link,emit64) {
 
 fn vp_vm_call_link_checks(main,module,emit64) {
     let timeout=h_timeout;h_timeout=600000;
-    let marker="if call_count >= 65536 { fail(\"too many calls\"); }\n        if vm_mode {\n";
+    let marker="if call_count >= 131072 { fail(\"too many calls\"); }\n        if vm_mode {\n";
+    t_assert(h_has(main,"calls = alloc(131072 * 32);"),"CALL backing allocation changed");
     let start=h_find(main,marker);
     t_assert(start>=0,"missing production CALL emission branch");
     let branch=main+start+h_len(marker);
@@ -2368,7 +2369,8 @@ fn vp_ir_call_relocation_checks(optimizer) {
         h_has(result,"call_record_observed_pc_byte"),"call-record proof omitted a production step");
 
     let witness="requires calls==0x10000 && io_flags==0x20000 && io_map==0x30000;\nrequires call_count==2;\nrequires i==1 && calls_used==0 && pc==16 && mapped_pc==64 && observe==16 && live==1;\nrequires count==2 && watched==0x10040;\n";
-    let requires_count="requires call_count>=1 && call_count<=65536;";
+    let requires_count="requires call_count>=1 && call_count<=131072;";
+    t_assert(h_has(source,requires_count),"missing production call-table bound in relocation proof");
     let wrong=h_replace(rewrite,"+8","+16");
     let mutant=h_replace(h_replace(source,rewrite,wrong),requires_count,h_cat(witness,requires_count));
     p=vp_check_capacity(mutant,1,"COUNTEREXAMPLE: assertion in io_call_relocation_step",400000000,524287,131072);
@@ -4457,7 +4459,7 @@ fn vp_x86_jit_record_capacity_checks(jit) {
     t_assert(end>0,"missing the end of the production JIT emission loop");
     // Pin the source slices whose record effects are retained in the
     // projection. Review the erased operations whenever one changes.
-    t_assert(h_equal(h_sha_bytes(body,end),"8ebdfd1cebb6ae930d7781c61d3b31a89d98af60d4d7cfe794386c678f9cce98"),
+    t_assert(h_equal(h_sha_bytes(body,end),"063b3d4eceba339f15086e29fedf2e42ce0d0e954d70364bb573cd0f973a1444"),
         "review the relocation count projection after changing the JIT emission loop");
     let append=vp_x86_guard_function(jit,"fn vm_jit_error_jump(");
     let meter=vp_x86_guard_function(jit,"fn vm_jit_meter(");
@@ -4889,7 +4891,13 @@ fn vp_x86_jit_branch_row_checks(jit) {
     return 0;
 }
 
-fn vp_x86_jit_exit_emission(compiler,compile) {
+fn vp_x86_jit_return(jit) {
+    let body=vp_x86_guard_function(jit,"fn vm_jit_return()");
+    t_assert(h_has(body,"emit(201);emit(195);"),"missing JIT LEAVE and RET");
+    return body;
+}
+
+fn vp_x86_jit_exit_emission(compiler,jit,compile) {
     let profile=h_read("vm/proofs/x86-jit-exit-emission.flex");
     let zero=h_replace(vp_x86_project_immediate(compiler),"fn immediate(n)","fn jit_emit_handler_zero(n)");
     profile=h_replace(profile,"PRODUCTION_HANDLER_ZERO\n",zero);
@@ -4897,16 +4905,11 @@ fn vp_x86_jit_exit_emission(compiler,compile) {
     profile=h_replace(profile,"PRODUCTION_EXIT_BOOLEAN\n",boolean);
 
     let normalize=vp_x86_guard_function(compiler,"fn normalize()");
-    let epilogue=vp_x86_guard_function(compiler,"fn epilogue()");
     let normalize_vm="vm_emit(13,0);return 0;";
-    let epilogue_vm="vm_emit(9,0);return 0;";
-    let register_replay="native_reg_pushes(native_reg_callee_count,1);";
-    t_assert(h_has(normalize,normalize_vm) && h_has(epilogue,epilogue_vm) && h_has(epilogue,register_replay),
-        "missing native normalization or return mode selections");
+    t_assert(h_has(normalize,normalize_vm),"missing native normalization mode selection");
     normalize=h_replace(normalize,normalize_vm,"return -1;");
-    epilogue=h_replace(h_replace(epilogue,epilogue_vm,"return -1;"),register_replay,"return -1;");
     profile=h_replace(profile,"PRODUCTION_NORMALIZE\n",normalize);
-    profile=h_replace(profile,"PRODUCTION_JIT_EPILOGUE\n",epilogue);
+    profile=h_replace(profile,"PRODUCTION_VM_JIT_RETURN\n",vp_x86_jit_return(jit));
 
     let first=h_find(compile,"    let failure=output_size;vm_jit_load_context();");
     let last=h_find(compile,"    // Relocation patches existing bytes.");
@@ -4971,7 +4974,7 @@ fn vp_x86_jit_body_emission(compile) {
     let local="        else if op==3 || op==4 {vm_jit_local(arg,op==4);}\n        else if op==5 || op==6 {";
     let binary="else if op==7 {";
     let guard="if arg==47 || arg==37 {vm_jit_division_guard();}";
-    let invoke="native_binary(arg);}\n        else if op==9 {epilogue();}\n        else if op==10 || op==11 || op==12 {";
+    let invoke="native_binary(arg);}\n        else if op==9 {vm_jit_return();}\n        else if op==10 || op==11 || op==12 {";
     let normalize="else if op==13 {normalize();}\n        else if op==14 || op==16 {";
     let begin=h_find(compile,loop);
     let locals_at=h_find(compile,local);
@@ -5233,14 +5236,14 @@ fn vp_x86_jit_map_emission_checks(compiler,jit) {
     let translator=h_find(address,"fn vm_address(offset,size)");
     t_assert(translator>0,"missing the production VM address translator");
     let branch_globals="global vm_jit_branches=0;\nglobal vm_jit_branch_count=0;\n";
-    let exit_globals="global native_register_frame=0;\nglobal native_reg_replay=0;\nglobal native_boolean_start=0;\nglobal native_boolean_cc=0;\nglobal frontend_language=0;\n";
+    let exit_globals="global native_register_frame=0;\nglobal native_boolean_start=0;\nglobal native_boolean_cc=0;\nglobal frontend_language=0;\n";
     let binary_globals="global native_binary_cached=0;\nglobal native_address_kind=0;\nglobal native_address_value=0;\n";
     let globals=h_cat3(h_cat(branch_globals,exit_globals),binary_globals,h_slice(address,translator));
     profile=h_cat3(globals,profile,vp_x86_jit_simple_emission(compiler,compile));
     profile=h_cat3(profile,vp_x86_jit_memory_emission(compile,address),vp_x86_jit_clock_emission(compiler,jit,compile));
     profile=h_cat(profile,vp_x86_jit_division_frame(jit,compile));
     profile=h_cat3(profile,vp_x86_jit_branch_row_project(compile),vp_x86_jit_branch_body(compile));
-    profile=h_cat3(profile,vp_x86_jit_exit_emission(compiler,compile),vp_x86_jit_binary_emission());
+    profile=h_cat3(profile,vp_x86_jit_exit_emission(compiler,jit,compile),vp_x86_jit_binary_emission());
     profile=h_cat(profile,vp_x86_jit_body_emission(compile));
     profile=h_replace(profile,"requires opcode==132;","requires opcode==233 || (opcode>=128 && opcode<=143);");
     let jump_extent="ensures output_size==old(output_size)+6;\nensures result==old(output_size)+2;";
@@ -5277,6 +5280,7 @@ fn vp_x86_jit_map_emission_checks(compiler,jit) {
         h_has(h_out(p),"RESULT jit_emit_observed_branch\nPROVED:") &&
         h_has(h_out(p),"RESULT jit_emit_observed_earlier_target\nPROVED:") &&
         h_has(h_out(p),"RESULT jit_emit_observed_later_target\nPROVED:") &&
+        h_has(h_out(p),"RESULT vm_jit_return\nPROVED:") &&
         h_has(h_out(p),"RESULT jit_emit_exit_handlers\nPROVED:") &&
         h_has(h_out(p),"RESULT jit_relocate_selected_branch\nPROVED:") &&
         h_has(h_out(p),"RESULT jit_emit_and_relocate_self_branch\nPROVED:") &&
@@ -5338,7 +5342,9 @@ fn vp_x86_immediate_encoding_checks(compiler) {
     profile=vp_x86_mov_case(profile,"EAX_U32",unsigned,"emit32(n);");
     profile=vp_x86_mov_case(profile,"RAX_S32",signed,"emit32(n);");
     profile=vp_x86_mov_case(profile,"RAX_U64",wide,"emit64(n);");
-    let p=vp_check_capacity(profile,0,"Verified roots: 19/19",400000000,524287,131072);
+    profile=h_replace(profile,"PRODUCTION_VM_JIT_RETURN\n",vp_x86_jit_return(h_read("vm/jit.flex")));
+    let p=vp_check_capacity(profile,0,"Verified roots: 20/20",400000000,524287,131072);
+    t_assert(h_has(h_out(p),"RESULT vm_jit_return\nPROVED:"),"the JIT return did not emit LEAVE and RET");
     t_assert(h_has(h_out(p),"RESULT x86_emit_and_model_immediate\nPROVED:"),
         "the arbitrary immediate did not reach the same value in the modeled accumulator");
 
@@ -5430,31 +5436,24 @@ fn vp_x86_fuel_path_checks(compiler,jit,base,checked,raw) {
     p=vp_check_capacity(mutated,1,"COUNTEREXAMPLE: postcondition in x86_fuel_return",270000000,524287,131072);
     t_assert(h_has(h_out(p),"concrete replay:"),"using the saved frame pointer as the return address did not replay");
 
-    let immediate=vp_x86_guard_function(compiler,"fn immediate(n)");
-    let epilogue=vp_x86_guard_function(compiler,"fn epilogue()");
-    let restore="native_reg_pushes(native_reg_callee_count,1);";
-    t_assert(h_has(immediate,"vm_emit(1,n);return 0;") &&
-        h_has(epilogue,"vm_emit(9,0);return 0;") && h_has(epilogue,restore) &&
-        h_has(compiler,"native_register_frame=0;native_reg_replay=0;"),"missing native epilogue mode selection");
-    immediate=h_replace(immediate,"vm_emit(1,n);return 0;","return -1;");
-    epilogue=h_replace(h_replace(epilogue,"vm_emit(9,0);return 0;","return -1;"),restore,"return -1;");
+    let immediate=vp_x86_project_immediate(compiler);
+    let jit_return=vp_x86_jit_return(jit);
     let site=h_find(jit,"let fuel=output_size;vm_jit_load_context();");
     t_assert(site>0,"missing production fuel exit");
     let end=h_find(jit+site,"\n");
-    t_assert(end>0 && h_has(h_slice(jit+site,end),"emit32(1);immediate(0);epilogue();"),
+    t_assert(end>0 && h_has(h_slice(jit+site,end),"emit32(1);immediate(0);vm_jit_return();"),
         "missing production fuel error word or return");
     let handler=h_cat3("fn vm_jit_emit_fuel_exit() {\n    ",h_slice(jit+site,end),"\n    return fuel;\n}\n");
-    let flags="global native_register_frame=0;\nglobal native_reg_replay=0;\n";
-    let common=h_cat3(imported,flags,h_cat3(base,immediate,epilogue));
-    common=h_cat(common,handler);
+    let common=h_cat3(imported,h_cat3(base,immediate,jit_return),handler);
     let fixture=h_read("vm/proofs/regressions/x86-jit-fuel-path.flex");
     t_native(h_cat3(common,checked,h_cat(bridge,fixture)),0,"");
     let annotated=h_sha(t_binary);
     let production=h_cat3(common,raw,h_cat(vp_x86_guard_function(bridge,"fn x86_relocate_and_exhaust_fuel("),fixture));
     t_native(production,0,"");
     t_assert(h_equal(annotated,h_sha(t_binary)),"fuel-path annotations changed the native projection");
-    t_native(h_replace(production,"emit32(1);immediate(0);epilogue();","emit32(2);immediate(0);epilogue();"),2,"");
+    t_native(h_replace(production,"emit32(1);immediate(0);vm_jit_return();","emit32(2);immediate(0);vm_jit_return();"),2,"");
     t_native(h_replace(production,"emit(201);emit(195);","emit(144);emit(195);"),2,"");
+    t_native(h_replace(production,"emit(201);emit(195);","emit(201);emit(144);"),2,"");
     return 0;
 }
 
