@@ -42,10 +42,15 @@ fn main() {
     fresh=cad_project_toggle_point_symmetry(fresh,sk,other,anchor,axis_id);m_assert(fresh,cg_error);
     m_assert(!pc_first(j_get(pc_find(pc_nodes(cad_project_part(fresh)),sk),"relations")),"Same pair toggles off");
     let edge=cad_project_new("At the edge");
-    let boundary=cad_project_add_primitive(edge,sk,"line",cg_v(480000000,0,0),cg_v(480000000,50000000,0));
-    let disk=cad_project_add_primitive(edge,sk,"circle",cg_v(465000000,20000000,0),cg_v(485000000,20000000,0));
+    // The reflected center is valid at 4995 mm, but its rim reaches 5015 mm.
+    let boundary=cad_project_add_primitive(edge,sk,"line",cg_v(4980000000,0,0),cg_v(4980000000,50000000,0));
+    let disk=cad_project_add_primitive(edge,sk,"circle",cg_v(4965000000,20000000,0),cg_v(4985000000,20000000,0));
+    m_assert(boundary && disk,cg_error);
     let original=j_encode(edge);
     m_assert(!cad_project_mirror_entity(edge,sk,j_string(disk,"id"),j_string(boundary,"id")),"Reject an out-of-bounds reflected rim even before extrusion");
     m_assert(m_eq(j_encode(edge),original),"Out-of-range copy does not append a node or relation");
+    let small=cad_project_add_primitive(edge,sk,"circle",cg_v(4965000000,20000000,0),cg_v(4970000000,20000000,0));
+    let reflected=cad_project_mirror_entity(edge,sk,j_string(small,"id"),j_string(boundary,"id"));m_assert(reflected,cg_error);
+    m_assert(near(pos(reflected,"native-entity-4","center"),4995,20),"Accept a reflected rim exactly at 5000 mm");
     return 0;
 }

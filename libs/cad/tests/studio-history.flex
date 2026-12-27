@@ -58,8 +58,10 @@ fn history_earlier(plate) {
     let parts=j_get(plate,"parts");let part=pc_find(parts,"plate");
     j_add(part,"datums",j_parse("[{\"id\":\"seat\",\"position\":[0,0,0],\"position_bindings\":{\"x\":{\"node\":\"offset\",\"axis\":\"x\",\"offset_mm\":0}}}]"));
     j_add(parts,0,j_parse("{\"id\":\"other\",\"node\":\"other-body\"}"));
-    cg_j_set(final,"position",j_parse("[501,0,0]"));
     j_add(plate,"feature_order",j_parse("[\"stock\",\"punch\",\"cut\",\"finish\",\"width\",\"offset\",\"other-body\"]"));
+    cg_j_set(final,"position",j_parse("[501,0,0]"));
+    m_assert(!j_get(cad_project_mesh(plate),"error"),"A final placement beyond 500 mm is valid");
+    cg_j_set(final,"position",j_parse("[5001,0,0]"));
     m_assert(j_get(cad_project_mesh(plate),"error"),"The authored final placement is broken");
     source=j_encode(plate);
     let earlier=cad_studio_preview_feature(plate,"plate","stock");

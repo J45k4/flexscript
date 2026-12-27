@@ -11,7 +11,11 @@ fn presentation_color(pixels,width,x,y) {
 }
 
 fn main() {
-    let board=presentation_board();let before=j_encode(board);let mesh=pcb_mesh(board);
+    let board=presentation_board();let before=j_encode(board);
+    let compiled=pc_compile(board);m_assert(!cg_error,cg_error);let snapshot=j_encode(compiled);
+    pc_cad(compiled,"pcb");m_assert(!cg_error,cg_error);
+    m_assert(m_eq(j_encode(compiled),snapshot),"Exporting an outline preserves all compiled board fields");
+    let mesh=pcb_mesh(board);
     m_assert(j_value(j_get(mesh,"closed")) && cg_j_count(j_get(mesh,"parts"))==3,"A drilled, outlined substrate and two mounted SMD bodies are closed solids");
     let part=load64(j_get(mesh,"parts")+16);let front=load64(part+24);let back=load64(front+24);
     m_assert(m_eq(j_encode(j_get(front,"bounds")),"[[9.900000,4.200000,1.600000],[13.100000,5.800000,2.200000]]"),"Front body rests on the upper board surface");

@@ -56,6 +56,21 @@ fn main() {
         i=i+1;
     }
     m_assert(front_arc && back_arc,"Expected both fillet end arcs");
+    // On the front face the top and right edges are tangent to the fillet.
+    // Both must still be selectable as individual straight runs.
+    let rim=pc_body_edges(load64(cg_at(bodies,0)+24));let lines=0;let chords=0;i=0;
+    while i<cg_count(rim) {
+        let edge=cg_at(rim,i);let a=load64(edge);let b=load64(edge+8);
+        if load64(a+8)==-30000000 && load64(b+8)==-30000000 {
+            if load64(a)==load64(b) || load64(a+16)==load64(b+16) {
+                m_assert(load64(edge+48),"A straight side remains selectable up to tangency");lines=lines+1;
+            }else {
+                m_assert(!load64(edge+48),"All fillet chords belong to the curved rim");chords=chords+1;
+            }
+        }
+        i=i+1;
+    }
+    m_assert(lines==4 && chords==cg_count(load64(front_arc+8)),"Keep tangent lines separate from the complete fillet arc");
     let ef=cg_json_array();cg_json_push(ef,cef_ref(front_arc));
     cef_assert_watertight(cad_project_add_edge_finish(p,"chamfer",2000000,ef),"Plate arc chamfer");
     let p_fi=cad_project_add_edge_finish(p,"fillet",2000000,ef);

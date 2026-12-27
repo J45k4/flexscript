@@ -8,18 +8,23 @@ fn half_disc() {
     let p=cad_project_new("Half disc");let sketch="native-sketch-1";
     let a=cg_v(4000000,0,0);let b=cg_v(-4000000,0,0);let top=cg_v(0,4000000,0);
     let coords=cg_array();cg_push(coords,a);cg_push(coords,top);cg_push(coords,b);
-    m_assert(cad_project_add_curve(p,sketch,"arc",coords),cg_error);
+    let arc=cad_project_add_curve(p,sketch,"arc",coords);m_assert(arc,cg_error);
+    let interior=cg_at(pc_curve_path(arc),1);
     m_assert(cad_project_add_primitive(p,sketch,"line",b,a),cg_error);
     p=cad_project_add_extrusion(p,sketch,1,3000000,"newBody");m_assert(p,cg_error);
     p=cad_project_add_item(p,"assembly");p=cad_project_insert_instance(p,"native-part-1");m_assert(p,cg_error);
     let down=cg_v(0,0,-1000000000);
     let curved=cad_project_pick_mate_element(p,cg_v(0,4070000,20000000),down,0,200000,0);m_assert(curved,cg_error);
     let corner=cad_project_pick_mate_element(p,cg_v(4050000,-50000,20000000),down,0,200000,0);m_assert(corner,cg_error);
+    let opposite=cad_project_pick_mate_element(p,cg_v(-4050000,-50000,20000000),down,0,200000,0);m_assert(opposite,cg_error);
     let chord=cad_project_pick_mate_element(p,cg_v(0,-90000,20000000),down,0,200000,0);m_assert(chord,cg_error);
     m_assert(m_eq(j_string(curved,"pickKind"),"Curved edge") && m_eq(j_string(corner,"pickKind"),"Vertex") && m_eq(j_string(chord,"pickKind"),"Edge"),"An open arc has two end vertices and a separate straight chord");
     let center=pc_pose_vector(j_get(curved,"position"),0);
     m_assert(cg_abs(load64(center))<100 && load64(center+8)>2400000 && load64(center+8)<2600000,"Open curve uses only the arc samples");
-    m_assert(load64(pm_axis(corner)+16)>999990000,"Prefer the planar cap normal at the end of a curved rim");return 1;
+    m_assert(load64(pm_axis(corner)+16)>999990000,"Prefer the planar cap normal at the end of a curved rim");
+    m_assert(m_eq(j_string(opposite,"pickKind"),"Vertex") && load64(pm_axis(opposite)+16)>999990000,"The opposite end also uses the planar cap normal");
+    let first=cad_project_pick_mate_element(p,cg_v(load64(interior),load64(interior+8),20000000),down,0,20000,0);m_assert(first,cg_error);
+    m_assert(m_eq(j_string(first,"pickKind"),"Curved edge"),"The first tessellation point is internal to the rim");return 1;
 }
 fn main() {
     half_disc();

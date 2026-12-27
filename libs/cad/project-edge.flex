@@ -19,24 +19,43 @@ fn pc_edge_segment(bins,segments,a,b,normal) {
     }else {store64(seg+24,normal);store64(seg+40,inward);}
     return 1;
 }
-fn pc_edge_walk(links,end,seed,edge) {
+// Store the end of the collinear run and return its smooth continuation, if any.
+fn pc_edge_walk(links,end,seed,point) {
     let extend=1;
     while extend && !cg_error {
         extend=0;let link=load64(links+end*8);let curved=0;
         while link && !extend {
-            if !cg_step() {return end;}
+            if !cg_step() {return 0;}
             let seg=load64(link);
             if seg!=seed {
                 let dot=cg_abs(cg_dot(load64(seed+48),load64(seg+48)));
                 if dot>999990000 && pc_edge_normals(load64(seg+16),load64(seg+24),load64(seed+16),load64(seed+24)) {
                     if !load64(seg+56) {store64(seg+56,1);end=load64(link+8);extend=1;}
-                }else if dot>939692621 {curved=1;}
+                }else if dot>939692621 {curved=link;}
             }
             link=load64(link+16);
         }
-        if !extend && curved && load64(edge+48)>0 {store64(edge+48,load64(edge+48)-1);}
+        if !extend {store64(point,cg_at(cg_mesh_vertices,end));return curved;}
     }
-    return end;
+    return 0;
+}
+// An end chord has a smooth neighbour on only one side. Compare its turn
+// with the next turn along the rim. A tangent line turns by half a chord
+// angle, so its 1 - cos(angle) is about a quarter of the rim's.
+fn pc_edge_end_chord(links,seed,link) {
+    let neighbour=load64(link);let dir=load64(neighbour+48);
+    let turn=1000000000-cg_abs(cg_dot(load64(seed+48),dir));
+    let next=load64(links+load64(link+8)*8);
+    while next {
+        if !cg_step() {return 0;}
+        let seg=load64(next);
+        if seg!=neighbour {
+            let dot=cg_abs(cg_dot(dir,load64(seg+48)));let bend=1000000000-dot;
+            if dot>939692621 && bend>0 && turn*5>=bend*2 && bend*5>=turn*2 {return 1;}
+        }
+        next=load64(next+16);
+    }
+    return 0;
 }
 // Edge records hold A, B, normal pair, inward pair and a straight flag.
 fn pc_body_edges(shape) {
@@ -68,9 +87,11 @@ fn pc_body_edges(shape) {
     while i<cg_count(sharp) && !cg_error {
         let seg=cg_at(sharp,i);
         if !load64(seg+56) {
-            store64(seg+56,1);let edge=m_take(56);store64(edge+48,2);
-            let a=pc_edge_walk(links,load64(seg),seg,edge);let b=pc_edge_walk(links,load64(seg+8),seg,edge);
-            store64(edge,cg_at(cg_mesh_vertices,a));store64(edge+8,cg_at(cg_mesh_vertices,b));
+            store64(seg+56,1);let edge=m_take(56);
+            let a=pc_edge_walk(links,load64(seg),seg,edge);let b=pc_edge_walk(links,load64(seg+8),seg,edge+8);
+            let curved=(a && b) || (a && pc_edge_end_chord(links,seg,a)) || (b && pc_edge_end_chord(links,seg,b));
+            if cg_error {return edges;}
+            store64(edge+48,!curved);
             m_copy(edge+16,seg+16,32);cg_push(edges,edge);
         }
         i=i+1;

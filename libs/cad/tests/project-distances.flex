@@ -5,8 +5,11 @@ fn main() {
     let project=cad_project_new("Datum");let sketch="native-sketch-1";
     let before=j_encode(project);
     m_assert(!cad_project_add_primitive(project,sketch,"point",0,0),"Missing point");
-    m_assert(!cad_project_add_primitive(project,sketch,"constructionPoint",cg_v(0,500000001,0),0),"Point outside coordinate range");
+    m_assert(!cad_project_add_primitive(project,sketch,"constructionPoint",cg_v(0,5000000001,0),0),"Point above the coordinate limit");
+    m_assert(!cad_project_add_primitive(project,sketch,"point",cg_v(-5000000001,0,0),0),"Point below the coordinate limit");
     m_assert(m_eq(before,j_encode(project)),"Invalid points changed the document");
+    let limits=cad_project_new("Coordinate limits");
+    m_assert(cad_project_add_primitive(limits,sketch,"point",cg_v(-5000000000,5000000000,0),0),"Both 5000 mm coordinate limits are inclusive");
     let first=cad_project_add_primitive(project,sketch,"constructionPoint",cg_v(3000000,4000000,0),0);
     let second=cad_project_add_primitive(project,sketch,"point",cg_v(0,0,0),0);
     m_assert(j_value(j_get(j_get(first,"primitive"),"construction")) && !j_get(j_get(second,"primitive"),"construction"),"Point construction flags");
