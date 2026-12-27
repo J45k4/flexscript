@@ -2,7 +2,8 @@
 // Tag bits: low/high FP32 1/2; FP64 4; negative low/high NaN 8/16;
 // signed high-lane extraction 64. Every observable word is normalized.
 fn cc_builtins(){
-    p_text("// Flexscript CPU kernel ABI1; C++17, -O3 -fno-fast-math -ffp-contract=off\n");
+    if linux_cxx_target {p_text("// Flexscript for Linux x86-64, C++17, -O3 -fno-fast-math -ffp-contract=off -fno-math-errno -ldl\n");}
+    else {p_text("// Flexscript CPU kernel ABI1; C++17, -O3 -fno-fast-math -ffp-contract=off\n");}
     p_text("// Generated intermediate; the application remains Flexscript.\n");
     p_text("#include <stdint.h>\n");
     p_text("#include <string.h>\n");

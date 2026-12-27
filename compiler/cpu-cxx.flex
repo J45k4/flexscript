@@ -4,9 +4,12 @@ import "cpu-cxx-builtins.flex";
 global cpu_cxx_target=0;
 fn cc_kind(index) {
     let f=functions+index*32;let kind=lowering_lookup(load64(f),load64(f+8),0);
+    if linux_cxx_target {return kind;}
     if kind && kind!=126 && kind!=127 {return kind;}if kind==126 || kind==127 {return 0;}kind=gpu_intrinsic(index);if kind>=83 && kind<=90 && kind!=87 {return kind;}return 0;
 }
-fn cc_arity(op,arg) {if op==8 {return load64(functions+arg*32+24);}if arg>=1 && arg<=2 {return 1;}if arg>=3 && arg<=4 {return 2;}fail("CPU kernels cannot allocate, perform host I/O, or call FFI");return 0;}
+fn cc_arity(op,arg) {
+    if linux_cxx_target {return ni_arity(op,arg);}
+    if op==8 {return load64(functions+arg*32+24);}if arg>=1 && arg<=2 {return 1;}if arg>=3 && arg<=4 {return 2;}fail("CPU kernels cannot allocate, perform host I/O, or call FFI");return 0;}
 fn cc_visit(index,level) {
     if cc_kind(index) {return 0;}if level>128 {fail("CPU kernel call depth exceeds 128");}
     if load64(p_seen+index*8)==1 {fail("recursive CPU kernels are unsupported");}
@@ -18,8 +21,10 @@ fn cc_visit(index,level) {
     }store64(p_seen+index*8,2);return 0;
 }
 fn cc_signature(index) {
-    p_text("static CC_INLINE W flex_fn");p_num(index);p_text("(");let i=0;let count=load64(functions+index*32+24);
-    if !count {p_text("void");}while i<count {if i {p_text(",");}p_text("W a");p_num(i);i=i+1;}p_text(")");return 0;
+    if linux_cxx_target {p_text("static inline U flex_fn");}
+    else {p_text("static CC_INLINE W flex_fn");}
+    p_num(index);p_text("(");let i=0;let count=load64(functions+index*32+24);
+    if !count {p_text("void");}while i<count {if i {p_text(",");}if linux_cxx_target {p_text("U a");}else {p_text("W a");}p_num(i);i=i+1;}p_text(")");return 0;
 }
 fn cc_intrinsic(kind,first,count) {
     hp_reg(p_acc);p_text("=");
@@ -35,6 +40,7 @@ fn cc_intrinsic(kind,first,count) {
 }
 fn cc_function(index) {
     let f=functions+index*32;let start=load64(f+16)+16;let end=p_end(index);
+    if linux_cxx_target {lc_function_name(f);}
     let slots=load64(p_code+start-8);let arity=load64(f+24);let maximum=0;
     p_depth=0;let pc=start;
     while pc<end {
@@ -45,7 +51,7 @@ fn cc_function(index) {
     }
     if p_depth {fail("unbalanced CPU expression stack");}
     p_acc=slots;cc_signature(index);p_text(" {\n");let i=0;
-    while i<slots+maximum+1 {p_text("W ");hp_reg(i);p_text("=");if i<arity {p_text("a");p_num(i);}else {p_text("0");}p_text(";\n");i=i+1;}
+    while i<slots+maximum+1 {if linux_cxx_target {p_text("U ");}else {p_text("W ");}hp_reg(i);p_text("=");if i<arity {p_text("a");p_num(i);}else {p_text("0");}p_text(";\n");i=i+1;}
     pc=start;p_depth=0;
     while pc<end {
         let op=load64(p_code+pc);let arg=load64(p_code+pc+8);p_text("L");p_num(pc);p_text(":;\n");
@@ -63,7 +69,8 @@ fn cc_function(index) {
                 while i<n {if i {p_text(",");}hp_reg(first+i);i=i+1;}p_text(");\n");}
         }else if op==17 {
             p_depth=p_depth-cc_arity(op,arg);let first=slots+1+p_depth;hp_reg(p_acc);p_text("=");
-            if arg==1 {p_text("*(unsigned char*)(uintptr_t)");hp_reg(first);}
+            if linux_cxx_target && arg>4 {lc_builtin(arg,first);}
+            else if arg==1 {p_text("*(unsigned char*)(uintptr_t)");hp_reg(first);}
             else if arg==2 {p_text("hp_unaligned_load(");hp_reg(first);p_text(")");}
             else if arg==3 {p_text("(*(unsigned char*)(uintptr_t)");hp_reg(first);p_text("=(unsigned char)");hp_reg(first+1);p_text(",");hp_reg(first+1);p_text(")");}
             else {p_text("hp_unaligned_store(");hp_reg(first);p_text(",");hp_reg(first+1);p_text(")");}p_text(";\n");
@@ -73,7 +80,7 @@ fn cc_function(index) {
         }else if op==13 || op==14 || op==15 || op==16 {
             hp_reg(p_acc);p_text("=");if op==13 {p_text("!!");}else if op==14 {p_text("0-");}
             else if op==15 {p_text("!");}else {p_text("~");}hp_reg(p_acc);p_text(";\n");
-        }
+        }else if linux_cxx_target {lc_instruction(op,arg);}
         pc=pc+16;
     }
     p_text("}\n");return 0;

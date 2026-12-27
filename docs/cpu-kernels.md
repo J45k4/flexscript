@@ -1,5 +1,8 @@
 # Optimizing CPU kernels
 
+For a complete Linux application with `main`, globals and host calls, see
+[Optimized Linux applications](linux-cxx.md).
+
 `--target cpu-cxx` emits C++17 source from the same validated word IR used by
 other backends. Compile that intermediate with Clang to let its optimizer
 inline helpers and allocate registers. The kernel and physics engine remain
