@@ -26,9 +26,9 @@ Run source with `flexscript run app.flex`, and check signed release updates
 with `flexscript upgrade --check`. Upgrade replaces the invoked executable at
 its installed path, so installations named `flexscript` keep that name.
 
-Older updaters reject position-independent executables. Follow the
-[one-time transition instructions](upgrade.md#moving-to-position-independent-executables)
-when moving from the old layout. The [hardened compiler](native-elf.md)
+For a fresh install or an upgrade from 0.0.8 or earlier, follow the
+[verified 0.1.0 installation steps](upgrade.md#installing-010).
+Older updaters reject position-independent executables. The [hardened compiler](native-elf.md)
 and programs it builds require Linux `getrandom` and `mprotect` at startup.
 Rebuild existing programs to apply the new protections.
 

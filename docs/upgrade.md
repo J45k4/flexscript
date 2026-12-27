@@ -1,5 +1,8 @@
 # Compiler upgrades
 
+**Upgrading from 0.0.8 or earlier?** [Install 0.1.0 once using the signed
+assets](#installing-010). The older updater cannot install this release.
+
 The new compiler supports:
 
 ```sh
@@ -67,19 +70,68 @@ reject a new `ET_DYN` compiler at the ELF validation step, even with a
 valid signature and digest. A successful `--check` only confirms that a
 release is available.
 
-Use a trusted one-time installation of the new compiler, verifying its
-[signed release manifest](signing.md) and binary digest before replacing
-the executable. Another option for release maintainers is a separately
-signed transition release built in the legacy format with the new
-validator. An old installation must actually install that release before
-moving to PIE. The updater does not automatically traverse intermediate
-versions.
+The updater does not automatically traverse intermediate versions. Use
+the [one-time installation below](#installing-010) for the transition.
 
 The [new validator](../compiler/native-validate.flex) recognizes both
 historical release layouts and the [hardened layout](native-elf.md).
 It checks the load ranges and flags, stack permissions, dynamic linkage
 and relocation destinations. The installed compiler's signature, digest,
 version and atomic replacement checks still apply.
+
+## Installing 0.1.0
+
+These commands install the full compiler and matching source libraries
+under `$HOME/.local` on Linux x86-64. They work for a new installation or
+an existing regular file at `$HOME/.local/bin/flexscript`. If you use a
+symlink, install into the prefix that owns its target instead.
+
+Start at the root of a **previously trusted** Flexscript checkout such as
+0.0.8, or set `key` below to an independently trusted copy of the
+[release public key](signing.md). You need curl, OpenSSL 3, sha256sum, tar
+and glibc. Check that your environment permits `getrandom` and `mprotect`.
+The commands verify the version-bound signature and all three hashes
+before extracting or running any downloaded code.
+
+```sh
+(
+  set -eu
+  key="$PWD/keys/release-ed25519.pub.pem"
+  test -r "$key"
+  prefix="$HOME/.local"
+  test ! -L "$prefix/bin/flexscript"
+  version=0.1.0
+  base="https://github.com/J45k4/flexscript/releases/download/$version"
+  compiler="flexscript-$version-linux-x86_64"
+  libraries="flexscript-libraries-$version.tar.gz"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  for file in SHA256SUMS SHA256SUMS.sig "$compiler" \
+      "flexscript-core-$version-linux-x86_64" "$libraries"
+  do
+    curl --proto '=https' -fsSL "$base/$file" -o "$file"
+  done
+  printf 'Flexscript release signature v1\nversion=%s\ntarget=linux-x86_64\n' \
+    "$version" > signed-checksums
+  cat SHA256SUMS >> signed-checksums
+  openssl pkeyutl -verify -rawin -pubin -inkey "$key" \
+    -in signed-checksums -sigfile SHA256SUMS.sig
+  sha256sum --strict --check SHA256SUMS
+  chmod +x "$compiler"
+  test "$("./$compiler" --version)" = "flexscript $version"
+  tar -xzf "$libraries"
+  "./$compiler" scripts/install.flex -o install
+  ./install --compiler "$PWD/$compiler" --prefix "$prefix"
+  "$prefix/bin/flexscript" --version
+)
+```
+
+Expect `flexscript 0.1.0`. Make sure the intended `bin` directory comes
+first on your PATH and check `command -v flexscript`. Rebuild existing
+programs for the [new memory protections](native-elf.md). Future
+`flexscript upgrade` runs update the compiler executable only. Repeat
+the verified bundle installation for matching library updates.
 
 ## Verification
 

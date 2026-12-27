@@ -1,5 +1,10 @@
 # Native SSH-2
 
+**Experimental in 0.1.0.** The client, embedded server and native crypto
+library await independent security review. The [checked contracts](proofs/README.md)
+cover selected properties. Use an independently reviewed SSH implementation
+for security-critical deployments.
+
 `import "ssh";` gives Linux x86-64 programs a synchronous SSH client and
 an embedded server. The native binaries use Flexscript, the
 [crypto library](../crypto/README.md) and Linux system calls. They run

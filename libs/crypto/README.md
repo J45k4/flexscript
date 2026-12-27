@@ -7,7 +7,8 @@ The library targets native Linux x86-64. The algorithms use ordinary
 Flexscript, with Linux system calls for memory and entropy. Applications
 need no external crypto library, subprocess or runtime data files.
 
-**This is an opt-in implementation awaiting independent review.** Existing
+**Experimental in 0.1.0.** This opt-in implementation, including native
+TLS and X.509 validation, awaits independent security review. Existing
 OpenSSL and Mbed TLS integrations, including production signing and TLS
 defaults, are unchanged. See [what is verified](proofs/README.md) before
 choosing where to use it.

@@ -1,5 +1,10 @@
 # FlexScript
 
+See [what changed in 0.1.0](docs/releases/0.1.0.md) and
+[install the signed compiler and libraries](docs/upgrade.md#installing-010).
+If you use 0.0.8 or earlier, follow those steps once. The older updater
+rejects the new executable layout.
+
 The [native Linux x86-64 compiler](docs/native-elf.md) emits position-independent
 executables with separate code and data pages, a non-executable stack,
 stack guards and full RELRO for dynamic programs.
