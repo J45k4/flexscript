@@ -52,6 +52,9 @@ fn suite(compiler) {
     h_save(source,"import \"game\"; import \"render/geometry.flex\"; fn main(){return game_backlog(1,3,gp_limit(1));}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,4);
     let share=h_join(second,"share/flexscript");let sdk=h_join(second,"bin/flexscript");
+    // Resolve the public crypto import entirely from the installed bundle.
+    h_save(source,h_read(h_join(share,"libs/crypto/examples/seal.flex")));
+    tl_compile(sdk,source,t_binary,0);
     // Both agent JSON backends and the example must work from the bundle.
     h_ok(h_args(agent_tests,"--compiler",sdk,"--mode","all",h_join(share,"libs/agent/tests")));t_checks=t_checks+1;
     h_save(source,h_read(h_join(share,"libs/agent/examples/offline.flex")));

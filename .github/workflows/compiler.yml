@@ -149,6 +149,9 @@ jobs:
       - name: Test native Zstd format and mixed-backend FlexDB files
         run: FLEX_COMPILER=build/stage2 python3 scripts/test-zstd.py
 
+      - name: Test native crypto, TLS interoperability and checked contracts
+        run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/crypto/run.sh
+
       - name: Test native image codecs, vision, restoration and video enhancement
         run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/image/run.sh
 

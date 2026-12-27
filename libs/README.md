@@ -15,6 +15,9 @@ low-level adapters in `lib/` remain available and can be imported directly.
   optimizers and optional CUDA kernels, implemented in ordinary Flexscript.
 - [`compress`](compress/README.md): native Zstd-compatible streaming decoding
   and fast encoding, with standard-format interoperability.
+- [`crypto`](crypto/README.md) provides native hashes, key derivation,
+  authenticated encryption, signatures, key exchange, and an opt-in TLS 1.3
+  client and server. Includes verification contracts and test vectors.
 - [`git`](git/README.md): native Git client library and `flexgit` CLI with pure
   Flexscript SHA-1, zlib/DEFLATE, packfiles, index, Myers diff, 3-way merge,
   and Smart HTTP(S)/local remote transport.

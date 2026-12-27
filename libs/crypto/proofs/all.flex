@@ -1,0 +1,19 @@
+// One entry point so imported proof roots are checked and counted once.
+import "common.flex";
+import "base64.flex";
+import "sha2.flex";
+import "sha3.flex";
+import "keccak.flex";
+import "blake3.flex";
+import "kdf.flex";
+import "argon2id.flex";
+import "argon2id-rounds.flex";
+import "password.flex";
+import "chacha.flex";
+import "chacha-double.flex";
+import "aes.flex";
+import "ghash-product.flex";
+import "curve25519.flex";
+import "p256.flex";
+import "x509.flex";
+import "tls13.flex";
