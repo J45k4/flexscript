@@ -18,6 +18,7 @@ fn main(argc,argv) {
     h_assert(!h_equal(compiler,destination),"compiler must be built outside its installation destination");
     h_mkdir(h_dir(destination));h_mkdir(share);
     install_copy("libs",h_join(share,"libs"));install_copy("lib",h_join(share,"lib"));
+    install_copy("platform/wasm",h_join(share,"platform/wasm"));
     install_copy("examples/monolith",h_join(share,"examples/monolith"));
     h_mkdir(h_join(share,"examples/ui"));install_copy("examples/ui/counter.flex",h_join(share,"examples/ui/counter.flex"));install_copy("examples/ui/counter-view.flex",h_join(share,"examples/ui/counter-view.flex"));install_copy("examples/ui/desktop-counter.flex",h_join(share,"examples/ui/desktop-counter.flex"));
     install_copy("examples/online",h_join(share,"examples/online"));

@@ -12,11 +12,12 @@ fn gui_sources() {
     let wayland=h_args("client","clipboard","cursor","display","gui","ime");
     h_add(wayland,"input");h_add(wayland,"keyboard");h_add(wayland,"presentation");
     h_add(wayland,"protocols");h_add(wayland,"sdl-observer");h_add(wayland,"toplevel");
+    h_add(wayland,"client-callback");h_add(wayland,"input-callback");h_add(wayland,"sdl-observer-callback");
     let i=0;
     while i<h_count(wayland) {
         h_add(names,h_cat3("gui/backends/wayland/",h_at(wayland,i),".flex"));i=i+1;
     }
-    h_add(names,"bytes.flex");h_add(names,"ffi.flex");h_add(names,"ffi-words.flex");h_add(names,"native.flex");
+    h_add(names,"bytes.flex");h_add(names,"ffi.flex");h_add(names,"ffi-words.flex");h_add(names,"ffi-words-call.flex");h_add(names,"native.flex");
     return names;
 }
 fn main(argc,argv) {

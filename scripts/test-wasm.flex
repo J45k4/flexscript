@@ -32,6 +32,19 @@ fn tw_reject(source,message) {
     t_assert(t_location(h_err(p)),"WebAssembly diagnostic source location");
     t_assert(h_equal(before,h_sha(t_binary)),"invalid source changed existing module");return 0;
 }
+// Exercise the exact SDK layout used by a cross-platform browser application.
+// The test host echoes argument 0 of ffi_call when the other arguments are zero.
+fn tw_browser_sdk() {
+    let previous=h_getenv("FLEXSCRIPT_LIB");let root=h_join(t_work,"browser-sdk");
+    h_mkdir(root);h_ok(h_args("cp","-aL","lib","libs",root,0));
+    h_ok(h_args("cp","-aL","platform/wasm/.",root,0,0));
+    h_setenv("FLEXSCRIPT_LIB",h_join(root,"libs"));
+    t_program("import \"gui\";import \"cad\";import \"cad/hybrid.flex\";fn main(){if wl_dispatch_address() || wi_dispatch_address() || gd_dispatch_address(){return 1;}if !cad_compute_open(\"auto\",\"\") || !cad_compute_open(\"cpu\",\"\") || cad_compute_open(\"gpu\",\"\"){return 2;}let c=alloc(128);store64(c,101);if ffi_words_call(c,102,0,0)!=c+16 || load64(c+16)!=102{return 3;}return cad_compute_close();}");
+    tw_compile(t_fixture);h_setenv("FLEXSCRIPT_LIB",previous);
+    let request=j_object();j_set(request,"ffi",j_bool(1));let result=tw_run(request);tw_success(result);
+    t_assert(h_equal(j_s(result,"result"),"0"),"browser uses CPU geometry and forwards FFI descriptors to the host");
+    return 0;
+}
 fn suite(compiler) {
     t_init(compiler);tw_bun=h_executable("bun");
     // Library lookup uses native argv/envp layout and path-based stat.
@@ -110,6 +123,7 @@ fn suite(compiler) {
     tw_program("fn ffi_open(x){return x+1;}fn main(){return ffi_open(41);}",42);
     tw_program("fn main(){return syscall(9999,0,0,0,0,0,0);}",-38);
     tw_program("fn main(){syscall(60,42,0,0,0,0,0);return 99;}",42);
+    tw_browser_sdk();
     // Build the actual compiler as WASM, then have it compile itself inside WASM.
     tw_compile("compiler/main.flex");
     let wasm_compiler=h_join(t_work,"compiler.wasm");h_save_bytes(wasm_compiler,h_read(t_binary),h_file_size,420);
