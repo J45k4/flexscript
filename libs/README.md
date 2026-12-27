@@ -18,6 +18,9 @@ low-level adapters in `lib/` remain available and can be imported directly.
 - [`crypto`](crypto/README.md) provides native hashes, key derivation,
   authenticated encryption, signatures, key exchange, and an opt-in TLS 1.3
   client and server. Includes verification contracts and test vectors.
+- [`ssh`](ssh/README.md) provides a native SSH-2 client and embedded server,
+  host verification, OpenSSH key loading, agent signing, terminal sessions,
+  SFTP and local port forwarding on Linux x86-64.
 - [`git`](git/README.md): native Git client library and `flexgit` CLI with pure
   Flexscript SHA-1, zlib/DEFLATE, packfiles, index, Myers diff, 3-way merge,
   and Smart HTTP(S)/local remote transport.

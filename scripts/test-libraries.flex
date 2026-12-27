@@ -55,6 +55,11 @@ fn suite(compiler) {
     // Resolve the public crypto import entirely from the installed bundle.
     h_save(source,h_read(h_join(share,"libs/crypto/examples/seal.flex")));
     tl_compile(sdk,source,t_binary,0);
+    // Load the complete SSH package without a socket or credentials.
+    h_save(source,"import \"ssh\"; fn main(){return ssh_authenticated(0) || ssh_verify_key(0,0);}");
+    tl_compile(sdk,source,t_binary,0);
+    h_compile(sdk,h_join(share,"libs/ssh/examples/client.flex"),t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
+    h_compile(sdk,h_join(share,"libs/ssh/examples/echo-server.flex"),t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
     // Both agent JSON backends and the example must work from the bundle.
     h_ok(h_args(agent_tests,"--compiler",sdk,"--mode","all",h_join(share,"libs/agent/tests")));t_checks=t_checks+1;
     h_save(source,h_read(h_join(share,"libs/agent/examples/offline.flex")));

@@ -152,6 +152,12 @@ jobs:
       - name: Test native crypto, TLS interoperability and checked contracts
         run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/crypto/run.sh
 
+      - name: Test native SSH peers and verify SSH contracts
+        run: |
+          interop=0
+          if [ -x /usr/sbin/sshd ] && command -v ssh-agent >/dev/null; then interop=1; fi
+          INTEROP="$interop" FLEXSCRIPT=build/stage2 tests/ssh/run.sh
+
       - name: Test native image codecs, vision, restoration and video enhancement
         run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/image/run.sh
 
