@@ -11,27 +11,26 @@ fn sen_client(s) {
 // Check the retained proof of possession again before displaying or
 // persisting a key. The first signed exchange hash is the session ID.
 fn sen_signed(s) {
-    return sen_client(s) && crypto_ed25519_verify(st_pub(s),st_sid(s),32,st_host_signature(s));
+    if !sen_client(s) {return 0;}
+    let id=st_host_id(s);let bn=st_host_len(s);let sn=st_signature_len(s);
+    if !id {
+        return !bn && !sn && crypto_ed25519_verify(st_pub(s),st_sid(s),32,st_host_signature(s));
+    }
+    return kx_host_sizes(id,bn,sn)
+        && shk_verify(id,st_host_blob(s),bn,st_signature_blob(s),sn,st_sid(s),32);
 }
 
-// Exactly K_S, without the outer SSH string length. The fingerprint and
-// known_hosts Base64 field must both cover the same 51 bytes.
-fn sen_blob(s,p) {
-    let alg="ssh-ed25519";
-    let first=load64(alg);let last=load64(alg+3);
-    cr_store32be(p,11);
-    store64(p+4,first);store64(p+7,last);
-    cr_store32be(p+15,32);cr_copy(p+19,st_pub(s),32);
-    return p;
-}
+// Legacy Ed25519 sessions store the public key without its wire header.
+fn sen_blob(s,p) {return shost_encode_ed(st_pub(s),p);}
 fn sen_render(digits,out) {
     store64(out,load64("SHA256:"));
     cr_copy(out+7,digits,43);store8(out+50,0); // discard the final '='
     return 50;
 }
-fn sen_fingerprint(p,out) {
-    let digest=p+64;let digits=p+96;
-    if !crypto_sha256(p,51,digest) || crypto_base64(digest,32,digits,44)!=44 {return -1;}
+fn sen_fingerprint(p,n,digest,out) {
+    let digits=digest+32;
+    if n<1 || n>2048 || !crypto_sha256(p,n,digest)
+        || crypto_base64(digest,32,digits,44)!=44 {return -1;}
     return sen_render(digits,out);
 }
 // 50 ASCII bytes and NUL, or -1 without publishing a partial fingerprint.
@@ -39,18 +38,37 @@ fn sen_fingerprint(p,out) {
 fn ssh_host_fingerprint(s,out,capacity) {
     if capacity<51 || !cr_span(out,capacity) || !sen_signed(s)
         || cr_overlap(s,st_size(),out,51) {return -1;}
-    let p=cr_alloc(140);if !p {return -1;}
-    let n=sen_fingerprint(sen_blob(s,p),out);
-    cr_free(p,140);
-    return n;
+    let p=cr_alloc(2048+76);if !p {return -1;}
+    let key=st_host_blob(s);let n=st_host_len(s);
+    if !st_host_id(s) {key=sen_blob(s,p);n=51;}
+    // OpenSSH fingerprints a certificate's ordinary subject key.
+    else if st_host_id(s)>=5 {n=shk_subject(key,n,p,2048);key=p;}
+    let result=sen_fingerprint(key,n,p+2048,out);
+    cr_free(p,2048+76);
+    return result;
+}
+// Host, two spaces, wire key type, canonical padded Base64 and LF.
+// The type is "ssh-rsa" for either negotiated RSA SHA-2 algorithm.
+fn sen_line(m,a,digits) {
+    if m<1 || m>263 || a<1 || a>64 || digits<4 || digits>2732 || (digits&3) {return 0;}
+    return m+a+digits+3;
 }
 fn sen_record(w,s) {
     let name=w+640;let m=shost_name(s+640,load64(s+96),name);
-    let p=sen_blob(s,w+5120);
-    if !m || sen_fingerprint(p,w+576)!=50 || crypto_base64(p,51,name+m+13,68)!=68 {return 0;}
-    store64(w+40,m);
-    cr_copy(name+m," ssh-ed25519 ",13);
-    store8(name+m+81,10);
+    if !m {return 0;}
+    let id=st_host_id(s);let t=sen_target(w);
+    store64(w+40,m);store64(w+3712,0);store64(w+3720,id);
+    if id>=5 {return 1;}
+    if id {shost_plain(t,st_host_blob(s),st_host_len(s));}
+    else {shost_legacy(t,st_pub(s));}
+    let p=load64(t);let n=load64(t+8);
+    if n<5 || n>2048 {return 0;}
+    let a=cr_load32be(p);let digits=crypto_base64_size(n);
+    let line=sen_line(m,a,digits);
+    if !line || a+4>=n || sen_fingerprint(p,n,sen_scratch(w),w+576)!=50
+        || crypto_base64(p,n,name+m+2+a,digits)!=digits {return 0;}
+    store8(name+m,32);cr_copy(name+m+1,p+4,a);store8(name+m+1+a,32);
+    store8(name+line-1,10);store64(w+3712,line);
     return 1;
 }
 
@@ -61,10 +79,14 @@ fn sen_yes(p,n) {
         && (load8(p+3)==13 || load8(p+3)==10);
 }
 fn sen_question(w,g) {
+    let id=load64(w+3720);let label="ED25519 key fingerprint is ";
+    if id==2 {label="ECDSA key fingerprint is ";}
+    if id==3 || id==4 {label="RSA key fingerprint is ";}
+    if id<0 || id>4 || !load64(w+3712) {return 0;}
     let warning="Check the fingerprint with the server administrator before accepting.";
     let question="Trust and save this host key? Type 'yes' to accept (yes/no) ";
     if !smp_display(g,"Unknown SSH host ",w+640,load64(w+40),0)
-        || !smp_display(g,"ED25519 key fingerprint is ",w+576,50,0)
+        || !smp_display(g,label,w+576,50,0)
         || !smp_display(g,"",warning,sw_len(warning),0)
         || !smp_display(g,"",question,sw_len(question),1) {return 0;}
     let reply=w+632;let n=0;let done=0;
@@ -105,5 +127,6 @@ fn ssh_verify_host_interactive(s,path,ask,timeout_ms) {
     if status== -1 {return st_fail(s,"SSH host key changed or conflicts with host policy");}
     if status== -2 {return st_fail(s,"SSH host key revoked");}
     if status== -4 {return st_fail(s,"SSH host key confirmation declined, unavailable or timed out");}
+    if status== -5 {return st_fail(s,"SSH host certificate invalid or missing a trusted authority");}
     return st_fail(s,"Unsafe, invalid or inaccessible SSH known_hosts file");
 }

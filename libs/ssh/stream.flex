@@ -1,6 +1,7 @@
 // One synchronous SSH transport per session. A session owns its nonblocking
 // descriptor. The caller serializes access and eventually calls ssh_close.
 import "packet.flex";
+import "compress.flex";
 import "net.flex";
 
 // Byte offsets in the session header:
@@ -11,16 +12,31 @@ import "net.flex";
 // 120 next channel id, 128 last exit status, 136 no-more-sessions,
 // 144 deferred queue, 152 reserved.
 // Phase 0 handshake, 1 signed host key, 2 trusted peer, 3 authenticated.
-// 160 session id, 192 server public key, 224 server seed, 256..383 reserved,
+// 160 session id, 192 Ed25519 public key, 224 server seed,
+// 256 initial host algorithm, 264/272 host and signature blob sizes,
+// 280 pending host algorithm, 288 pending KEX, 296 active KEX,
+// 304 requested compression, 312/320 pending compression by direction,
 // 384 peer version, 640 unbracketed host, 896/928 send and receive cursors.
 // 960 optional read-ahead buffer, 968/976 read/end, 984 clock and pollfd.
 // 593920/594048 tx/rx, 594176/594184 pending client/server cipher IDs,
-// 594192 initial host signature, 594944..595199 owned channel pointers.
+// 594192 initial Ed25519 signature, 594256/264 tx/rx compression streams,
+// 594272 shared compression scratch, 594944..595199 owned channel pointers.
 // 595200 remote listener ports, 595264 listener operation, 595968 timers,
 // 596992 authenticated username. See channel-global.flex and auth.flex.
+// 598016/598144 client KEX and host algorithm lists, 599040 initial
+// server key (possibly a certificate), 631808 initial signature blob.
 // Control-message construction is separate from the KEX workspace so a
 // rekey can run between constructing a message and sending it.
-fn st_size() {return 598016;}
+fn st_size() {return 633856;}
+fn st_host_id(s) {return load64(s+256);}
+fn st_host_len(s) {return load64(s+264);}
+fn st_signature_len(s) {return load64(s+272);}
+fn st_kex_list(s) {return s+598016;}
+fn st_host_list(s) {return s+598144;}
+fn st_host_blob(s) {return s+599040;}
+fn st_signature_blob(s) {return s+631808;}
+fn st_host_max() {return 32768;}
+fn st_signature_max() {return 2048;}
 // Allocation and teardown share the same bounds even for transports
 // closed while a channel is deselected, opening or draining.
 fn sc_table(s) {return s+594944;}
@@ -59,9 +75,33 @@ fn ssh_cipher_rx(s) {
     if !ssh_epoch(s) {return 0;}
     return sp_cipher_name(load64(st_rx(s)+56));
 }
+// OpenSSH delayed compression starts after USERAUTH_SUCCESS, never
+// while reading unauthenticated application credentials. Each NEWKEYS
+// replaces only its own stream. The other direction may still be in use.
+fn st_zip_slot(s,sending) {return s+594264-8*sending;}
+fn st_zip_enabled(phase,context) {return phase==3 && context>0;}
+fn st_zip_install(s,sending,enabled) {
+    let slot=st_zip_slot(s,sending);
+    sz_free(load64(slot));store64(slot,0);
+    if !enabled {return 1;}
+    if !load64(s+594272) {store64(s+594272,cr_alloc(262144));}
+    if !load64(s+594272) {return 0;}
+    store64(slot,sz_new());
+    return load64(slot)>0;
+}
+fn st_zip_close(s) {
+    st_zip_install(s,1,0);st_zip_install(s,0,0);
+    store64(s+594272,cr_free(load64(s+594272),262144));
+    return 0;
+}
+fn ssh_compression(s,sending) {
+    if !st_live(s) || (sending!=0 && sending!=1) {return 0;}
+    return st_zip_enabled(load64(s+32),load64(st_zip_slot(s,sending)));
+}
 fn st_fail(s,why) {
     if st_live(s) {
         store64(s+24,why);store64(s+32,-1);
+        st_zip_close(s);
         crypto_wipe(s+160,224);
         crypto_wipe(st_tx(s),336);
         syscall(48,load64(s),2,0,0,0,0);
@@ -126,6 +166,12 @@ fn st_flush(s,p,n,deadline) {
 }
 fn st_send(s,p,n) {
     if !st_live(s) {return 0;}
+    if ssh_compression(s,1) {
+        let out=load64(s+594272);
+        n=sz_encode(load64(st_zip_slot(s,1)),p,n,out,262124);
+        if n<1 {return st_fail(s,"SSH compression failed");}
+        p=out;
+    }
     let total=sp_pack(st_tx(s),st_wire(s),p,n);
     if !total {return st_fail(s,"SSH packet encoding failed");}
     if !st_flush(s,st_wire(s),total,st_deadline(s)) {
@@ -159,6 +205,12 @@ fn st_read(s) {
     if !st_exact(s,raw+4,total-4,deadline) {return 0;}
     let n=sp_unpack(st_rx(s),raw,total);
     if !n {return st_fail(s,"Invalid SSH packet");}
+    if ssh_compression(s,0) {
+        let out=load64(s+594272);
+        n=sz_decode(load64(st_zip_slot(s,0)),st_in(s),n,out,262139);
+        if n<1 || n>262139 {return st_fail(s,"Invalid compressed SSH packet");}
+        cr_copy(st_in(s),out,n);
+    }
     if load8(st_in(s))==1 {return st_fail(s,"Peer sent SSH disconnect");}
     return n;
 }
@@ -179,7 +231,7 @@ fn ssh_close(s) {
         st_send(s,st_out(s),sw_size(c));
     }
     syscall(3,load64(s),0,0,0,0,0);
-    st_channels_free(s);
+    st_channels_free(s);st_zip_close(s);
     cr_free(load64(s+144),2097152);
     cr_free(load64(s+960),st_ahead_size());
     return cr_free(s,st_size());

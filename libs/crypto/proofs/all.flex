@@ -14,6 +14,7 @@ import "chacha-double.flex";
 import "aes.flex";
 import "ghash-product.flex";
 import "curve25519.flex";
+import "mlkem.flex";
 import "p256.flex";
 import "x509.flex";
 import "tls13.flex";

@@ -34,10 +34,13 @@ session after `ssh_close(s)`.
 [Key exchange](kex.flex) uses the [SSH key expansion rule](https://www.rfc-editor.org/rfc/rfc4253#section-7.2).
 A and C supply the client-to-server IV and key, B and D the reverse.
 ChaCha needs a second SHA-256 digest for each 64-byte key. It is
-`HASH(K || H || first_digest)`, with the shared secret K encoded as
-an SSH mpint. Both peers retain the initial session ID. Each direction
+`HASH(K || H || first_digest)`. The [exchange method](hybrid.md) encodes
+K as an SSH string for ML-KEM with X25519 or an SSH mpint for classical
+X25519. Both peers retain the initial session ID. Each direction
 sends or receives NEWKEYS using its old key, then switches independently.
 A strict exchange resets each sequence when that direction switches.
+Any negotiated [compression stream](compress.md) also starts fresh for
+that direction and stays inactive until user authentication completes.
 
 [OpenSSH ChaCha](chacha.flex) uses the first 32 key bytes for the packet
 body and the last 32 for the four-byte length. Each key uses the SSH

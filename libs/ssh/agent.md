@@ -7,6 +7,10 @@ keeps the private key. The library takes an explicit socket path and never
 starts a process, loads a private key or forwards an agent connection.
 The [CLI](cli.md#login) can read `SSH_AUTH_SOCK` when you opt into agent login.
 
+For configured agent login with Ed25519, ECDSA P-256, RSA SHA-2 or user
+certificates, use [`ssh_auth_config_agent`](identity.md#local-agent).
+The two calls below expose raw Ed25519 keys and signatures.
+
 | Call | Successful output |
 | --- | --- |
 | `ssh_agent_identity(path,index,pub_out,timeout_ms)` | 32 raw public-key bytes. Index 0 selects the first plain `ssh-ed25519` identity in the agent's list. Other algorithms and certificates do not count. |

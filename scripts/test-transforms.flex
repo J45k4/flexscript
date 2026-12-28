@@ -68,6 +68,12 @@ fn suite(compiler) {
     tt_routes(h_cat3(declaration,h_cat3("extend \"",compose,"\" with \"step_twice\";\n"),"fn step(x){return x+7;}fn main(){return step_twice_twice(14);}"),42);
     let extension=tt_extension("fn transform_program(ctx,version){ext_init(ctx,version);let f=ext_find_function(\"step\");if ext_function_arity(f)!=1 || ext_function_effects(f) || load8(ext_function_source(f)+ext_function_size(f)-1)!=125 {ext_error(\"metadata mismatch\");}ext_replace_function(f,\"fn step(x){return x+20;}\");return ext_finish();}");
     tt_routes(tt_source(extension,"fn step(x){return x+1;}\n// This comment belongs to main.\nfn main(){return step(22);}"),42);
+    // Imported contracts stay in the snapshot text. They must not count
+    // as executable instructions or shift the following function's edit.
+    let annotated=h_join(t_work,"annotated.flex");
+    h_save(annotated,"requires x>=0; ensures result==x+1; fn step(x){assert x>=0;return x+1;} fn offset(){return 0;}");
+    extension=tt_extension("fn transform_program(ctx,version){ext_init(ctx,version);let f=ext_find_function(\"step\");let p=ext_function_source(f);if load8(ext_module_text(ext_function_module(f)))!=114 || load8(p+11)!=97 || ext_function_effects(f) {ext_error(\"contract snapshot mismatch\");}ext_replace_function(ext_find_function(\"offset\"),\"fn offset(){return 20;}\");return ext_finish();}");
+    tt_routes(h_cat3("import \"",annotated,h_cat("\";\n",tt_source(extension,"fn main(){return step(21)+offset();}"))),42);
     extension=tt_extension("fn transform_syntax(ctx,version){ext_init(ctx,version);let m=ext_request_module();let text=ext_module_text(m);let i=ext_module_declarations(m);while i<ext_module_size(m)-6 {if load8(text+i)==64 {ext_edit(m,i,i+7,\"42\",2);}i=i+1;}return ext_finish();}fn transform_program(ctx,version){ext_init(ctx,version);let f=ext_find_function(\"main\");if ext_op(f,1)!=1 || ext_arg(f,1)!=42 {ext_error(\"syntax hook did not run first\");}return ext_finish();}");
     tt_routes(tt_source(extension,"fn main(){return @answer;}"),42);
     extension=tt_extension("fn transform_program(ctx,version){ext_init(ctx,version);ext_replace_function(ext_find_function(\"b\"),\"fn b(){return 22;}\");ext_replace_function(ext_find_function(\"a\"),\"fn a(){return 20;}\");return ext_finish();}");

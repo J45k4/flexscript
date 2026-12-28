@@ -185,6 +185,7 @@ The default import and TLS use the portable path.
 | API | Encoding and checks |
 | --- | --- |
 | [`crypto_x25519_public(secret,out)` and `crypto_x25519(secret,peer,out)`](curve25519-x.flex) | 32 bytes per argument, RFC 7748 scalar clamping and little-endian u. All-zero shared secrets are rejected. |
+| [`crypto_mlkem768_keypair(ek,dk)`, `crypto_mlkem768_encaps(ek,ct,ss)`, `crypto_mlkem768_decaps(dk,ct,ss)`](mlkem.md) | FIPS 203 ML-KEM-768. Disjoint 1184-byte encapsulation key, 2400-byte decapsulation key, 1088-byte ciphertext and 32-byte secret. Decapsulation implements implicit rejection. |
 | [`crypto_ed25519_public(seed,out)`, `crypto_ed25519_validate(pub)`](curve25519.flex) | 32-byte seed and 32-byte canonical prime-order public key |
 | [`crypto_ed25519_sign(seed,msg,n,out)`, `crypto_ed25519_verify(pub,msg,n,sig)`](curve25519.flex) | Pure RFC 8032 Ed25519 over message bytes. 64-byte signature. Both A and R must be canonical, nonidentity prime-order points, and S must be canonical. |
 | [`crypto_p256_public(secret,out)`, `crypto_p256_validate(pub)`, `crypto_p256(secret,peer,out)`](p256.flex) | 32-byte big-endian scalar in 1 through order−1. Validated public keys are 64 bytes, x then y, without a prefix. ECDH yields a 32-byte x-coordinate. |
@@ -206,8 +207,14 @@ Both commands run the IR and direct native pipelines, force an AES fallback,
 run the example and check the [source contracts](proofs/README.md). Native
 tests include published vectors, malformed inputs, guard pages and
 [independent encryption fixtures](tests/aead-differential.flex).
+Both pipelines also run [ML-KEM](tests/mlkem.flex) with checked allocations,
+once with randomness enabled and once with it denied. The latter checks
+that a failed request for entropy leaves the caller's outputs unchanged.
 `INTEROP=1` adds [independent primitive comparisons](tests/interop/primitives.py)
 against Python's standard library and local OpenSSL exchanges through
-`ssl` and pipes. `PROOFS=0` skips the solver for a fast test pass.
+`ssl` and pipes. If the OpenSSL provider offers ML-KEM-768, it also
+checks [key and ciphertext interoperability](../../tests/crypto/mlkem.py).
+The [ML-KEM guide](mlkem.md) covers the optional NIST vector files.
+`PROOFS=0` skips the solver for a fast test pass.
 The tests use disposable keys and require no network connection or trust-store
 changes.

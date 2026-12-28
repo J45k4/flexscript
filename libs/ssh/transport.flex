@@ -11,7 +11,7 @@ fn st_start(s) {
     store64(s+56,0);store64(s+32,1);
     return s;
 }
-fn ssh_client_fd(fd,host,port,timeout_ms) {
+fn ssh_client_fd_options(fd,host,port,timeout_ms,kex_names,host_names,compress) {
     let s=st_new(fd,0,timeout_ms);if !s {return 0;}
     let n=sw_len(host);
     if n<1 || n>255 || port<1 || port>65535 {return ssh_close(s);}
@@ -21,8 +21,14 @@ fn ssh_client_fd(fd,host,port,timeout_ms) {
         if !snd_ipv6(host+1,n-2,st_raw(s)) {return ssh_close(s);}
         host=host+1;n=n-2;
     }
+    if (compress!=0 && compress!=1) || !kx_policy(st_kex_list(s),128,kex_names,1)
+        || !kx_policy(st_host_list(s),512,host_names,2) {return ssh_close(s);}
+    store64(s+304,compress);
     cr_copy(s+640,host,n);store64(s+96,port);
     return st_start(s);
+}
+fn ssh_client_fd(fd,host,port,timeout_ms) {
+    return ssh_client_fd_options(fd,host,port,timeout_ms,0,0,0);
 }
 fn ssh_connect(host,port,timeout_ms) {
     if timeout_ms<=0 || timeout_ms>2147483647 {return 0;}
@@ -46,11 +52,11 @@ fn st_trust(s,match) {
 }
 fn ssh_verify_key(s,pub) {
     if !st_untrusted(s) {return 0;}
-    return st_trust(s,crypto_equal(st_pub(s),pub,32));
+    return st_trust(s,st_host_id(s)==1 && crypto_equal(st_pub(s),pub,32));
 }
 fn ssh_verify_host(s,path) {
     if !st_untrusted(s) {return 0;}
-    return st_trust(s,ssh_known_hosts(path,s+640,load64(s+96),st_pub(s)));
+    return st_trust(s,ssh_known_host_blob(path,s+640,load64(s+96),st_host_blob(s),st_host_len(s)));
 }
 fn ssh_connect_known(host,port,path,timeout_ms) {
     if path<=0 {return 0;}
@@ -59,8 +65,9 @@ fn ssh_connect_known(host,port,path,timeout_ms) {
     return s;
 }
 fn ssh_connect_pinned(host,port,pub,timeout_ms) {
-    if !cr_span(pub,32) {return 0;}
-    let s=ssh_connect(host,port,timeout_ms);
+    if !cr_span(pub,32) || timeout_ms<=0 || timeout_ms>2147483647 {return 0;}
+    let fd=ssh_tcp_connect(host,port,timeout_ms);
+    let s=ssh_client_fd_options(fd,host,port,timeout_ms,0,"ssh-ed25519",0);
     if !ssh_verify_key(s,pub) {return ssh_close(s);}
     return s;
 }

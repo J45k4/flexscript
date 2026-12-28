@@ -4,6 +4,10 @@ Import `"ssh/keys.flex"` on Linux x86-64 or [ARM64](arm64.md). The [loader](keys
 uses Flexscript and Linux system calls. It does not search for identities,
 prompt for a password, invoke OpenSSH, or load a shared crypto library.
 
+For SSH login with Ed25519, ECDSA P-256 or RSA SHA-2, see
+[OpenSSH user identities](identity.md). Those calls share the file and
+encryption policy below. The seed-returning calls here accept Ed25519 only.
+
 | Call | Input |
 | --- | --- |
 | `ssh_key_parse(input,n,pass,pass_n,seed_out)` | Exactly `n` bytes of an OpenSSH armored private key, excluding any C string terminator |

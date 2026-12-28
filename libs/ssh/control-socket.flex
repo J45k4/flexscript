@@ -143,3 +143,12 @@ fn sctl_connect(w,path) {
     sctl_release(w,0);
     return result;
 }
+
+// Auto mode may attempt publication only on a definite missing leaf.
+// Inaccessible, existing, stale and symlink entries are never "absent".
+fn ssh_control_absent(path) {
+    let w=cr_alloc(512);if !w {return 0;}
+    let absent=sctl_path(w,path) && syscall(262,load64(w),load64(w+8),w+288,256,0,0)== -2;
+    sctl_release(w,0);cr_free(w,512);
+    return absent;
+}

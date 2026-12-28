@@ -29,12 +29,13 @@ that resemble the [original positional form](#exit-status-and-original-syntax).
 | --- | --- |
 | `-h`, `--help`, `-V`, `--version` | Print usage or version when used alone. |
 | `-G` | Print the effective destination configuration without connecting, reading private key contents or prompting. |
-| `-F file`, `-F none` | Replace or skip the default `~/.ssh/config`. No system config is merged. |
+| `-F file`, `-F none` | Replace or skip both default files. Without `-F` the resolver reads `~/.ssh/config` and then `/etc/ssh/ssh_config`. |
 | `-o name=value` | Apply a [supported directive](config.md). Unknown options and executable directives are errors. |
 | `-l user`, `-p port`, `-i file` | Select a username, port or identity. Repeat `-i` to offer more than one file. |
 | `-T`, `-t` | Disable or request a PTY. The default requests one for a shell on terminal stdin. A PTY usually merges output streams. |
-| `-v` | Report the signed host fingerprint, negotiated directional ciphers and listener ports on stderr. |
-| `-J [user@]host[:port]` | Route via one independently verified SSH gateway. Use brackets around a gateway IPv6 address. |
+| `-v` | Report the signed host fingerprint, key exchange, directional ciphers, compression and listener ports on stderr. |
+| `-C` | Request [delayed compression](compress.md). The peer can decline it. |
+| `-J [user@]host[:port][,hop...]` | Use up to eight independently verified gateways. Put brackets around IPv6 addresses. |
 
 The first assigned scalar wins. Command-line options precede the
 destination's username and configuration file. Identities accumulate
@@ -44,6 +45,14 @@ the local UID entry in `/etc/passwd`. Before parsing either syntax the
 client checks that real and effective IDs match, requires descriptors
 0, 1 and 2 to be open, and disables process dumps.
 
+The [configuration reference](config.md) describes `Include`, `Match`,
+ordered identities, timeouts, path tokens and safe proxy forms. Use
+`-oKexAlgorithms=mlkem768x25519-sha256` to require [hybrid exchange](hybrid.md)
+on a fresh connection. By default X25519 alone is also allowed.
+`Compression yes` or `-C` can reduce repetitive transfers but may reveal
+information through lengths when sensitive and untrusted data share a
+stream. The default is off.
+
 ### Trust
 
 The default trust file is `~/.ssh/known_hosts`. For an unknown key
@@ -52,6 +61,11 @@ Verify it independently before typing exactly `yes`. The containing
 directory must already exist and pass the [file policy](hosts.md).
 A changed or revoked key fails without an override. The client also
 fails if it cannot record the approved key safely.
+
+OpenSSH host certificates require a preconfigured `@cert-authority`
+record, the correct host principal and a valid time window. They cannot
+be approved through the first-use prompt. The SHA-256 fingerprint is
+for the subject key. The server must sign with the negotiated algorithm.
 
 `StrictHostKeyChecking=yes` requires existing trust. The other accepted
 value is `ask`, the default. `BatchMode=yes` suppresses local prompts,
@@ -63,15 +77,18 @@ a password, a passphrase or a PIN.
 
 | Selector | Identity and interaction |
 | --- | --- |
-| `--auth key` | Default. Use OpenSSH Ed25519 key files. Offer the public half first and decrypt an accepted encrypted identity on demand. |
+| `--auth key` | Default without a selected agent. Use OpenSSH Ed25519, ECDSA P-256 or RSA key files. Offer the public half first and decrypt an accepted encrypted identity on demand. |
 | `--auth key-mfa` | Allow keyboard-interactive continuation after partial success. |
 | `--auth password`, `--auth password-mfa` | Read a password on the controlling terminal. Only the latter allows continuation. |
 | `--auth keyboard-interactive` | Answer a bounded series of server prompts on the controlling terminal. |
-| `--agent socket`, `--auth agent` | Contact the named Unix socket or `SSH_AUTH_SOCK`. Use `-i file.pub` or `IdentityFile` for Ed25519 public keys. With no explicit list, try up to 16 Ed25519 agent identities. |
+| `--agent socket`, `--auth agent` | Use a selected local agent. An explicit `-i file.pub` or `IdentityFile` restricts offers to public files. Without a restriction, try up to 16 supported agent identities. |
 | `--auth sk`, `--auth sk-mfa` | Use `-i file` for the first OpenSSH security-key identity. `--device /dev/hidrawN` selects a device, otherwise the first available FIDO device is used. `--pin` asks for a PIN. |
 
-With no configured identity the resolver discovers a safe
-`~/.ssh/id_ed25519`. Set `IdentityFile none` to suppress discovery.
+With no configured identity the resolver checks `~/.ssh/id_ed25519`,
+`~/.ssh/id_ecdsa` and `~/.ssh/id_rsa` in order. Set `IdentityFile none`
+to suppress discovery. For each file, try matching `CertificateFile`
+entries or the automatic `-cert.pub` sibling before the ordinary key.
+`CertificateFile none` suppresses sibling discovery.
 The private [key policy](keys.md) requires a regular, singly linked
 file owned by the current user with mode 0400 or 0600. The CLI reads
 private files only after host verification. It signs after an exact
@@ -81,12 +98,23 @@ signature, wrong passphrase or malformed reply stops login. No automatic
 password fallback, agent forwarding or hardware-key enrollment occurs.
 In agent mode, missing or unusable public files are skipped within the
 explicit list. An empty explicit list disables login with that agent.
+`IdentityAgent` selects a configured socket or the literal `SSH_AUTH_SOCK`
+unless an explicit authentication mode overrides that selection.
+`IdentityAgent none` disables the configured agent. An explicit
+`--agent` supplies its own socket. With `IdentitiesOnly yes` and no
+explicit list, use the public siblings of discovered private identities.
 Config display and control clients never need a fresh login or an agent.
-See the [MFA](mfa.md), [security-key](sk.md) and [agent](agent.md) limits.
+See the [identity](identity.md), [MFA](mfa.md), [security-key](sk.md)
+and [agent](agent.md) limits.
 
-### One jump host and idle checks
+### Jump hosts and idle checks
 
 ```sshconfig
+Host edge
+    HostName edge.example.org
+    User edge-user
+    IdentityFile ~/.ssh/edge_ed25519
+
 Host gateway
     HostName bastion.example.org
     User gateway-user
@@ -96,18 +124,19 @@ Host work
     HostName internal.example.org
     User alice
     IdentityFile ~/.ssh/work_ed25519
-    ProxyJump gateway
+    ProxyJump edge,gateway
     ServerAliveInterval 30
     ServerAliveCountMax 3
 ```
 
-`flexssh work` first authenticates to the gateway with its own configured
-Ed25519 file. The destination username, identity, port and trust override
-stay local to that destination. Both aliases use the file selected by
-`-F`. Configure each host's trust in that file or the default trust store.
-The gateway must permit TCP forwarding to the destination. Nested jumps
-and using a shared master as the gateway are unsupported. The destination
-gets a separate SSH exchange, host check and login inside the tunnel.
+`flexssh work` authenticates to edge, gateway and work in that order.
+The destination username, identity, port and trust override stay local
+to that destination. All aliases use the files selected by `-F`. Configure
+each host's trust separately. A gateway needs to allow TCP forwarding
+only to the following endpoint. A gateway can also specify its own
+`ProxyJump`. Repeated resolved host and port pairs and routes over eight
+gateways fail during resolution. Each gateway uses its own file identity
+or configured local agent. Sharing applies to the destination connection.
 [Keepalives](channels.md) are disabled by default and configured per hop.
 
 ## Forwarding
@@ -125,7 +154,7 @@ IPv4 loopback. An optional `127.0.0.1:` or `localhost:` prefix is accepted.
 Enclose IPv6 targets in brackets. Port 0 selects a free listener port
 and prints it on stderr. A target port must be nonzero.
 
-`-N` without `-M` needs at least one listener. It runs in the foreground
+`-N` without a configured master needs at least one listener. It runs in the foreground
 until interrupted. Omit `-N` to run the listeners alongside a shell or
 command for that session's lifetime. Any process able to reach a listener
 can use it. Limit access and server forwarding permissions. See the
@@ -141,7 +170,7 @@ flexssh -S ~/.ssh/work.sock work uname -a
 flexssh -S ~/.ssh/work.sock -O exit work
 ```
 
-The foreground master owns the verified session. The socket must be in
+The master owns the verified session. The socket must be in
 a private directory owned by the current UID, typically mode 0700. Every
 process with that UID can potentially run commands under the master's
 login. A client must match the resolved host, port and username.
@@ -149,8 +178,30 @@ login. A client must match the resolved host, port and username.
 drain. A configured `ControlPath` or `-S` selects the local protocol.
 Failure never launches or repeats a command over a new connection.
 Use `-S none` for an independent connection. The [sharing protocol](control.md)
-supports commands with independent stdin, stdout, stderr and status.
-Shell, PTY, transfer and forwarding clients require their own connections.
+supports commands, shells, PTY resize, SFTP and forwarding. Existing
+masters keep the login, route, host trust and transport policy established
+at creation. Choose distinct paths for profiles with different trust
+requirements even when they resolve to the same host, port and user.
+
+To share a connection automatically and retire it after five idle minutes,
+configure a private socket path and an idle timeout.
+
+```sshconfig
+Host work
+    ControlMaster auto
+    ControlPath ~/.ssh/flex-%C
+    ControlPersist 5m
+```
+
+`auto` starts a master only when the socket name is definitely absent.
+A stale socket, an unsafe directory or a mismatched user fails closed.
+With only a path, the default `ControlMaster no` requires an existing
+master. `-M` or `ControlMaster yes` requests a new one. An explicit
+`-MN` runs in the foreground unless persistence is enabled. A master
+started for an action with `ControlPersist no` retires when its clients
+finish. Use `ControlPersist yes` for indefinite sharing until stopped.
+The local protocol is specific to Flexscript. Give it a different path
+from OpenSSH control sockets.
 
 ## Transfer files
 

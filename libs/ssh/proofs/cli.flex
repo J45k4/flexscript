@@ -118,3 +118,15 @@ ensures result>=0 && result<=255;
 ensures (status<0 || status>255) || result==status;
 ensures (status>=0 && status<=255) || result==255;
 fn scl_prove_status(status) {return scl_status(status);}
+
+// A query, an existing socket, or a failed absence check can never cause
+// a new login. Only an explicit nonpersistent master runs in foreground.
+requires action>=0 && action<=6 && mode>=0 && mode<=2;
+ensures result>=0 && result<=3;
+ensures action<5 || result==1;
+ensures mode!=0 || result==1;
+ensures (result>=2)==(action<5 && mode!=0 && absent==1);
+ensures (result==2)==(action==4 && mode!=0 && absent==1 && !persist);
+ensures action>=5 || mode!=1 || absent==1 || !result;
+ensures mode!=2 || action>=4 || absent==1 || result==1;
+fn scl_prove_master(action,mode,persist,absent) {return scl_control_plan(action,mode,persist,absent);}

@@ -55,6 +55,12 @@ generate. Final compilation must resolve them. Snapshots are not executable
 frontend FIR. String/global pointer operands are virtual analysis offsets, not
 host addresses; their memory image is not exposed.
 
+Source contracts remain visible through the module and function text APIs.
+The instruction table describes executable code, excluding proof statements.
+Edits use offsets into the original annotated text. The compiler parses the
+result again after applying the edits. The proof checker still rejects
+programs with extensions because it cannot bind contracts to expanded code.
+
 ## SDK API1
 
 | API | Purpose |

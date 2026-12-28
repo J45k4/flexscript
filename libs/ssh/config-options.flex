@@ -10,14 +10,23 @@ import "dns.flex";
 // Scalar options start at -1 so that even a first value of zero sticks.
 // 80 decimal port, 96 decimal uid, 112 IPv6 scratch, 128 local user,
 // 384 original alias, 640 folded alias then target, 896 remote user,
-// 1152 HostName template, 1408 ProxyJump, 1952 jump host for %j,
-// 2208..4095 local system names and %C workspace.
+// 1152 HostName template, 1408 certificate count, 1416 ControlMaster,
+// 1424 ControlPersist (1 means forever), 1432 Compression, 1440 IdentitiesOnly,
+// 1448 RequestTTY. Include bookkeeping starts at 1456 (config-include.flex).
+// 1808 explicit CertificateFile list, 1952 last jump host for %j,
+// 2208..4095 system names and %C workspace.
 fn scfg_home(c) {return c+4096;}
 fn scfg_known(c) {return c+8192;}
 fn scfg_control(c) {return c+12288;}
 fn scfg_buf(c) {return c+16384;}
 fn scfg_id(c,i) {return c+20480+i*4096;}
-fn scfg_size() {return 20480+16*4096;}
+fn scfg_cert(c,i) {return c+86016+i*4096;}
+fn scfg_jumps(c) {return c+151552;}
+fn scfg_agent(c) {return c+155648;}
+// 159744 KEX list (128 bytes), 159872 host-key list (512 bytes),
+// 160384 Match hostname scratch, 160768..162815 pending Include paths,
+// 162816..163327 algorithm validation scratch.
+fn scfg_size() {return 163840;}
 
 // The bound includes the terminator. Check one byte at a time even for
 // argv strings that end on the final readable byte of an object.
@@ -146,44 +155,6 @@ fn scfg_flag(p,n,trust) {
     return -1;
 }
 
-// One [user@]host[:port]. Brackets disambiguate IPv6 from the port.
-// Preserve the complete specification and separately copy the bare host
-// for ControlPath expansion. Never construct a command line from it.
-fn scfg_jump(c,p,n,install) {
-    if n>517 {return 0;}
-    if scfg_is(p,n,"none") {
-        if install {scfg_save(c+1408,p,n);}
-        return 1;
-    }
-    let i=0;
-    while i<n && load8(p+i)!=64 {
-        if load8(p+i)==44 {return 0;}
-        i=i+1;
-    }
-    if i<n {
-        if !scfg_user(p,i) {return 0;}
-        i=i+1;
-    }else {i=0;}
-    if i==n {return 0;}
-    let host=p+i;let len=0;
-    if load8(host)==91 {
-        i=i+1;host=host+1;
-        while i<n && load8(p+i)!=93 {i=i+1;}
-        len=p+i-host;
-        if i==n || !snd_ipv6(host,len,c+112) {return 0;}
-        i=i+1;
-    }else {
-        while i<n && load8(p+i)!=58 {i=i+1;}
-        len=p+i-host;
-        if !scfg_name(host,len,c+112) {return 0;}
-    }
-    if i<n && (load8(p+i)!=58 || scfg_uint(p+i+1,n-i-1,65535)<1) {return 0;}
-    if install {
-        scfg_save(c+1408,p,n);
-        scfg_save(c+1952,host,len);
-    }
-    return 1;
-}
 fn scfg_scalar(slot,value,active) {
     if value<0 {return 0;}
     if active && load64(slot)<0 {store64(slot,value);}
@@ -197,17 +168,17 @@ fn scfg_first(slot,p,n,active) {
     if active && !load8(slot) {scfg_save(slot,p,n);}
     return 1;
 }
-fn scfg_add_id(c,p,n) {
-    let count=load64(c+56);let i=0;
+fn scfg_add_path(base,slot,p,n) {
+    let count=load64(slot);let i=0;
     while i<count {
         // Include the terminator. Bound the work by the new token's size,
         // even for thousands of short repeats following long paths.
-        if crypto_equal(scfg_id(c,i),p,n+1) {return 1;}
+        if crypto_equal(base+4096*i,p,n+1) {return 1;}
         i=i+1;
     }
     if count>=16 {return 0;}
-    scfg_save(scfg_id(c,count),p,n);
-    store64(c+56,count+1);
+    scfg_save(base+4096*count,p,n);
+    store64(slot,count+1);
     return 1;
 }
 
@@ -232,32 +203,6 @@ fn scfg_template(p,n,host) {
         }else if (host && !shost_host_char(b)) || b==36 || b==96 {return 0;}
     }
     return 1;
-}
-
-// One allowlist for the file, -o and individual command-line switches.
-// Check the syntax and allowlist even in an inactive block. Only selected
-// templates are expanded and checked against the final destination.
-fn scfg_apply(c,key,k,p,n,active) {
-    if k<1 || k>64 || n<1 || n>4095 || !scfg_clean(p,n) {return 0;}
-    if scfg_is(key,k,"hostname") {
-        if scfg_bracketed(p,n,c+112) {p=p+1;n=n-2;}
-        return n<=254 && scfg_template(p,n,1) && scfg_first(c+1152,p,n,active);
-    }
-    if scfg_is(key,k,"user") {return scfg_user(p,n) && scfg_first(c+896,p,n,active);}
-    if scfg_is(key,k,"port") {return scfg_positive(c+8,p,n,65535,active);}
-    if scfg_is(key,k,"stricthostkeychecking") {return scfg_scalar(c+16,scfg_flag(p,n,1),active);}
-    if scfg_is(key,k,"batchmode") {return scfg_scalar(c+24,scfg_flag(p,n,0),active);}
-    if scfg_is(key,k,"connecttimeout") {return scfg_scalar(c+32,scfg_time(p,n,0),active);}
-    if scfg_is(key,k,"serveraliveinterval") {return scfg_scalar(c+40,scfg_time(p,n,1),active);}
-    if scfg_is(key,k,"serveralivecountmax") {return scfg_positive(c+48,p,n,1000,active);}
-    if scfg_is(key,k,"proxyjump") {return scfg_jump(c,p,n,active && !load8(c+1408));}
-    if !scfg_template(p,n,0) {return 0;}
-    if scfg_is(key,k,"identityfile") {return !active || scfg_add_id(c,p,n);}
-    if scfg_is(key,k,"userknownhostsfile") {
-        return !scfg_is(p,n,"none") && scfg_first(scfg_known(c),p,n,active);
-    }
-    if scfg_is(key,k,"controlpath") {return scfg_first(scfg_control(c),p,n,active);}
-    return 0;
 }
 
 // A quote or escape marker contributes no byte. The last slot is
@@ -318,45 +263,11 @@ fn scfg_patterns(c,p,end) {
         let pat=out+neg;let i=0;
         while load8(pat+i) {
             let b=load8(pat+i);
-            if i>=1023 || (!shost_host_char(b) && b!=42 && b!=63) {return -1;}
+            if i>=1023 || (!shost_host_char(b) && b!=42 && b!=63 && !(b==47 && load64(c+1504))) {return -1;}
             i=i+1;
         }
         if !i {return -1;}
         state=shost_merge(state,shost_glob(pat,i,c+640,load64(c+64)),neg);
     }
     return state==1;
-}
-// Return the next block's active bit, or -1 on a syntax or policy error.
-fn scfg_line(c,p,n,active,cli) {
-    let end=p+n;
-    p=shost_skip(p,end);
-    if p==end || load8(p)==35 {
-        if cli {return -1;}
-        return active;
-    }
-    let key=p;
-    while p<end && !shost_space(load8(p)) && load8(p)!=61 {p=p+1;}
-    let k=p-key;
-    p=shost_skip(p,end);
-    if p<end && load8(p)==61 {p=shost_skip(p+1,end);}
-    if !k || k>64 || p==end || load8(p)==35 {return -1;}
-    if !cli && scfg_is(key,k,"host") {return scfg_patterns(c,p,end);}
-    let out=scfg_buf(c);
-    p=scfg_word(p,end,out);
-    if !p || (p<end && load8(p)!=35) || !scfg_apply(c,key,k,out,scfg_len(out,4096),active) {return -1;}
-    return active;
-}
-fn scfg_scan(c,data,n) {
-    if n<0 || n>1048576 || !cr_span(data,n) {return 0;}
-    let p=data;let end=data+n;let active=1;
-    while p<end {
-        let len=shost_line_size(p,end-p);
-        if len<0 {return 0;}
-        active=scfg_line(c,p,len,active,0);
-        if active<0 {return 0;}
-        p=p+len;
-        if p<end && load8(p)==13 {p=p+1;}
-        if p<end {p=p+1;}
-    }
-    return 1;
 }

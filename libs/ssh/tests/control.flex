@@ -75,10 +75,73 @@ fn sctl_test_frames(w) {
     cr_fill(name,97,255);store8(name+255,0);
     cr_fill(command,127,32769);store8(command+32769,0);
     if sctl_request(w,1,name,65535,name,command) {return 24;}
-    store8(command+32768,0);store8(p+sctl_max()+1,51);
+    store8(command+32768,0);store8(p+33303,51);
     size=sctl_request(w,1,name,65535,name,command);
-    if size!=sctl_max() || sctl_parse(w,size,name,65535,name)!=1
+    if size!=33302 || sctl_parse(w,size,name,65535,name)!=1
         || !sw_eq(load64(w),32768,command) || load8(p+size) || load8(p+size+1)!=51 {return 25;}
+    store8(p+sctl_max()+1,52);
+    size=sctl_build(w,10,name,65535,name,command,name,0xffffffff);
+    if size!=sctl_max() || sctl_parse(w,size,name,65535,name)!=10
+        || !sw_eq(load64(w),32768,command) || !sw_eq(load64(w+8),255,name)
+        || load64(w+16)!=65535 || load64(w+24)!=65535
+        || load8(p+size) || load8(p+size+1)!=52 {return 36;}
+    return 0;
+}
+fn sctl_test_requests(w) {
+    let p=w+32;let kind=9;
+    while kind<=13 {
+        let n=sctl_request(w,kind,"h",22,"u","");
+        if n!=26 || sctl_parse(w,n,"h",22,"u")!=kind
+            || load64(w) || load64(w+8) || load64(w+16) || load64(w+24)
+            || sctl_request(w,kind,"h",22,"u","hidden") {return 37;}
+        kind=kind+2;
+    }
+    if sctl_build(w,10,"h",22,"u","","x",0) || sctl_build(w,10,"h",22,"u","","x",65536)
+        || sctl_build(w,10,"h",22,"u","","",65537)
+        || sctl_build(w,9,"h",22,"u","","x",65537) {return 38;}
+    let n=sctl_build(w,10,"h",22,"u","","x",65537);
+    if n!=39 || sctl_parse(w,n,"h",22,"u")!=10 || load64(w)
+        || !sw_eq(load64(w+8),1,"x") || load64(w+16)!=1 || load64(w+24)!=1 {return 39;}
+    let i=0;
+    while i<n {
+        if sctl_parse(w,i,"h",22,"u") {return 40;}
+        i=i+1;
+    }
+    cr_store32be(p+22,0);
+    if sctl_parse(w,n,"h",22,"u") {return 41;}
+    cr_store32be(p+22,1);cr_store32be(p+26,65536);
+    if sctl_parse(w,n,"h",22,"u") {return 42;}
+    cr_store32be(p+26,1);store8(p+34,0);
+    if sctl_parse(w,n,"h",22,"u") {return 43;}
+    if sctl_rule(w,3,0,0,0)!=24 || sctl_frame(p,24)!=14 || sctl_rule(w,3,0,"h",0)
+        || sctl_rule(w,1,1,"",22) || sctl_rule(w,2,2,"bad\nhost",22)
+        || sctl_rule(w,2,65536,"x",22) || sctl_rule(w,1,0,"x",0)
+        || sctl_rule(w,1,0,"x",65535)!=25 {return 44;}
+    if !sctl_input_ok(12,1,2) || sctl_input_ok(12,0,0) || sctl_input_ok(4,1,2)
+        || sctl_input_ok(5,1,1) || sctl_input_ok(8,1,0) {return 45;}
+    return 0;
+}
+fn sctl_test_idle(w) {
+    if sctl_start_idle(1,-1)!=30001 || sctl_start_idle(2,0) || sctl_start_idle(5,17)!=22
+        || sctl_start_idle(0x7fffffffffffffff,1)!= -1 || sctl_start_idle(22,-2)!= -1 {return 46;}
+    store64(w+528,100);store64(w+536,0);
+    if sctl_idle(w,500,1,27)!=27 || load64(w+536) || sctl_idle(w,509,0,-1)!=100
+        || load64(w+536)!=609 || sctl_idle(w,575,0,20)!=20 || sctl_idle(w,575,0,45)!=34
+        || sctl_idle(w,609,0,-1)!= -3 {return 47;}
+    store64(w+528,-1);store64(w+536,0);
+    if sctl_idle(w,700,1,-1)!= -1 || sctl_idle(w,701,0,50)!= -3
+        || sctl_pair(2,3) || sctl_pair(3,3) || sctl_pair(3,2147483648) || !sctl_pair(3,4) {return 48;}
+    return 0;
+}
+fn sctl_test_stream(v) {
+    let buf=v+40+32776;let dest=v+40;
+    cr_fill(dest,42,16);
+    sctl_header(buf,7,5);cr_copy(buf+8,"a\0bcd",5);
+    store64(v+8,0);store64(v+16,5);
+    if sctl_stream_take(v,dest,2,v+24)!=2 || load64(v+24)!=1 || load64(v+8)!=2
+        || load64(v+16)!=3 || !crypto_equal(dest,"a\0",2) || load8(dest+2)!=42 {return 49;}
+    if sctl_stream_take(v,dest+2,32768,v+24)!=3 || load64(v+16)
+        || !crypto_equal(dest,"a\0bcd",5) || load8(dest+5)!=42 {return 50;}
     return 0;
 }
 fn sctl_test_state(s) {
@@ -108,6 +171,9 @@ fn main() {
     let w=cr_alloc(st_size());if !w {return 32;}
     let r=sctl_test_endpoint(w);
     if !r {r=sctl_test_frames(w);}
+    if !r {r=sctl_test_requests(w);}
+    if !r {r=sctl_test_idle(w);}
+    if !r {r=sctl_test_stream(w);}
     crypto_wipe(w,st_size());
     if !r {r=sctl_test_state(w);}
     cr_free(w,st_size());return r;

@@ -1,6 +1,10 @@
 import "wire.flex";
 import "packet.flex";
 import "kex.flex";
+import "hybrid.flex";
+import "compress.flex";
+import "hostkey.flex";
+import "identity.flex";
 import "transport.flex";
 import "auth.flex";
 import "channel.flex";
@@ -15,6 +19,7 @@ import "config.flex";
 import "control.flex";
 import "enroll.flex";
 import "jump.flex";
+import "route.flex";
 import "mfa.flex";
 import "multiplex.flex";
 import "sandbox.flex";

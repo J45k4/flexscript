@@ -12,18 +12,22 @@ for x86-64 or use the [ARM64 cross-builder](arm64.md). The static binaries
 run without libc, OpenSSL, libssh or an SSH executable. Optional agent
 login contacts a local agent you select.
 
-**Compatibility.** Both peers need `curve25519-sha256`, an
-`ssh-ed25519` host key, a common [authenticated cipher](ciphers.md)
-and `none` compression. Each direction independently negotiates OpenSSH
-ChaCha20-Poly1305, AES-256-GCM or AES-128-GCM. ChaCha requires strict
-key exchange. Hybrid post-quantum exchange, certificates, compression
-and RSA host keys are outside this profile.
+**Compatibility.** The default [key exchange](hybrid.md) prefers
+`mlkem768x25519-sha256` and also offers `curve25519-sha256`. Each
+direction negotiates an [authenticated cipher](ciphers.md) independently.
+ChaCha20-Poly1305 requires strict key exchange. AES-256-GCM and AES-128-GCM
+are also available. The client leaves [delayed compression](compress.md)
+off unless requested.
 
-The client supports Ed25519 keys, [local agents](agent.md),
+The client supports Ed25519, ECDSA P-256 and RSA SHA-2, including
+[OpenSSH host certificates](hostkey.md), [user certificates](identity.md),
+[local agents](agent.md),
 [passwords and keyboard-interactive MFA](mfa.md) and [FIDO security
 keys](sk.md). Up to 32 channels can share a client connection. The
 embedded server authorizes one user and Ed25519 key and accepts one
-session channel at a time.
+session channel at a time. Its server host key is Ed25519.
+[Native Git](../git/ssh.md) uses the SSH client for SSH remotes. Its
+static build supports local repositories and SSH without a dynamic loader.
 
 ## Start with flexssh
 
@@ -36,6 +40,7 @@ compiler=${FLEXSCRIPT:-build/stage2}
 mkdir -p build/ssh
 "$compiler" --native-pipeline direct libs/ssh/examples/client.flex -o build/ssh/flexssh
 "$compiler" --native-pipeline direct libs/ssh/examples/echo-server.flex -o build/ssh/echo-server
+"$compiler" --native-pipeline direct tools/flexgit-ssh.flex -o build/ssh/flexgit-ssh
 build/ssh/flexssh --help
 ```
 
@@ -43,8 +48,10 @@ build/ssh/flexssh --help
 build/ssh/flexssh -G work
 build/ssh/flexssh user@host
 build/ssh/flexssh -p 2222 -i ~/.ssh/id_ed25519 user@host uname -a
-build/ssh/flexssh -J gateway work
+build/ssh/flexssh -J edge,gateway work
+build/ssh/flexssh -S none -oKexAlgorithms=mlkem768x25519-sha256 work uname -a
 build/ssh/flexssh --get -r --resume work reports ./reports
+build/ssh/flexgit-ssh ls-remote git@work:team/project.git
 ```
 
 `-G` prints resolved [configuration](config.md) without connecting.
@@ -57,7 +64,7 @@ checked worker](sandbox.md).
 
 ## Run a command
 
-Provision the server's Ed25519 host key through a trusted channel and put
+Provision the server's key or its host CA through a trusted channel and put
 it in the selected [known_hosts file](hosts.md). For a nondefault port,
 use `[host]:port`. Authorize the user's public key on the server. This
 complete program runs a fixed command with the caller's standard streams.
@@ -97,13 +104,18 @@ numeric spans cannot establish whether a native pointer is mapped.
 | `ssh_connect_pinned(host,port,pub,timeout_ms)` | Verify against an independently provisioned raw 32-byte Ed25519 public key. |
 | `ssh_connect(host,port,timeout_ms)` | Complete the signed exchange. Host trust is still pending. |
 | `ssh_client_fd(fd,host,port,timeout_ms)` | Take ownership of a connected stream socket even on failure. Supply the intended peer identity for verification. |
+| `ssh_client_fd_options(fd,host,port,timeout_ms,kex_names,host_names,compress)` | Same ownership. Pass ordered comma-separated lists or 0 for defaults and 0 or 1 for compression. |
+| `ssh_connect_config(c)`, `ssh_client_fd_config(fd,c)` | Use a [resolved configuration](config.md) for a direct or preconnected stream. Both still require host verification. Use [routes](channels.md#jump-hosts) for a configured jump. |
 | `ssh_verify_host(s,path)` or `ssh_verify_key(s,pub)` | Complete the pending trust decision once. A mismatch ends the session. |
 | `ssh_host_fingerprint(s,out,capacity)` | Write the signed key's SHA-256 fingerprint and NUL. Supply 51 bytes or more. Returns 50 or −1. |
 | `ssh_verify_host_interactive(s,path,ask,timeout_ms)` | Verify locally, optionally asking about an unknown host on the controlling terminal. Persist trust before login. |
 | `ssh_cipher_tx(s)`, `ssh_cipher_rx(s)` | Borrow the current directional cipher names after the first exchange. |
-| `ssh_auth_key(s,user,path,pass,pass_n)` | Load a [private key](keys.md). Use `0,0` for a plain key. Encrypted keys use bcrypt and AES-256-CTR. |
+| `ssh_kex(s)`, `ssh_host_algorithm(s)` | Read the current key exchange and the initial signed host algorithm on a live session. |
+| `ssh_compression(s,sending)` | True while compression is active on send (1) or receive (0). Both stay false through login. |
+| `ssh_auth_key(s,user,path,pass,pass_n)` | Load one [Ed25519, P-256 or RSA private key](identity.md). Use `0,0` for a plain key. Encrypted keys use bcrypt and AES-256-CTR. |
 | `ssh_auth_seed(s,user,seed)` | Sign with a raw 32-byte Ed25519 seed. Wipe caller-owned secrets when finished. |
 | `ssh_auth_agent(s,user,socket,pub)` | Request a [local agent signature](agent.md) with one selected raw public key and verify the returned signature locally. |
+| `ssh_auth_config(s,c)`, `ssh_auth_config_agent(s,c,socket)` | Use the resolved account and [ordered file or local agent identities](identity.md). |
 | `ssh_auth_password_tty(s,user)`, `ssh_auth_interactive(s,user)` | Read on the controlling terminal. Opt in separately to a [second factor](mfa.md). |
 | `ssh_auth_sk(s,user,key,dev,pin,pin_n,mfa)` | Sign using a [security key](sk.md). Supply the selected device and identity. |
 | `ssh_authenticated_user(s)` | Borrow the client login name after successful authentication. |
@@ -142,9 +154,10 @@ can delay return.
   listeners and a SOCKS5 proxy on loopback. The [one-shot API](forward.md)
   handles a single connection. Restrict local access and server-side
   destinations. Agent forwarding is unsupported.
-* [Jump hosts and keepalives](channels.md) use the channel API.
-  [Connection sharing](control.md) gives other local processes separate
-  commands on a foreground master's authenticated connection.
+* [Routes and keepalives](channels.md) support up to eight independently
+  authenticated gateways. [Connection sharing](control.md) gives local
+  processes separate commands, shells, PTYs, SFTP and forwarding on one
+  authenticated transport, with optional idle expiry.
 
 ### Raw channels
 
@@ -232,7 +245,8 @@ It checks ELF dependencies, segment permissions and the non-executable
 stack when `readelf` is available and runs the
 [checked source contracts](proofs/README.md). Set `PROOFS=0` to run
 the tests alone. Native checks need Linux socketpairs, loopback and PTYs.
-The runner also builds the launcher and checked worker together. The
+The runner also builds the launcher, checked worker and static Git client.
+Use a compiler built from this checkout for extensions with annotated imports. The
 optional ARM64 checks require QEMU and the tools listed in the [ARM64
 guide](arm64.md). `FIDO_INTEROP=1` runs the [CLI security-key fixture](../../tests/ssh/cli_sk.py)
 with OpenSSH, Python's `cryptography` package and a virtual authenticator.
@@ -242,8 +256,11 @@ the public offer and signature code. It does not exercise a physical device.
 `INTEROP=1` also connects the two native examples with an empty `PATH`
 and tests each side against OpenSSH. Run it as an unprivileged user
 with Python 3, `ssh`, `sshd`, `ssh-keygen`, `ssh-agent` and `ssh-add`
-available. The sandbox tests need Linux seccomp and procfs. These tests
-cover forced cipher negotiation and rekey, independent jump host trust,
+available. With `git` and `git-shell` installed the suite also tests
+[Git operations on disposable repositories](../../tests/git/ssh.py).
+The sandbox tests need Linux seccomp and procfs. These tests
+cover forced key exchange, cipher and compression negotiation across
+rekeys, host and user certificates, independent jump host trust,
 multiple channels, forwarding, shared commands, SFTP resume, terminal
 restoration and authentication. They use temporary identities, private
 configuration, ephemeral ports and loopback. When IPv6 loopback is available, both

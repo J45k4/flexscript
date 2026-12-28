@@ -39,23 +39,99 @@ ensures result==(n==51 && load8(p)==0 && load8(p+1)==0 && load8(p+2)==0 && load8
     && load8(p+15)==0 && load8(p+16)==0 && load8(p+17)==0 && load8(p+18)==32);
 fn shost_prove_blob(p,n) {return shost_ed_blob(p,n);}
 
-// Two disjoint model buffers with fully symbolic contents. Check an
-// arbitrary scan prefix and the exact 32-byte comparison at wire offset 19.
-requires readable_bytes(4096,51) && readable_bytes(8192,32);
-reads bytes(4096,51),bytes(8192,32);
+// Both markers must match byte for byte, including '@' and the suffix.
+requires n>=0 && n<=16384 && readable_bytes(p,n);
+reads bytes(p,n);
 modifies nothing;
+ensures result== -1 || result==1 || result==2;
+ensures (result==1)==(n==8 && load64(p)==0x64656b6f76657240);
+ensures (result==2)==(n==15 && load64(p)==0x75612d7472656340
+    && load64(p+7)==0x797469726f687475);
+fn shost_prove_marker(p,n) {return shost_marker(p,n);}
+
+// Compare every byte, including the algorithm and length. A short or long
+// record cannot equal a key even if all the bytes of a prefix are equal.
+requires readable_bytes(4096,51) && readable_bytes(8192,51);
+reads bytes(4096,51),bytes(8192,51);
+modifies nothing;
+ensures result==(n==51 && (forall i in 0..51: load8(4096+i)==load8(8192+i)));
+fn shost_prove_same(n) {return shost_same(4096,n,8192,51);}
+
+// Unequal extents always reject before reading either key, including for
+// variable-length RSA keys or an ordinary key beside a certificate.
+requires n<=0 || n!=k;
+reads nothing;
+modifies nothing;
+ensures !result;
+fn shost_prove_unequal(record,n,key,k) {return shost_same(record,n,key,k);}
+
+// Model two mixed-algorithm certificates. Only the issuer grants trust.
+// Either issuer or subject can revoke it. Unequal lengths must prevent
+// even reading the larger P-256 key and the certificate itself.
+requires readable_bytes(4096,51) && readable_bytes(8192,51);
+requires writable_bytes(12288,40);
+requires marker>=0 && marker<=2;
+reads bytes(4096,51),bytes(8192,51),bytes(12288,40);
+modifies bytes(12288,40);
+ensures result==1 || result== -1 || result== -2;
+ensures (result==1)==(marker==2 && (forall i in 0..51: load8(4096+i)==load8(8192+i)));
+ensures (result== -2)==(marker==1 && (forall i in 0..51: load8(4096+i)==load8(8192+i)));
+fn shost_prove_ca_record(marker) {
+    shost_bind(12288,7936,512,8192,51,104);
+    return shost_compare(12288,4096,51,0,marker,1);
+}
+
+requires readable_bytes(4096,51) && readable_bytes(12328,51);
+requires writable_bytes(12288,40);
+requires marker>=0 && marker<=2;
+reads bytes(4096,51),bytes(12288,91);
+modifies bytes(12288,40);
+ensures result== -1 || result== -2;
+ensures (result== -2)==(marker==1 && (forall i in 0..51: load8(4096+i)==load8(12328+i)));
+fn shost_prove_subject_record(marker) {
+    shost_bind(12288,7936,512,8192,104,51);
+    return shost_compare(12288,4096,51,0,marker,1);
+}
+
+requires n<1 || n>1048576 || bn<1 || bn>32768;
+reads nothing;
+modifies nothing;
+ensures !result;
+fn shost_prove_bad_extent(data,n,host,port,blob,bn) {
+    return ssh_known_blob_check(data,n,host,port,blob,bn);
+}
+
+// Every invalid parser state fails closed. A match can leave the host
+// unknown only if the pattern did not cover it. Neither a CA nor an
+// ordinary key can be substituted for the other.
 ensures result>=-3 && result<=1;
-ensures (result==-3)==(prior< -2 || prior>1 || kind<0 || kind>1 || matched<0 ||
-    matched>1 || marker<0 || marker>2);
-ensures result==-3 || ((result==0)==(prior==0 && matched==0));
+ensures (result==-3)==(prior< -2 || prior>1 || marker<0 || marker>2 ||
+    matched<0 || matched>1 || cert<0 || cert>1 || exact<0 || exact>1 ||
+    issuer<0 || issuer>1 || subject<0 || subject>1);
+ensures result==-3 || ((result==0)==(prior==0 && !matched));
 ensures result==-3 || ((result==-2)==(prior==-2 ||
-    (marker==1 && kind==1 && matched==1 && (forall i in 0..32: load8(4115+i)==load8(8192+i)))));
-ensures result<=-2 || ((result==1)==(prior==1 || (marker==0 && matched==1 && kind==1 &&
-    (forall i in 0..32: load8(4115+i)==load8(8192+i)))));
-fn shost_prove_decision(prior,marker,matched,kind) {
-    let same=crypto_equal(4115,8192,32);
-    assert same==(forall j in 0..32: load8(4115+j)==load8(8192+j));
-    return shost_decide(prior,marker,matched,kind,4096,8192);
+    (marker==1 && matched && (exact || (cert && (issuer || subject))))));
+ensures result<=-2 || ((result==1)==(prior==1 ||
+    (matched && ((!cert && marker==0 && exact) || (cert && marker==2 && issuer)))));
+fn shost_prove_decision(prior,marker,matched,cert,exact,issuer,subject) {
+    return shost_decide(prior,marker,matched,cert,exact,issuer,subject);
+}
+
+// Revoke an exact certificate, the authority or the subject key before
+// or after an otherwise matching authority. Only exclusion can spare it.
+requires first==0 || first==1;
+requires matched==0 || matched==1;
+requires cert==0 || cert==1;
+requires ca==0 || ca==1;
+requires subject==0 || subject==1;
+ensures result== -2 || result==1;
+ensures (result== -2)==(matched && (cert || ca || subject));
+fn shost_prove_cert_revocation(first,matched,cert,ca,subject) {
+    let state=0;
+    if first {state=shost_decide(state,1,matched,1,cert,ca,subject);}
+    state=shost_decide(state,2,1,1,0,1,0);
+    if !first {state=shost_decide(state,1,matched,1,cert,ca,subject);}
+    return state;
 }
 
 // On rejection the single-key loader's publication step leaves every

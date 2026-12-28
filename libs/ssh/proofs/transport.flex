@@ -14,7 +14,7 @@ fn st_prove_due(d,limit) {return st_due(d,limit);}
 
 // Each traffic state and both pending choices are disjoint from the
 // application send buffer, retained signature and multi-channel table.
-ensures result==598016;
+ensures result==633856;
 fn st_prove_layout() {
     let s=4096;let end=s+st_size();
     let tx=st_tx(s);let rx=st_rx(s);
@@ -23,7 +23,11 @@ fn st_prove_layout() {
     let channels=sc_table(s);let count=sc_limit();
     assert data+65536<=tx && tx+128<=rx && rx+128<=first;
     assert first+8<=second && second+8<=signature && signature+64<=channels;
-    assert channels+count*8<=end;
+    assert channels+count*8<=s+595200;
+    let kex=st_kex_list(s);let names=st_host_list(s);let blob=st_host_blob(s);
+    let sig=st_signature_blob(s);let bn=st_host_max();let sn=st_signature_max();
+    assert s+598016<=kex && kex+128<=names;
+    assert names+512<=blob && blob+bn<=sig && sig+sn<=end;
     return end-s;
 }
 

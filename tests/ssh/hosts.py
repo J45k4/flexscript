@@ -15,24 +15,38 @@ ROOT = Path(__file__).resolve().parents[2]
 ED = b"ssh-ed25519"
 
 
+def keygen(tmp, *args):
+    subprocess.run(["ssh-keygen", "-q", *args], cwd=tmp, timeout=30, check=True,
+                   stdin=subprocess.DEVNULL, capture_output=True,
+                   env={"PATH": os.defpath, "HOME": str(tmp), "LC_ALL": "C",
+                        "SSH_ASKPASS_REQUIRE": "never"})
+
+
+def host_key(tmp, name, kind):
+    bits = {"ed25519": [], "ecdsa": ["-b", "256"], "rsa": ["-b", "2048"]}[kind]
+    keygen(tmp, "-t", kind, *bits, "-f", name, "-C", "disposable", "-N", "")
+    return (tmp / (name + ".pub")).read_bytes()
+
+
+def host_certificate(tmp, kind, issuer, *, principals="other.test,edge.test,2001:db8::1",
+                     validity="-1h:+1h", host=True, extra=()):
+    args = ["-s", "ca-" + issuer, "-I", "isolated", "-V", validity, "-z", "421"]
+    if host:
+        args += ["-h"]
+    if principals:
+        args += ["-n", principals]
+    keygen(tmp, *args, *extra, kind + ".pub")
+    return (tmp / (kind + "-cert.pub")).read_bytes()
+
+
 def openssh(tmp):
-    env = {"HOME": str(tmp), "PATH": os.defpath, "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"}
-
-    def keygen(*args):
-        subprocess.run(["ssh-keygen", "-q", *args], env=env, cwd=tmp, check=True,
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-
-    def new_key(name, kind):
-        keygen("-t", kind, "-C", "test fixture", "-N", "", "-f", name)
-        return (tmp / (name + ".pub")).read_bytes()
-
-    key = new_key("host", "ed25519")
-    other = new_key("other", "ed25519")
-    ecdsa = new_key("ca", "ecdsa")
+    key = host_key(tmp, "host", "ed25519")
+    other = host_key(tmp, "other", "ed25519")
+    ecdsa = host_key(tmp, "ca", "ecdsa")
     known = tmp / "generated"
     known.write_bytes(b"example.test " + key + b"[example.test]:2323 " + key +
                       b"[2001:db8::1]:65535 " + key)
-    keygen("-H", "-f", known)
+    keygen(tmp, "-H", "-f", known)
     if not all(line.startswith(b"|1|") for line in known.read_bytes().splitlines()):
         raise AssertionError("OpenSSH did not hash the fixture")
     return key, other, ecdsa, known

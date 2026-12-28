@@ -42,6 +42,7 @@ include these checks and run both native pipelines, use
 | [AES and GCM](aes.flex) | Packed field multiply and square, affine step, ShiftRows, MixColumns, individual GHASH steps, length and counter rules, IV construction, full-block XOR and separation checks |
 | [GHASH product](ghash-product.flex) | Bit ordering, the polynomial reduction of any 256-bit product against an independent single-bit recurrence and the store frame |
 | [X25519 and Ed25519](curve25519.flex) | Swap and clamp, bit indexing, unpacking, all-zero detection, selected carry and scalar steps, canonical y and S checks, order encoding |
+| [ML-KEM-768](mlkem.flex) | Selected modular arithmetic, coefficient packing and decoding, noise and transform indices, rejection accumulation, 32-byte secret selection and separation of the caller's buffers |
 | [P-256](p256.flex) | Digit carries and borrows, selected reduction steps, modulus setup, integer encoding, scalar windows, masked selection and first-valid candidate rule |
 | [X.509](x509.flex) | DER lengths and integer syntax, ECDSA scalar syntax, algorithm allowlist, time window, name folding, usage and selected constraints. See [specific bounds](../x509.md#reproduce-the-checks). |
 | [TLS 1.3](tls13.flex) | Handshake dispatch, record header and size bounds, message length serialization, partial takes, record nonce construction, sequence and sending policy, key update threshold and output-drain bookkeeping |

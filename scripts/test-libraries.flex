@@ -63,6 +63,9 @@ fn suite(compiler) {
     // Load the complete SSH package without a socket or credentials.
     h_save(source,"import \"ssh\"; fn main(){return ssh_authenticated(0) || ssh_verify_key(0,0);}");
     tl_compile(sdk,source,t_binary,0);
+    // Resolve the static Git profile and its transform SDK from the bundle.
+    h_save(source,"import \"git\"; extend \"git/no-http.flex\"; fn main(){let refs=g_vec_new(32);let rc=git_ls_remote(\"https://127.0.0.1:1/repo\",refs,0);g_vec_free(refs);return rc!=-1 || !g_streq(g_get_err(),\"HTTP(S) remotes require the full flexgit build\");}");
+    tl_compile(sdk,source,t_binary,0);h_elf(t_binary,1);
     h_compile(sdk,h_join(share,"libs/ssh/examples/client.flex"),t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
     h_compile(sdk,h_join(share,"libs/ssh/examples/echo-server.flex"),t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
     // Cross-build from the installed tree, without using checkout imports.

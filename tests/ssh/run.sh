@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Native programs use temporary files, Unix socketpairs and loopback only.
-# INTEROP=1 also exercises the system's OpenSSH tools as independent peers.
+# INTEROP=1 uses OpenSSH and, when available, stock Git as independent peers.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 compiler=${FLEXSCRIPT:-${FLEX_COMPILER:-build/orbit/flexscript}}
@@ -41,11 +41,30 @@ for pipeline in ir direct; do
     compile libs/ssh/examples/worker.flex flexssh-worker --native-safety checked \
         --native-allow socket:3 --native-allow socket:4 --native-allow clock --native-allow random
     printf 'Passed %s native SSH tests and built four static examples (%s)\n' "$count" "$pipeline"
+    compile tests/git/ssh.flex git-ssh
+    PATH='' "$tmp/git-ssh"
+    compile tools/flexgit-ssh.flex "flexgit-ssh-$pipeline"
+    # A web remote must stay a web remote. In the static profile it
+    # cannot try the network or fall through to a local repository.
+    for scheme in http https; do
+        rc=0
+        (cd "$tmp" && PATH='' "./flexgit-ssh-$pipeline" ls-remote "$scheme://127.0.0.1:1/repo") \
+            > "$tmp/web.out" 2> "$tmp/web.err" || rc=$?
+        [[ $rc == 128 && ! -s "$tmp/web.out" ]]
+        grep -Fq 'HTTP(S) remotes require the full flexgit build' "$tmp/web.err"
+    done
+    printf 'Passed Git SSH codec and static client checks (%s)\n' "$pipeline"
 done
 if [[ ${INTEROP:-0} == 1 ]]; then
-    for check in transcript keys hosts enroll config agent net ciphers mfa sk multiplex tunnels control sftp interop sandbox cli; do
+    for check in transcript compress algorithms keys hostkey hosts host-trust enroll config agent identity \
+            net ciphers mfa sk multiplex tunnels control sftp interop sandbox cli routes; do
         python3 "tests/ssh/$check.py" "$compiler"
     done
+    if command -v git >/dev/null && command -v git-shell >/dev/null; then
+        python3 tests/git/ssh.py --binary "$tmp/flexgit-ssh-ir" "$tmp/flexgit-ssh-direct"
+    else
+        echo 'Skipping Git peer comparison (requires git and git-shell)'
+    fi
 fi
 if [[ ${ARM64_INTEROP:-0} == 1 ]]; then
     python3 tests/ssh/arm64-interop.py "$compiler"
@@ -65,5 +84,7 @@ if [[ ${PROOFS:-1} == 1 ]]; then
     "$compiler" verify libs/ssh/proofs/all.flex --no-trusted --defer-memory-aliases \
         --circuit-gates=524287 --circuit-words=131072
     "$compiler" verify tests/ssh/arm64-proof.flex --no-trusted --defer-memory-aliases \
+        --circuit-gates=524287 --circuit-words=131072
+    "$compiler" verify libs/git/proofs/ssh.flex --no-trusted --defer-memory-aliases \
         --circuit-gates=524287 --circuit-words=131072
 fi

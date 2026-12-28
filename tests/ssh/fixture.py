@@ -35,7 +35,8 @@ class Fixture:
         trust(self.known, self.address, self.port, self.host.with_suffix(".pub"))
 
     @contextmanager
-    def server(self, forward_port=None, limit="1G", force=None, *, allow_remote=False):
+    def server(self, forward_port=None, limit="1G", force=None, *, allow_remote=False,
+               host_certificate=None, options=()):
         # Never use a distribution wrapper that might start a system service.
         sshd = next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd")
                      if os.access(p, os.X_OK)), None)
@@ -55,6 +56,8 @@ class Fixture:
 Port {self.port}
 PidFile none
 HostKey "{self.host}"
+{f'HostCertificate "{host_certificate}"' if host_certificate else ""}
+{os.linesep.join(options)}
 AuthorizedKeysFile "{self.client}.pub"
 AllowUsers {self.user}
 UsePAM no

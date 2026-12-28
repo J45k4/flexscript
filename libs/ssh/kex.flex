@@ -1,22 +1,30 @@
 // SSH-2 transport negotiation, RFC 4253 and RFC 8731. Each direction
 // selects its own AEAD according to the client's preference order.
-import "stream.flex";
-import "../crypto/curve25519.flex";
+import "hybrid.flex";
+import "algorithms.flex";
 
-fn kx_names(server,initial) {
-    if !initial {return "curve25519-sha256";}
-    if server {return "curve25519-sha256,kex-strict-s-v00@openssh.com";}
-    return "curve25519-sha256,kex-strict-c-v00@openssh.com";
+fn kx_put_names(c,list,server,initial) {
+    if !initial {return sw_text(c,list);}
+    let suffix=",kex-strict-c-v00@openssh.com";
+    if server {suffix=",kex-strict-s-v00@openssh.com";}
+    let n=sw_len(list);let m=sw_len(suffix);
+    return sw_word(c,n+m) && sw_bytes(c,list,n) && sw_bytes(c,suffix,m);
+}
+fn kx_compressions(s) {
+    if load64(s+304) {return "zlib@openssh.com,none";}
+    if st_server(s) {return "none,zlib@openssh.com";}
+    return "none";
 }
 fn kx_ciphers() {return "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com";}
-fn kx_propose(c,p,server,initial) {
+fn kx_propose(s,c,p,server,initial) {
     sw_begin(c,p,1024);sw_byte(c,20);
     let cookie=sw_take(c,16);
     if !cookie || !crypto_random(cookie,16) {return 0;}
-    sw_text(c,kx_names(server,initial));sw_text(c,"ssh-ed25519");
+    kx_put_names(c,kx_local_kex(s),server,initial);
+    if server {sw_text(c,"ssh-ed25519");}else {sw_text(c,kx_local_host(s));}
     sw_text(c,kx_ciphers());sw_text(c,kx_ciphers());
     sw_text(c,"hmac-sha2-256");sw_text(c,"hmac-sha2-256");
-    sw_text(c,"none");sw_text(c,"none");sw_text(c,"");sw_text(c,"");
+    sw_text(c,kx_compressions(s));sw_text(c,kx_compressions(s));sw_text(c,"");sw_text(c,"");
     sw_byte(c,0);sw_word(c,0);
     return sw_size(c);
 }
@@ -32,46 +40,23 @@ fn kx_cipher_id(p,n) {
     if n==22 && crypto_equal(p,sp_cipher_name(1),22) {return 1;}
     return 0;
 }
-// One RFC 4251 algorithm name, up to 64 printable US-ASCII bytes.
-// A comma terminates the current name and belongs to neither entry.
-requires n>=0 && n<=262144 && readable_bytes(p,n);
-reads bytes(p,n);
-modifies nothing;
-ensures result== -1 || (result>=1 && result<=64 && result<=n);
-ensures result<0 || result==n || load8(p+result)==44;
-fn kx_name_size(p,n) {
-    let i=0;
-    invariant i>=0 && i<=n && i<=64;
-    decreases n-i;
-    while i<n {
-        let c=load8(p+i);
-        if c==44 && i {return i;}
-        if c==44 || c<33 || c>126 || i==64 {return -1;}
-        i=i+1;
-    }
-    if !i {return -1;}
-    return i;
+fn kx_find(p,n,name) {
+    let pos=kx_remote(p,n,name);
+    if pos<=0 {return pos;}
+    return 1+(pos==1);
 }
-// Validate the full name-list, including any suffix after a match. With
-// name=0 select a cipher, otherwise distinguish first and later matches.
-fn kx_list(p,n,name,server) {
-    if n<1 || n>262144 || !cr_span(p,n) {return -1;}
+fn kx_cipher(c,server) {
+    let p=sw_field(c);let n=sw_length(c);
+    if !p || n<1 || n>262144 {return -1;}
     let at=0;let found=0;
     while at<n {
         let size=kx_name_size(p+at,n-at);
         if size<1 {return -1;}
-        if !name {found=kx_prefer(server,found,kx_cipher_id(p+at,size));}
-        else if !found && sw_eq(p+at,size,name) {found=1+(at==0);}
-        at=at+size;
-        if at==n {return found;}
-        at=at+1;
+        found=kx_prefer(server,found,kx_cipher_id(p+at,size));
+        at=at+size+1;
     }
-    return -1;
-}
-fn kx_find(p,n,name) {return kx_list(p,n,name,0);}
-fn kx_cipher(c,server) {
-    let list=sw_field(c);
-    return kx_list(list,sw_length(c),0,server);
+    if at!=n+1 {return -1;}
+    return found;
 }
 fn kx_choice(c,name) {
     let list=sw_field(c);
@@ -88,15 +73,20 @@ fn kx_negotiate(s,c,p,n) {
     sw_begin(c,p,n);
     if sw_get8(c)!=20 || !sw_take(c,16) {return 0;}
     let alg=sw_field(c);let size=sw_length(c);
-    let kex=kx_find(alg,size,"curve25519-sha256");
-    let host=kx_choice(c,"ssh-ed25519");
+    let kex=kx_select(1,kx_local_kex(s),alg,size,st_server(s));
+    let host_names=sw_field(c);
+    let host=kx_select(2,kx_local_host(s),host_names,sw_length(c),st_server(s));
     let c2s=kx_cipher(c,st_server(s));
     let s2c=kx_cipher(c,st_server(s));
     if kex<=0 || host<=0 || c2s<=0 || s2c<=0 {return 0;}
     // All offered ciphers provide authentication. Both MAC fields must
     // still parse as name-lists.
     if !kx_optional_list(c) || !kx_optional_list(c) {return 0;}
-    if kx_choice(c,"none")<=0 || kx_choice(c,"none")<=0 {return 0;}
+    let names=sw_field(c);
+    let zc=kx_select(3,kx_compressions(s),names,sw_length(c),st_server(s));
+    names=sw_field(c);
+    let zs=kx_select(3,kx_compressions(s),names,sw_length(c),st_server(s));
+    if !zc || !zs {return 0;}
     if !kx_optional_list(c) || !kx_optional_list(c) {return 0;}
     let guess=sw_get8(c);
     if sw_get32(c) || sw_left(c)!=0 {return 0;}
@@ -111,8 +101,10 @@ fn kx_negotiate(s,c,p,n) {
     // the initial exchange onward and never silently choose another cipher.
     if !sp_allowed(c2s,strict) || !sp_allowed(s2c,strict) {return 0;}
     store64(s+48,strict);
+    store64(s+312,(zc>>2)==2);store64(s+320,(zs>>2)==2);
+    store64(s+280,host>>2);store64(s+288,kex>>2);
     store64(st_pending(s,0),c2s);store64(st_pending(s,1),s2c);
-    if kx_discard(guess,kex,host) {return 2;}
+    if kx_discard(guess,kex&3,host&3) {return 2;}
     return 1;
 }
 
@@ -159,25 +151,30 @@ fn kx_hash_field(ctx,p,n,tmp) {
 // Workspace layout: cursor, ephemeral scalar, Q_C, Q_S, shared secret,
 // mpint, exchange hash, lengths, signature, encoded K_S, A/B/C/D,
 // streaming SHA-256, KDF scratch, reply, local and remote KEXINIT.
-fn kx_hash(s,w) {
-    let c=w;let hash=w+512;let tmp=w+1536;
+fn kx_transcript(s,w,blob,bn) {
+    let hash=w+512;let tmp=w+1536;let hybrid=load64(s+288)==2;
     let vc=st_version();let nc=sw_len(vc);let vs=s+384;let ns=load64(s+104);
     let ic=w+2048;let icn=load64(w+240);let is=w+3072;let isn=load64(w+248);
     if st_server(s) {
         vs=vc;ns=nc;vc=s+384;nc=load64(s+104);
         is=ic;isn=icn;ic=w+3072;icn=load64(w+248);
     }
-    let kn=kx_mpint(w+160,w+128);
+    let kn=0;
+    if hybrid {kn=kx_hybrid_secret(w+160,w+128);}
+    else {kn=kx_mpint(w+160,w+128);}
     if !kn {return 0;}
     store64(w+232,kn);
-    sw_begin(c,w+320,64);
-    if !sw_ed_put(c,st_pub(s),32) {return 0;}
     return crypto_sha256_init(hash)
         && kx_hash_field(hash,vc,nc,tmp) && kx_hash_field(hash,vs,ns,tmp)
         && kx_hash_field(hash,ic,icn,tmp) && kx_hash_field(hash,is,isn,tmp)
-        && crypto_sha256_update(hash,w+320,sw_size(c))
-        && kx_hash_field(hash,w+64,32,tmp) && kx_hash_field(hash,w+96,32,tmp)
+        && kx_hash_field(hash,blob,bn,tmp)
+        && kx_hash_field(hash,kx_qc(w,hybrid),kx_qc_size(hybrid),tmp)
+        && kx_hash_field(hash,kx_qs(w,hybrid),kx_qs_size(hybrid),tmp)
         && crypto_sha256_update(hash,w+160,kn) && crypto_sha256_final(hash,w+200);
+}
+fn kx_hash(s,w) {
+    let c=sw_begin(w,w+320,64);
+    return sw_ed_put(c,st_pub(s),32) && kx_transcript(s,w,w+324,51);
 }
 // The first host key and the initial exchange hash remain bound to the
 // connection across every rekey. A failed exchange terminates the stream.
@@ -231,7 +228,8 @@ fn kx_install(s,w,sending) {
     let direction=kx_direction(st_server(s),sending);
     let d=st_tx(s);if !sending {d=st_rx(s);}
     return sp_install_cipher(d,kx_key(w,direction),w+384+direction*32,
-        load64(s+48),load64(st_pending(s,direction)));
+        load64(s+48),load64(st_pending(s,direction)))
+        && st_zip_install(s,sending,load64(s+312+8*direction));
 }
 fn kx_skip(type) {return type==2 || type==3 || type==4;}
 fn kx_allow_extra(epoch,strict,type,count) {
@@ -246,33 +244,53 @@ fn kx_expect(s,type) {
     }
     return n;
 }
+// A rekey must be signed by the very same public key or certificate.
+// The proof retained for the session ID is always from the first exchange.
+fn kx_host_sizes(id,bn,sn) {
+    if id==1 {return bn==51 && sn==83;}
+    return id>=2 && id<=8 && bn>=1 && bn<=st_host_max() && sn>=1 && sn<=st_signature_max();
+}
+fn kx_retain(s,id,blob,bn,sig,sn,verified) {
+    if verified!=1 || !kx_host_sizes(id,bn,sn) {return 0;}
+    if load64(s+40) {
+        if st_host_len(s)!=bn {return 0;}
+        return shk_equal_blob(st_host_blob(s),blob,bn);
+    }
+    // Preserve the original raw-key API for ordinary Ed25519 keys only.
+    if id==1 && (!kx_accept_host(s,blob+19) || !kx_record_signature(s,sig+19,1)) {return 0;}
+    cr_copy(st_host_blob(s),blob,bn);cr_copy(st_signature_blob(s),sig,sn);
+    store64(s+256,id);store64(s+264,bn);store64(s+272,sn);
+    return 1;
+}
 fn kx_client(s,w) {
-    let c=sw_begin(w,w+1664,384);
-    if !crypto_x25519_public(w+32,w+64) || !sw_byte(c,30) || !sw_string(c,w+64,32)
-        || !st_send(s,w+1664,sw_size(c)) {return 0;}
+    let hybrid=load64(s+288)==2;
+    let c=sw_begin(w,kx_packet(w),1536);
+    if !kx_public(w,hybrid) || !sw_byte(c,30)
+        || !sw_string(c,kx_qc(w,hybrid),kx_qc_size(hybrid))
+        || !st_send(s,kx_packet(w),sw_size(c)) {return 0;}
     let n=kx_expect(s,31);if !n {return 0;}
     sw_begin(c,st_in(s)+1,n-1);
-    let host=sw_ed_get(c,32);
+    let blob=sw_field(c);let bn=sw_length(c);
     let qs=sw_field(c);
-    if !host || !qs || sw_length(c)!=32 {return 0;}
-    let sig=sw_ed_get(c,64);
-    if !sig || sw_left(c)!=0 {return 0;}
-    if !kx_accept_host(s,host) {return 0;}
-    cr_copy(w+96,qs,32);cr_copy(w+256,sig,64);
-    return crypto_x25519(w+32,w+96,w+128) && kx_hash(s,w)
-        && kx_record_signature(s,w+256,crypto_ed25519_verify(st_pub(s),w+200,32,w+256));
+    if !blob || !qs || !kx_share_size(0,hybrid,sw_length(c)) {return 0;}
+    let sig=sw_field(c);let sn=sw_length(c);let id=load64(s+280);
+    if !sig || sw_left(c)!=0 || !kx_host_sizes(id,bn,sn) {return 0;}
+    cr_copy(kx_qs(w,hybrid),qs,kx_qs_size(hybrid));
+    if !kx_decaps(w,hybrid) || !kx_transcript(s,w,blob,bn) {return 0;}
+    return kx_retain(s,id,blob,bn,sig,sn,shk_verify(id,blob,bn,sig,sn,w+200,32));
 }
 fn kx_server(s,w) {
     let n=kx_expect(s,30);if !n {return 0;}
     let c=sw_begin(w,st_in(s)+1,n-1);
-    let qc=sw_field(c);
-    if !qc || sw_length(c)!=32 || sw_left(c)!=0 {return 0;}
-    cr_copy(w+64,qc,32);
-    if !crypto_x25519_public(w+32,w+96) || !crypto_x25519(w+32,w+64,w+128)
-        || !kx_hash(s,w) || !crypto_ed25519_sign(st_seed(s),w+200,32,w+256) {return 0;}
-    sw_begin(c,w+1664,384);
-    return sw_byte(c,31) && sw_ed_put(c,st_pub(s),32) && sw_string(c,w+96,32)
-        && sw_ed_put(c,w+256,64) && st_send(s,w+1664,sw_size(c));
+    let qc=sw_field(c);let hybrid=load64(s+288)==2;
+    if !qc || !kx_share_size(1,hybrid,sw_length(c)) || sw_left(c)!=0 {return 0;}
+    cr_copy(kx_qc(w,hybrid),qc,kx_qc_size(hybrid));
+    if !kx_encaps(w,hybrid) || !kx_hash(s,w)
+        || !crypto_ed25519_sign(st_seed(s),w+200,32,w+256) {return 0;}
+    sw_begin(c,kx_packet(w),1536);
+    return sw_byte(c,31) && sw_ed_put(c,st_pub(s),32)
+        && sw_string(c,kx_qs(w,hybrid),kx_qs_size(hybrid))
+        && sw_ed_put(c,w+256,64) && st_send(s,kx_packet(w),sw_size(c));
 }
 fn kx_peer_init(s) {
     let count=0;
@@ -297,12 +315,13 @@ fn kx_finish(s,w) {
     store8(w+1664,21);
     if !st_send(s,w+1664,1) || !kx_install(s,w,1) {return 0;}
     if kx_expect(s,21)!=1 || !kx_install(s,w,0) {return 0;}
+    store64(s+296,load64(s+288));
     store64(s+40,ssh_epoch(s)+1);store64(s+72,sn_now());
     return load64(s+72)>=0;
 }
 fn kx_exchange(s,w,peer_n) {
     let server=st_server(s);
-    let local_n=kx_propose(w,w+2048,server,!ssh_epoch(s));
+    let local_n=kx_propose(s,w,w+2048,server,!ssh_epoch(s));
     if local_n<=0 || !st_send(s,w+2048,local_n) {return 0;}
     if !peer_n {peer_n=kx_peer_init(s);}
     if peer_n<1 || peer_n>262144 {return 0;}
@@ -319,9 +338,9 @@ fn kx_run(s,peer_n) {
     if !st_live(s) {return 0;}
     let deadline=load64(s+56);
     store64(s+56,st_deadline(s));
-    let w=cr_alloc(265216);
+    let w=cr_alloc(kx_work_size());
     let ok=w && crypto_sha256_size()<=1024 && kx_exchange(s,w,peer_n);
-    cr_free(w,265216);store64(s+56,deadline);
+    cr_free(w,kx_work_size());store64(s+56,deadline);
     if !ok {return st_fail(s,"SSH key exchange failed");}
     return 1;
 }

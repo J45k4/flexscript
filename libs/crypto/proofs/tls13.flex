@@ -26,11 +26,17 @@ ensures result<0 || !encrypted || result-5-16-1==n;
 ensures result<0 || encrypted || result-5==n;
 fn ct13_prove_size(n,encrypted) {return ct13_record_size(n,encrypted);}
 
-requires remaining>=0 && available>=0;
-ensures result>=0 && result<=remaining && result<=available;
-ensures result==remaining || result==available;
-ensures result!=0 || remaining==0 || available==0;
+// Split the two exhaustive minimum cases so the verifier can check the
+// selected length and zero-progress condition within the normal work limit.
+requires remaining>=0 && available>=0 && remaining<available;
+ensures result==remaining && result>=0 && result<available;
+ensures (result==0)==(remaining==0);
 fn ct13_prove_take(remaining,available) {return ct13_take(remaining,available);}
+
+requires remaining>=0 && available>=0 && remaining>=available;
+ensures result==available && result>=0 && result<=remaining;
+ensures (result==0)==(available==0);
+fn ct13_prove_take_available(remaining,available) {return ct13_take(remaining,available);}
 
 ensures !result || (seq+1>seq && seq+1<=16777216);
 ensures result || seq<0 || seq>=16777216;

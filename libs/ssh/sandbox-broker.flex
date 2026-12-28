@@ -1,16 +1,20 @@
 // Trusted half of the session. Authenticate the proof before opening a key
 // or reading a passphrase. There is no signing operation in the tty loop.
 import "sandbox-launch.flex";
+import "sandbox-local.flex";
+import "config.flex";
 
-fn sb_bind(sid,hash,matched,verified) {
-    if matched!=1 || verified!=1 {return 0;}
+fn sb_bind(q,sid,hash,matched,verified) {
+    if !sb_review(q,matched,verified) {return 0;}
     cr_copy(sid,hash,32);return 1;
 }
-fn sb_validate(known,host,port,p,n,sid) {
-    if n!=129 || load8(p)!=sb_proof() {return 0;}
-    let matched=ssh_known_hosts_check(known+8,load64(known),host,port,p+1);
-    let verified=matched && crypto_ed25519_verify(p+1,p+33,32,p+65);
-    return sb_bind(sid,p+33,matched,verified);
+fn sb_validate(known,host,port,keys,h,n,p,m,sid) {
+    if !sb_header_ok(h,n) || !sb_blob_frame(p,m,cr_load32le(h+2),sb_host()) {return 0;}
+    let id=load8(h+1);
+    if keys && kx_remote(keys,sw_len(keys),shk_name(id))<=0 {return 0;}
+    let matched=ssh_known_blob_check(known+8,load64(known),host,port,p+1,m-1);
+    let verified=matched==1 && shk_verify(id,p+1,m-1,h+38,n-38,h+6,32);
+    return sb_bind(sb_flow(p),sid,h+6,matched,verified);
 }
 fn sb_passphrase(out,clock) {
     // The passphrase has its own inherited input, never a prompt on the
@@ -96,7 +100,12 @@ fn sb_output(fd,q) {
     if n<0 {return -2;}
     if !n {return -1;}
     let tag=load8(p);
-    if tag==sb_exit() {return load8(p+1);}
+    // Echo the status after the last input record. A worker that closes a
+    // seqpacket socket with unread input can reset even a queued status.
+    if tag==sb_exit() {
+        if !sb_exchange(fd,p,2) {return -2;}
+        return load8(p+1);
+    }
     if !sb_stage(q,tag,n) {return -2;}
     return -1;
 }
@@ -138,8 +147,7 @@ fn sb_bridge(fd,p,sig,size) {
                 status=sb_output(fd,dst);
                 if status< -1 {return -1;}
             }
-            // A worker that already queued the last output and status may
-            // close before our pending input arrives. Drain those records.
+            // Stop producing input on hangup. A missing status still fails.
             if active&24 {stopped=1;}
             if status<0 && !stopped {
                 if writing && (active&4) {
@@ -180,53 +188,101 @@ fn sb_action(fd,p,shell,text) {
     let n=sw_len(text);let size=0;let ok=0;
     if shell {
         size=sht_size(p+1);cr_store32le(p+1,size);cr_copy(p+5,text,n);
-        ok=sb_send(fd,p,sb_shell(),5+n);
+        ok=sb_post(fd,p,sb_shell(),5+n);
     }else {
-        cr_copy(p+1,text,n);ok=sb_send(fd,p,sb_exec(),1+n);
+        cr_copy(p+1,text,n);ok=sb_post(fd,p,sb_exec(),1+n);
     }
-    if !ok || !sb_expect(fd,p,sb_opened()) {return -1;}
+    if !ok || !sb_accept(fd,p) {return -1;}
     return sb_terminal(fd,size);
 }
-fn sb_session(fd,host,port,known,user,path,protected,shell,text,p) {
-    if !sb_expect(fd,p,sb_hello()) {return -1;}
-    let name=p+32776;let sid=name+256;
+fn sb_timeout(c) {
+    if c {return ssh_config_timeout(c);}
+    return 15000;
+}
+fn sb_destination(p,name,n,port,c) {
+    let interval=0;let count=3;let compress=0;let kex=0;let keys=0;
+    if c {
+        interval=ssh_config_interval(c);count=ssh_config_count(c);
+        compress=ssh_config_compression(c);kex=ssh_config_kex(c);keys=ssh_config_hostkeys(c);
+    }
+    let kn=0;let hn=0;
+    if kex {kn=sw_len(kex);}
+    if keys {hn=sw_len(keys);}
+    let size=sb_target_size(n,kn,hn);let timeout=sb_timeout(c);
+    if !size || !sb_transport_ok(port,timeout,interval,count,compress) {return 0;}
+    cr_store32le(p+1,port);cr_store32le(p+5,timeout);
+    cr_store32le(p+9,interval);cr_store32le(p+13,count);store8(p+17,compress);
+    cr_store32le(p+18,kn);cr_store32le(p+22,hn);
+    cr_copy(p+26,kex,kn);store8(p+26+kn,0);
+    cr_copy(p+27+kn,keys,hn);store8(p+27+kn+hn,0);
+    cr_copy(p+28+kn+hn,name,n);return size;
+}
+fn sb_session(fd,host,port,known,user,path,protected,job,p) {
+    let q=sb_begin(p,0);
+    if !sb_accept(fd,p) {return -1;}
+    let name=p+sb_workspace();let sid=name+256;let h=sid+32;
+    let c=load64(job+24);let keys=0;
+    if c {keys=ssh_config_hostkeys(c);}
     let n=sw_len(host);
     if n>=4 && load8(host)==91 && load8(host+n-1)==93 {host=host+1;n=n-2;}
     cr_copy(name,host,n);store8(name+n,0);
-    cr_store32le(p+1,port);cr_copy(p+5,name,n);
-    if !sb_send(fd,p,sb_target(),n+5) {return -1;}
-    let proof=sb_expect(fd,p,sb_proof());if !proof {return -2;}
-    if !sb_validate(known,name,port,p,proof,sid) || !sb_send(fd,p,sb_pin(),33)
-        || !sb_expect(fd,p,sb_sign()) {return -3;}
+    if !sb_post(fd,p,sb_target(),sb_destination(p,name,n,port,c)) {return -1;}
+    let proof=sb_accept(fd,p);if !proof {return -2;}
+    if !sb_header_ok(p,proof) {return -3;}
+    cr_copy(h,p,proof);
+    let m=sb_accept(fd,p);
+    if !sb_validate(known,name,port,keys,h,proof,p,m,sid)
+        || !sb_post(fd,p,sb_pin(),m) || !sb_accept(fd,p) {return -3;}
+    // Consume this one authorization *before* opening the identity file.
+    if !sb_observe(q,0,sb_auth()) {return -4;}
     let auth=sb_signature(path,protected,user,sid,p);
-    if !auth || !sb_send(fd,p,sb_auth(),auth) || !sb_expect(fd,p,sb_login()) {return -4;}
-    let status=sb_action(fd,p,shell,text);
+    if !auth || !sb_send(fd,p,sb_auth(),auth) || !sb_accept(fd,p) {return -4;}
+    let action=load64(job);let text=load64(job+8);
+    if action==sb_get() || action==sb_put() {
+        let t=cr_alloc(sb_local_size());if !t {return -5;}
+        store64(job+32,sb_local_init(t,action));
+        if sb_local_transfer(t,fd,p,text,load64(job+16)) {return 0;}
+        return -5;
+    }
+    let status=sb_action(fd,p,action==sb_shell(),text);
     if status<0 {return -5;}
     return status;
 }
-fn sb_arguments(host,port,user,protected,shell,text) {
+fn sb_arguments(host,port,user,protected,action,text,local) {
     return host>=1 && host<=255 && port>=1 && port<=65535 && user>=1 && user<=255
         && (protected==0 || protected==1) && text>=1
-        && ((!shell && text<=32768) || (shell==1 && text<=255));
+        && ((action==sb_exec() && text<=32768 && !local)
+            || (action==sb_shell() && text<=255 && !local)
+            || ((action==sb_get() || action==sb_put()) && text<=4095 && local>=1 && local<=4095));
 }
-fn sb_launch(host,port,trust,user,path,protected,shell,text) {
-    if !sb_arguments(sw_len(host),port,sw_len(user),protected,shell,sw_len(text)) {return -6;}
-    let bytes=32776+256+32;
+// One locally selected operation. 0 action, 8 command/term/remote path,
+// 16 local file path, 24 optional config, 32 private transfer workspace.
+fn sb_launch(host,port,trust,user,path,protected,job) {
+    let local=0;if load64(job+16) {local=sw_len(load64(job+16));}
+    if !sb_arguments(sw_len(host),port,sw_len(user),protected,load64(job),sw_len(load64(job+8)),local)
+        || !trust || !load8(trust) || !path || !load8(path) {return -6;}
+    let bytes=sb_workspace()+256+32+2086;
     let w=cr_alloc(bytes);if !w {return -1;}
     if !sb_prepare(protected,w) {cr_free(w,bytes);return -1;}
     let image=sb_image();if image<0 {cr_free(w,bytes);return -1;}
     let known=sb_snapshot(trust,1);
     if !known {sn_close(image);cr_free(w,bytes);return -3;}
-    let tcp=ssh_tcp_connect(host,port,15000);
+    let tcp=ssh_tcp_connect(host,port,sb_timeout(load64(job+24)));
     if tcp<0 {sb_release(known);sn_close(image);cr_free(w,bytes);return -2;}
     let pid=sb_spawn(image,tcp,w);
     sn_close(tcp);sn_close(image);
     let result= -1;
     if pid>0 {
         let fd=load64(w);
-        result=sb_session(fd,host,port,known,user,path,protected,shell,text,w);
+        result=sb_session(fd,host,port,known,user,path,protected,job,w);
         sn_close(fd);
-        if !sb_reap(pid,result>=0,w) && result>=0 {result= -1;}
+        let t=load64(job+32);
+        // Give a failed upload a bounded chance to drop its remote stage.
+        // A successful download is visible only after a normal worker exit.
+        let reaped=sb_reap(pid,result>=0 || (t && load64(job)==sb_put()),w);
+        if t {
+            if !sb_local_finish(t,result,reaped) {result= -5;}
+        }else if !reaped && result>=0 {result= -1;}
     }
     sb_release(known);cr_free(w,bytes);return result;
 }

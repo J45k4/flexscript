@@ -147,14 +147,8 @@ fn sm_continue(s,user,reply,mfa,input,output) {
 }
 fn sm_key(s,user,path,pass,pass_n,input,output) {
     if !sm_ready(s,user,input,output) {return 0;}
-    let w=cr_alloc(128);if !w {return 0;}
-    store64(s+56,st_deadline(s));
-    if !ssh_key_load(path,pass,pass_n,w) || !crypto_ed25519_public(w,w+32) {
-        cr_free(w,128);store64(s+56,0);return 0;
-    }
-    let sent=su_key_send(s,user,w,0,w+32,w+64);
-    // Drop the seed before waiting on a server or a second factor.
-    cr_free(w,128);
+    let sent=su_file_send(s,user,path,pass,pass_n);
+    if sent<0 {return 0;}
     if !sent {return sm_finish(s,0);}
     return sm_continue(s,user,su_login_reply(s),1,input,output);
 }

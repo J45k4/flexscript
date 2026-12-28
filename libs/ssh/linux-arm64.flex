@@ -54,7 +54,9 @@ fn sa64_nr(n) {
     if n==108 {return 177;} // getegid
     if n==110 {return 173;} // getppid
     if n==111 {return 155;} // getpgrp via getpgid
+    if n==112 {return 157;} // setsid
     if n==135 {return 92;}  // personality
+    if n==138 {return 44;}  // fstatfs
     if n==157 {return 167;} // prctl
     if n==217 {return 61;}  // getdents64
     if n==228 {return 113;} // clock_gettime

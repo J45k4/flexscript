@@ -9,8 +9,8 @@ fn cipher_offer(s,w,c2s,s2c) {
     cr_copy(w+3072,st_in(s),n);store64(w+248,n);
     let c=sw_begin(w,w+3072,n);
     let a=sp_cipher_name(c2s);let b=sp_cipher_name(s2c);
-    if sw_get8(c)!=20 || !sw_take(c,16) || kx_choice(c,"curve25519-sha256")!=2
-        || kx_choice(c,"ssh-ed25519")!=2 || kx_choice(c,a)<=0 || kx_choice(c,b)<=0 {return 0;}
+    if sw_get8(c)!=20 || !sw_take(c,16) || kx_choice(c,"curve25519-sha256")<=0
+        || kx_choice(c,"ssh-ed25519")<=0 || kx_choice(c,a)<=0 || kx_choice(c,b)<=0 {return 0;}
     sw_begin(c,w+2048,1024);sw_byte(c,20);
     if !crypto_random(sw_take(c,16),16) {return 0;}
     sw_text(c,"curve25519-sha256");sw_text(c,"ssh-ed25519");
@@ -19,7 +19,7 @@ fn cipher_offer(s,w,c2s,s2c) {
     sw_byte(c,0);sw_word(c,0);
     if !sw_ok(c) || !st_send(s,w+2048,sw_size(c)) {return 0;}
     store64(w+240,sw_size(c));
-    store64(st_pending(s,0),c2s);store64(st_pending(s,1),s2c);
+    store64(s+280,1);store64(s+288,1);store64(st_pending(s,0),c2s);store64(st_pending(s,1),s2c);
     return 1;
 }
 fn cipher_peer(s,w,c2s,s2c) {
@@ -75,7 +75,7 @@ fn cipher_change(s,w,peer,legacy) {
     return 0;
 }
 fn cipher_session(fd,server,peer,keys,legacy) {
-    let w=cr_alloc(265216);
+    let w=cr_alloc(kx_work_size());
     if !w {sn_close(fd);return 9;}
     let s=0;
     if legacy && peer {s=cipher_legacy(fd,server,keys,w);}
@@ -86,7 +86,7 @@ fn cipher_session(fd,server,peer,keys,legacy) {
         if !ssh_server_auth(s,"fixture",keys+96) {result=7;}
     }else if !ssh_verify_key(s,keys+64) || !ssh_auth_seed(s,"fixture",keys+32) {result=8;}
     if !result {result=cipher_change(s,w,peer,legacy);}
-    cr_free(w,265216);ssh_close(s);return result;
+    cr_free(w,kx_work_size());ssh_close(s);return result;
 }
 fn cipher_pair(keys,peer,legacy) {
     let pair=keys+128;

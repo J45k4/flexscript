@@ -1,6 +1,6 @@
 // flexgit: Native Flexscript Git CLI client.
 // Supports porcelain and plumbing commands, packfiles, 3-way merge,
-// local repositories, and Smart HTTP(S) remotes.
+// local repositories, SSH and Smart HTTP(S) remotes.
 
 import "../libs/git.flex";
 
@@ -26,6 +26,10 @@ fn cli_usage() {
     g_println("  init, clone, status, add, rm, restore, commit, log, diff, show,");
     g_println("  branch, checkout, switch, reset, merge, tag, config, remote,");
     g_println("  ls-remote, fetch, pull, push");
+    g_println("");
+    g_println("SSH remotes use ssh://[user@]host[:port]/path or [user@]host:path");
+    g_println("  Preconfigure known_hosts and an identity in ~/.ssh/config.");
+    g_println("  Set FLEXGIT_SSH_AUTH=agent to select a local agent explicitly.");
     g_println("");
     g_println("Plumbing commands:");
     g_println("  hash-object, cat-file, ls-tree, ls-files, write-tree, commit-tree,");
@@ -1023,7 +1027,8 @@ fn cmd_push(argc, argv, i) {
         else if g_streq(a, "-u") || g_streq(a, "--set-upstream") { }
         else if load8(a) != 45 {
             if !rem { rem = a; } else if !refspec { refspec = a; }
-        }
+            else { return cli_die("push accepts one refspec at a time"); }
+        } else { return cli_die("unsupported push option"); }
         i = i + 1;
     }
     if git_push(repo, rem, refspec, force, del) < 0 { return cli_die(g_get_err()); }

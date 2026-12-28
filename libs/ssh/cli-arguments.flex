@@ -1,22 +1,22 @@
 // flexssh argument parsing. Only options before the destination are local.
 // Everything following a command destination is sent as remote command text.
-import "config.flex";
+import "route.flex";
 import "wire.flex";
 import "net.flex";
 
 // 0 destination config, 8 -F, 16 home, 24 local user, 32 envp,
 // 40 action (0 exec/shell, 1 forward only, 2 get, 3 put, 4 master,
-// 5 check, 6 stop, 7 shared exec), 48 PTY (0 auto, 1 no, 2 yes),
+// 5 check, 6 stop), 48 PTY (0 auto, 1 no, 2 yes),
 // 56 auth, 64 agent socket, 72 HID path, 80 ask PIN, 88 pipeline depth,
 // 96 recursive, 104 resume, 112 listener count, 120 -M, 128 -O, 136 -v,
 // 144 -G, 152 command, 160/168 file args, 176 -N, 184 --auth supplied,
-// 192 jump config, 208 numeric scratch.
-// 256 destination scratch, 800 jump scratch, 1344 sixteen forwarding
+// 192 route, 208 numeric and terminal scratch.
+// 256 destination scratch, 1344 sixteen forwarding
 // specs, 5952 command, 38736 user and home fallback from /etc/passwd.
 fn scl_size() {return 43088;}
 fn scl_rule(w,i) {return w+1344+i*288;}
 fn scl_free(w) {
-    if w>0 {ssh_config_free(load64(w));ssh_config_free(load64(w+192));}
+    if w>0 {ssh_route_free(load64(w+192));ssh_config_free(load64(w));}
     return cr_free(w,scl_size());
 }
 fn scl_equal(p,word) {return sw_eq(p,sw_len(p),word);}
@@ -29,32 +29,27 @@ fn scl_env(env,key) {
     }
     return 0;
 }
-fn scl_until(p,n,b) {
-    let i=0;
-    while i<n && load8(p+i)!=b {i=i+1;}
-    return i;
-}
 // passwd fields name:password:uid:gid:gecos:home:shell. Keep the two
 // values only. This fallback does not run an NSS module or command.
 fn scl_account(w,p,n,uid) {
     let end=p+n;
-    let name=scl_until(p,n,58);
+    let name=sj_until(p,n,58);
     if name>=n || !scfg_user(p,name) {return 0;}
     let q=p+name+1;
-    q=q+scl_until(q,end-q,58);
+    q=q+sj_until(q,end-q,58);
     if q==end {return 0;}
     q=q+1;
-    let size=scl_until(q,end-q,58);
+    let size=sj_until(q,end-q,58);
     if size<1 || size>10 || scfg_uint(q,size,2147483647)!=uid {return 0;}
     q=q+size;
     let i=0;
     while i<2 {
         if q>=end {return 0;}
-        q=q+1;q=q+scl_until(q,end-q,58);i=i+1;
+        q=q+1;q=q+sj_until(q,end-q,58);i=i+1;
     }
     if q>=end {return 0;}
     q=q+1;
-    let home=scl_until(q,end-q,58);
+    let home=sj_until(q,end-q,58);
     if !home || home>4095 || q+home>=end || load8(q)!=47 {return 0;}
     if !load64(w+24) {
         scfg_save(w+38736,p,name);store64(w+24,w+38736);
@@ -87,7 +82,7 @@ fn scl_local(w,env) {
     let n=sn_file("/etc/passwd",p,sn_deadline(sn_now(),3000),w+208);
     let at=0;let ok=0;
     while at<n && !ok {
-        let len=scl_until(p+at,n-at,10);
+        let len=sj_until(p+at,n-at,10);
         ok=scl_account(w,p+at,len,uid);
         at=at+len+1;
     }
@@ -95,33 +90,7 @@ fn scl_local(w,env) {
     return ok;
 }
 
-// Parse the two destinations independently. Jump settings always come
-// from that alias, never from the destination's -p, -i or host key.
-fn scl_resolve(c,spec,file,jump,buf) {
-    let n=scfg_len(spec,518);if n<1 {return 0;}
-    scfg_save(buf,spec,n);
-    let at=scl_until(buf,n,64);
-    if at<n {
-        if !at || at>255 {return 0;}
-        store8(buf+at,0);
-        if !ssh_config_set(c,"User",buf) {return 0;}
-        buf=buf+at+1;n=n-at-1;
-    }
-    if !n {return 0;}
-    if jump {
-        let stop=scl_until(buf,n,58);
-        if load8(buf)==91 {
-            stop=scl_until(buf,n,93);
-            if stop==n {return 0;}
-            stop=stop+1;
-        }
-        if stop<n {
-            if load8(buf+stop)!=58 || !ssh_config_set(c,"Port",buf+stop+1) {return 0;}
-            store8(buf+stop,0);
-        }
-    }
-    return ssh_config_resolve(c,buf,file);
-}
+fn scl_resolve(c,spec,file,jump,buf) {return sj_resolve_target(c,spec,file,jump,buf);}
 fn scl_listener(p,n) {
     let port=scfg_uint(p,n,65535);
     if port<0 {return -1;}
@@ -133,10 +102,10 @@ fn scl_forward(w,kind,p) {
     let count=load64(w+112);let n=scfg_len(p,544);
     if n<1 || count>=16 {return 0;}
     let row=scl_rule(w,count);
-    let len=scl_until(p,n,58);
+    let len=sj_until(p,n,58);
     if len<n && (sw_eq(p,len,"localhost") || sw_eq(p,len,"127.0.0.1")) {
         p=p+len+1;n=n-len-1;
-        len=scl_until(p,n,58);
+        len=sj_until(p,n,58);
     }
     let port=scl_listener(p,len);if port<0 {return 0;}
     store64(row,kind);store64(row+8,port);
@@ -145,9 +114,9 @@ fn scl_forward(w,kind,p) {
     }else {
         if len>=n {return 0;}
         p=p+len+1;n=n-len-1;
-        let size=scl_until(p,n,58);let host=p;let hn=size;
+        let size=sj_until(p,n,58);let host=p;let hn=size;
         if n>0 && load8(p)==91 {
-            let close=scl_until(p,n,93);
+            let close=sj_until(p,n,93);
             if close>=n || !snd_ipv6(p+1,close-1,w+208) {return 0;}
             host=p+1;hn=close-1;size=close+1;
         }else if !scfg_name(p,size,w+208) {return 0;}
@@ -224,6 +193,7 @@ fn scl_short(w,p,next) {
         let b=load8(p);p=p+1;
         if b==84 {store64(w+48,1);}
         else if b==116 {store64(w+48,2);}
+        else if b==67 {if !ssh_config_set(load64(w),"Compression","yes") {return 0;}}
         else if b==114 {store64(w+96,1);}
         else if b==78 {store64(w+176,1);}
         else if b==77 {store64(w+120,1);}
@@ -259,30 +229,25 @@ fn scl_actions(w,args,count) {
     let ctl=ssh_config_control(c);let master=load64(w+120);let op=load64(w+128);
     let n=load64(w+176);let forwards=load64(w+112);let tty=load64(w+48)==2;
     if load64(w+144) {return count==0;}
+    if master && (!ctl || op) {return 0;}
     if action {
-        if count!=2 || n || master || op || ctl || forwards || tty || !load8(load64(args))
+        if count!=2 || n || op || forwards || tty || !load8(load64(args))
             || !load8(load64(args+8)) {return 0;}
         store64(w+160,load64(args));store64(w+168,load64(args+8));
         if !load64(w+88) {store64(w+88,8);}
         return 1;
     }
     if load64(w+88) || load64(w+96) || load64(w+104) {return 0;}
-    if master {
-        if !ctl || op || count || forwards || tty {return 0;}
-        action=4;
-    }else if op {
+    if op {
         if !ctl || count || n || forwards || tty {return 0;}
         action=op;
+    }else if ctl && (master || (n && ssh_config_master(c))) && !count && !forwards {
+        if tty {return 0;}
+        action=4;
     }else if n {
-        if count || !forwards || ctl || tty {return 0;}
+        if count || !forwards || tty {return 0;}
         action=1;
-    }else {
-        if count && !scl_command(w,args,count) {return 0;}
-        if ctl {
-            if !count || forwards || tty {return 0;}
-            action=7;
-        }
-    }
+    }else if count && !scl_command(w,args,count) {return 0;}
     store64(w+40,action);return 1;
 }
 fn scl_options(w,argc,argv) {
@@ -301,25 +266,35 @@ fn scl_options(w,argc,argv) {
     }
     if i>=argc || !scl_resolve(c,load64(argv+8*i),load64(w+8),0,w+256) {return 0;}
     i=i+1;
-    if load64(w+64) && !load64(w+184) {store64(w+56,7);}
+    let agent=ssh_config_agent(c);
+    if !load64(w+184) && (load64(w+64) || (agent && !scl_equal(agent,"none"))) {store64(w+56,7);}
     let mode=load64(w+56);
     if (load64(w+64) && mode!=7) || ((load64(w+72) || load64(w+80)) && mode!=5 && mode!=6) {return 0;}
     if !scl_actions(w,argv+i*8,argc-i) {return 0;}
-    if load64(w+144) || load64(w+40)>=5 {return 1;}
-    if mode==7 && !load64(w+64) {
-        let socket=scl_env(load64(w+32),"SSH_AUTH_SOCK=");
+    if !load64(w+48) && !load64(w+40) && !load64(w+144) {
+        let tty=ssh_config_tty(c);
+        if tty==3 {tty=2;}
+        else if tty==2 && syscall(16,0,0x5401,w+208,0,0,0)!=0 {tty=1;}
+        store64(w+48,tty);
+    }
+    // A control client does not resolve a new route or look up an agent.
+    if load64(w+144) || ssh_config_control(c) {return 1;}
+    return scl_prepare_route(w,c);
+}
+fn scl_agent_path(w,c) {
+    let path=ssh_config_agent(c);
+    if path && scl_equal(path,"none") {return 0;}
+    if !path || scl_equal(path,"SSH_AUTH_SOCK") {return scl_env(load64(w+32),"SSH_AUTH_SOCK=");}
+    return path;
+}
+fn scl_prepare_route(w,c) {
+    if load64(w+56)==7 && !load64(w+64) {
+        let socket=scl_agent_path(w,c);
         if !socket || !load8(socket) {return 0;}
         store64(w+64,socket);
     }
-    let jump=ssh_config_jump(c);
-    if jump {
-        let other=ssh_config_new(load64(w+16),load64(w+24));if !other {return 0;}
-        store64(w+192,other);
-        if ssh_config_batch(c) && !ssh_config_set(other,"BatchMode","yes") {return 0;}
-        // Reject recursive ProxyJump and a request to silently bypass an
-        // existing control endpoint on the first hop.
-        if !scl_resolve(other,jump,load64(w+8),1,w+800)
-            || ssh_config_jump(other) || ssh_config_control(other) {return 0;}
-    }
+    let r=ssh_route_new(c,load64(w+16),load64(w+24),load64(w+8));
+    if !r {return 0;}
+    store64(w+192,r);
     return 1;
 }

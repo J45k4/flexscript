@@ -22,7 +22,7 @@ fn scfg_prove_batch(p,n) {return scfg_flag(p,n,0);}
 
 // Exercise the public permission to prompt over an arbitrary state, ask
 // flag and batch flag. Only the exact resolved, interactive case can ask.
-requires c>0 && c<=0x7fffffffffffffff-86016 && readable_bytes(c,32);
+requires c>0 && c<=0x7fffffffffffffff-163840 && readable_bytes(c,32);
 reads bytes(c,32);
 modifies nothing;
 ensures result==(load64(c)==1 && load64(c+16)==1 && load64(c+24)==0);
@@ -50,7 +50,7 @@ fn scfg_prove_invalid(slot,value,active) {return scfg_scalar(slot,value,active);
 
 // A rejected edit seals the handle. Even with a partially populated
 // header, getters must not read or publish the scalar fields.
-requires c>0 && c<=0x7fffffffffffffff-86016 && writable_bytes(c,8);
+requires c>0 && c<=0x7fffffffffffffff-163840 && writable_bytes(c,8);
 reads bytes(c,8);
 modifies bytes(c,8);
 ensures !result && load64(c)==-1;
@@ -158,3 +158,135 @@ requires n>=0 && n<=64+254+5+255+254;
 ensures result>=n+9 && (result&63)==0 && result<=896;
 ensures 2880+result+128+20<=4096;
 fn scfg_prove_socket_name(n) {return shost_padded(n);}
+
+// No new field is published through its public getter on a partial or
+// rejected parse. Only the state word is readable in this model.
+requires readable_bytes(4096,8) && load64(4096)!=1;
+reads bytes(4096,8);
+modifies nothing;
+ensures result==0;
+fn scfg_prove_hidden() {
+    return ssh_config_jump(4096) || ssh_config_certificate(4096,0)
+        || ssh_config_explicit_certificates(4096) || ssh_config_agent(4096)
+        || ssh_config_master(4096) || ssh_config_persist(4096) || ssh_config_compression(4096)
+        || ssh_config_identities_only(4096) || ssh_config_tty(4096)
+        || ssh_config_kex(4096) || ssh_config_hostkeys(4096);
+}
+
+requires index<0 || index>=16;
+reads nothing;
+modifies nothing;
+ensures result==0;
+fn scfg_prove_bad_certificate(c,index) {return ssh_config_certificate(c,index);}
+
+requires readable_bytes(4096,8) && readable_bytes(5504,8);
+requires index>=0 && index<16;
+reads bytes(4096,8),bytes(5504,8);
+modifies nothing;
+ensures (result>0)==(load64(4096)==1 && index<load64(5504));
+ensures !result || result==4096+86016+4096*index;
+ensures !result || (result>=4096+86016 && result+4096<=4096+151552);
+fn scfg_prove_certificate(index) {return ssh_config_certificate(4096,index);}
+
+// The explicit bit survives an empty list after CertificateFile none.
+requires readable_bytes(4096,8) && readable_bytes(5904,8);
+reads bytes(4096,8),bytes(5904,8);
+modifies nothing;
+ensures result==(load64(4096)==1 && load64(5904)==1);
+fn scfg_prove_explicit_certificates() {return ssh_config_explicit_certificates(4096);}
+
+// The permanent mode occupies a distinct slot value from an unset
+// scalar (-1), disabled sharing (0) or any positive whole-second timeout.
+requires readable_bytes(4096,8) && readable_bytes(5520,8);
+requires load64(4096)==1 && load64(5520)>=0 && load64(5520)<=2147483000;
+reads bytes(4096,8),bytes(5520,8);
+modifies nothing;
+ensures (result==0)==(load64(5520)==0);
+ensures (result== -1)==(load64(5520)==1);
+ensures load64(5520)<=1 || result==load64(5520);
+fn scfg_prove_persist() {return ssh_config_persist(4096);}
+
+// Negate an entire Match criterion only after checking its syntax.
+// Invalid data remains an error even after an earlier false condition.
+requires active==0 || active==1;
+requires neg==0 || neg==1;
+requires hit>= -1 && hit<=1;
+ensures (result<0)==(hit<0);
+ensures (result==1)==(hit>=0 && active && hit!=neg);
+ensures result>= -1 && result<=1;
+fn scfg_prove_condition(active,hit,neg) {return scfg_condition(active,hit,neg);}
+
+// A native -W translation must retain both destination placeholders,
+// with either no brackets or brackets around only the host.
+requires n>=0 && n<=16384 && readable_bytes(p,n);
+reads bytes(p,n);
+modifies nothing;
+ensures result==((n==5 && load8(p)==37 && load8(p+1)==104 && load8(p+2)==58
+        && load8(p+3)==37 && load8(p+4)==112)
+    || (n==7 && load8(p)==91 && load8(p+1)==37 && load8(p+2)==104 && load8(p+3)==93
+        && load8(p+4)==58 && load8(p+5)==37 && load8(p+6)==112));
+fn scfg_prove_proxy_target(p,n) {return scfg_proxy_target(p,n);}
+
+// Count, byte and scan budgets all use this update. Invalid inputs
+// leave the counter untouched, including a signed-word wrap attempt.
+requires writable_bytes(4096,8) && limit>=0;
+reads bytes(4096,8);
+modifies bytes(4096,8);
+ensures result==(old(load64(4096))>=0 && amount>=0
+    && old(load64(4096))+amount>=old(load64(4096)) && old(load64(4096))+amount<=limit);
+ensures result || load64(4096)==old(load64(4096));
+ensures !result || load64(4096)==old(load64(4096))+amount;
+fn scfg_prove_budget(amount,limit) {return scfg_charge(4096,amount,limit);}
+
+// At the depth bound no candidate stat or stack bytes are accessible.
+requires readable_bytes(5552,8) && (load64(5552)<0 || load64(5552)>=17);
+reads bytes(5552,8);
+modifies nothing;
+ensures result==0;
+fn scfg_prove_depth(st) {return scfg_push(4096,st);}
+
+// With one active file and available budgets, a candidate is accepted
+// exactly when (device,inode) is distinct, even across a different path.
+requires writable_bytes(5552,24) && writable_bytes(5632,32);
+requires readable_bytes(8192,56) && load64(5552)==1;
+requires load64(5560)>=1 && load64(5560)<256;
+requires load64(5568)>=0 && load64(5568)<=3145728;
+requires load64(8240)>=0 && load64(8240)<=1048576;
+reads bytes(5552,24),bytes(5632,32),bytes(8192,56);
+modifies bytes(5552,24),bytes(5648,16);
+ensures result==(load64(5632)!=load64(8192) || load64(5640)!=load64(8200));
+ensures !result || (load64(5552)==2 && load64(5560)==old(load64(5560))+1);
+ensures result || (load64(5552)==1 && load64(5560)==old(load64(5560)));
+ensures !result || (load64(5648)==load64(8192) && load64(5656)==load64(8200));
+ensures !result || load64(5568)==old(load64(5568))+load64(8240);
+ensures result || load64(5568)==old(load64(5568));
+fn scfg_prove_cycle() {return scfg_push(4096,8192);}
+
+// For any bytes returned by getdents64, the record includes at least
+// one name byte and fits completely within the unread part of the batch.
+requires n>=0 && n<=8192 && readable_bytes(p,n);
+reads bytes(p,n);
+modifies nothing;
+ensures !result || (result>=20 && result<=n && result-19>=1 && result-19<=8173);
+ensures !result || result==load8(p+16)+256*load8(p+17);
+ensures result || n<20 || load8(p+16)+256*load8(p+17)<20 || load8(p+16)+256*load8(p+17)>n;
+fn scfg_prove_record(p,n) {return scfg_record(p,n);}
+
+// One matcher step for an arbitrary remaining component. Only '*' can
+// set a retry point, and only a file class can consume multiple bytes.
+requires n>=0 && n<=1023 && readable_bytes(p,n);
+reads bytes(p,n);
+modifies nothing;
+ensures result>= -1 && result<=n;
+ensures n || !result;
+ensures (result== -1)==(n && load8(p)==42);
+ensures !n || load8(p)!=63 || result==1;
+ensures result<=1 || (file && load8(p)==91 && result>=3);
+fn scfg_prove_glob_step(p,n,ch,file) {return scfg_glob_step(p,n,ch,file);}
+
+// Keep the trailing NUL even when expansion changes a component's size.
+ensures (result>0)==(prefix>=0 && prefix<4096 && name>=1 && name<=255
+    && suffix>=0 && suffix<4096 && prefix+name+suffix<4096);
+ensures result>=0 && result+1<=4096;
+ensures !result || result==prefix+name+suffix;
+fn scfg_prove_join(prefix,name,suffix) {return scfg_join_size(prefix,name,suffix);}

@@ -1,6 +1,6 @@
 // Expand only after every option has been read. Substituted bytes are
 // copied literally, never treated as another template or shell input.
-import "config-options.flex";
+import "config-policy.flex";
 import "keys.flex";
 
 fn scfg_decimal(p,x) {
@@ -129,10 +129,21 @@ fn scfg_dir_meta(st,uid) {
     let mode=cr_load32le(st+24);let owner=cr_load32le(st+28);
     return uid>=0 && uid<=0xffffffff && (owner==uid || !owner) && (mode&0xf012)==0x4000;
 }
-fn scfg_parent(path,leaf,uid,st) {
+// System defaults have a separate trust root. Check every opened
+// directory in that case, including any ".." in a packaged drop-in link.
+// The normal user policy checks the containing directory.
+fn scfg_checked_dir(c,fd,uid,st) {
+    if fd<0 || !syscall(5,fd,st,0,0,0,0) && scfg_dir_meta(st,uid)
+        && (!c || !load64(c+1504) || scfg_system_mount(fd,uid,st+144)) {return fd;}
+    syscall(3,fd,0,0,0,0,0);
+    return -1;
+}
+fn scfg_directory(c,path,leaf,uid,st) {
+    let system=c && load64(c+1504);
     let root=".";let start=path;
     if load8(path)==47 {root="/";start=path+1;}
     let fd=syscall(257,-100,root,0x2b0000,0,0,0);
+    if system {fd=scfg_checked_dir(c,fd,uid,st);}
     while fd>=0 && start<leaf {
         let end=start;
         while end<leaf && load8(end)!=47 {end=end+1;}
@@ -145,14 +156,14 @@ fn scfg_parent(path,leaf,uid,st) {
                 return -1;
             }
             fd=next;
+            if system {fd=scfg_checked_dir(c,fd,uid,st);}
         }
         start=end+1;
     }
-    if fd>=0 && (syscall(5,fd,st,0,0,0,0) || !scfg_dir_meta(st,uid)) {
-        syscall(3,fd,0,0,0,0,0);return -1;
-    }
-    return fd;
+    if system {return fd;}
+    return scfg_checked_dir(c,fd,uid,st);
 }
+fn scfg_parent(path,leaf,uid,st) {return scfg_directory(0,path,leaf,uid,st);}
 // Discovery consults metadata only. The key loader must open the selected
 // path and check its own descriptor again after the peer is trusted.
 fn scfg_discover(path,st) {
@@ -163,44 +174,60 @@ fn scfg_discover(path,st) {
     let ok=!syscall(262,dir,leaf,st,256,0,0) && skey_file_meta(st,uid);
     return !syscall(3,dir,0,0,0,0,0) && ok;
 }
-fn scfg_identities(c) {
-    let count=load64(c+56);
-    let buf=scfg_buf(c);
-    if !count {
-        let path=scfg_id(c,0);
-        if !scfg_path(c,path,"~/.ssh/id_ed25519") {return 0;}
-        if scfg_discover(path,buf) {store64(c+56,1);}
-        return 1;
-    }
-    // Compact the array in place. IdentityFile none suppresses discovery,
-    // and coincident expanded paths need only one authentication attempt.
-    // Keep the distinction from auto-discovery even for an empty list.
-    store64(c+72,1);
-    store64(c+56,0);
-    let i=0;
+// A path list can only shrink. Compact in place after expansion and
+// deduplicate both raw templates and their resolved paths.
+fn scfg_paths(c,base,slot) {
+    let count=load64(slot);let i=0;
+    store64(slot,0);
     while i<count {
-        let raw=scfg_id(c,i);
+        let raw=base+4096*i;
         if !scfg_is(raw,scfg_len(raw,4096),"none") {
             let n=scfg_expand(c,raw);
-            if n<=0 || !scfg_add_id(c,buf,n) {return 0;}
+            if n<=0 || !scfg_add_path(base,slot,scfg_buf(c),n) {return 0;}
         }
         i=i+1;
     }
     return 1;
 }
+fn scfg_default_key(c,name) {
+    let count=load64(c+56);let path=scfg_id(c,count);
+    // A previous missing or unsafe candidate may have used this slot.
+    store8(path,0);
+    if !scfg_path(c,path,name) {return 0;}
+    if scfg_discover(path,scfg_buf(c)) {store64(c+56,count+1);}
+    return 1;
+}
+fn scfg_identities(c) {
+    if !load64(c+56) {
+        return scfg_default_key(c,"~/.ssh/id_ed25519") && scfg_default_key(c,"~/.ssh/id_ecdsa")
+            && scfg_default_key(c,"~/.ssh/id_rsa");
+    }
+    // Even an explicit "none" suppresses default key discovery.
+    store64(c+72,1);
+    return scfg_paths(c,scfg_id(c,0),c+56);
+}
+// Match host evaluates HostName at that point in the file. Keep the
+// original folded alias in c+640 until final expansion.
+fn scfg_target(c,out) {
+    if !load8(c+1152) {return scfg_save(out,c+640,load64(c+64));}
+    let n=scfg_expand(c,c+1152);
+    if !scfg_name(scfg_buf(c),n,c+112) {return 0;}
+    return scfg_fold(out,scfg_buf(c),n);
+}
 fn scfg_finish(c) {
     scfg_scalar(c+8,22,1);scfg_scalar(c+16,1,1);scfg_scalar(c+24,0,1);
     scfg_scalar(c+32,15000,1);scfg_scalar(c+40,0,1);scfg_scalar(c+48,3,1);
+    let at=1416;
+    while at<=1448 {scfg_scalar(c+at,0,1);at=at+8;}
     scfg_decimal(c+80,load64(c+8));
     if !load8(c+896) {scfg_save(c+896,c+128,scfg_len(c+128,256));}
-    if load8(c+1152) {
-        let n=scfg_expand(c,c+1152);
-        if !scfg_name(scfg_buf(c),n,c+112) {return 0;}
-        scfg_fold(c+640,scfg_buf(c),n);
-    }
-    let ctl=scfg_control(c);
-    if scfg_is(c+1408,scfg_len(c+1408,518),"none") {store8(c+1408,0);}
+    if !scfg_target(c,c+640) {return 0;}
+    let ctl=scfg_control(c);let jump=scfg_jumps(c);let agent=scfg_agent(c);
+    if scfg_is(jump,scfg_len(jump,4096),"none") {store8(jump,0);}
     if scfg_is(ctl,scfg_len(ctl,4096),"none") {store8(ctl,0);}
     if load8(ctl) && !scfg_path(c,ctl,0) {return 0;}
-    return scfg_path(c,scfg_known(c),"~/.ssh/known_hosts") && scfg_identities(c);
+    if load8(agent) && !scfg_path(c,agent,0) {return 0;}
+    store64(c+1808,load64(c+1408)!=0);
+    return scfg_path(c,scfg_known(c),"~/.ssh/known_hosts") && scfg_identities(c)
+        && scfg_paths(c,scfg_cert(c,0),c+1408);
 }

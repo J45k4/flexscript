@@ -194,6 +194,32 @@ fn git_config_split_key(full, out3) {
     return 1;
 }
 
+// A remote URL can contain literal comment markers, quotes and backslashes.
+// Preserve them when a later config edit rewrites the file during clone.
+fn gc_write_value(out, s, subsection) {
+    let n = g_strlen(s);
+    let quote = subsection || (n && (load8(s) == 32 || load8(s + n - 1) == 32));
+    let i = 0;
+    while !quote && i < n {
+        let b = load8(s + i);
+        quote = b == 35 || b == 59 || b == 34 || b == 92 || b == 10 || b == 9 || b == 8;
+        i = i + 1;
+    }
+    if !quote { return g_buf_append(out, s, n); }
+    g_buf_push(out, 34);
+    i = 0;
+    while i < n {
+        let b = load8(s + i);
+        if b == 34 || b == 92 { g_buf_push(out, 92); }
+        else if b == 10 { g_buf_push(out, 92); b = 110; }
+        else if !subsection && b == 9 { g_buf_push(out, 92); b = 116; }
+        else if !subsection && b == 8 { g_buf_push(out, 92); b = 98; }
+        g_buf_push(out, b);
+        i = i + 1;
+    }
+    return g_buf_push(out, 34);
+}
+
 fn gc_write_entries(path, entries) {
     let out = g_buf_new(4096);
     let n = g_vec_len(entries);
@@ -209,9 +235,8 @@ fn gc_write_entries(path, entries) {
             g_buf_puts(out, "[");
             g_buf_puts(out, sec);
             if sub {
-                g_buf_puts(out, " \"");
-                g_buf_puts(out, sub);
-                g_buf_puts(out, "\"");
+                g_buf_push(out, 32);
+                gc_write_value(out, sub, 1);
             }
             g_buf_puts(out, "]\n");
             let j = i;
@@ -223,7 +248,7 @@ fn gc_write_entries(path, entries) {
                         g_buf_puts(out, "\t");
                         g_buf_puts(out, load64(r + 16));
                         g_buf_puts(out, " = ");
-                        g_buf_puts(out, load64(r + 24));
+                        gc_write_value(out, load64(r + 24), 0);
                         g_buf_puts(out, "\n");
                     }
                 }

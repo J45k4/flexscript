@@ -63,11 +63,18 @@ fn sa_reply_size(op,n) {
     if op==11 {return n==1 || (n>=5 && n<=262144);}
     return op==13 && (n==1 || n==88);
 }
+// The general SSH identity path reserves a five-byte response header
+// plus a bounded signature blob. Retain the tighter Ed25519 contract
+// for the raw-key API, whose callers may have only 88 response bytes.
+fn sa_reply_bound(op,n,variable) {
+    if !variable {return sa_reply_size(op,n);}
+    return op==13 && (n==1 || (n>5 && n<=2053));
+}
 
 // Scratch layout: 16 bytes for time/poll, 112 for sockaddr_un, then
 // request bytes reused for the response. The caller reserves the larger
 // of the full request and the maximum reply body for this operation.
-fn sa_exchange(path,m,w,size,deadline) {
+fn sa_exchange_bound(path,m,w,size,deadline,variable) {
     let p=w+128;let op=load8(p+4);
     let addr=w+16;
     store8(addr,1);store8(addr+1,0);cr_copy(addr+2,path,m+1);
@@ -80,11 +87,12 @@ fn sa_exchange(path,m,w,size,deadline) {
     if syscall(42,fd,addr,m+3,0,0,0)==0 && sa_transfer(fd,p,size,1,deadline,w)
         && sa_transfer(fd,p,4,0,deadline,w) {
         let len=cr_load32be(p);
-        if sa_reply_size(op,len) && sa_transfer(fd,p,len,0,deadline,w) {n=len;}
+        if sa_reply_bound(op,len,variable) && sa_transfer(fd,p,len,0,deadline,w) {n=len;}
     }
     syscall(3,fd,0,0,0,0,0);
     return n;
 }
+fn sa_exchange(path,m,w,size,deadline) {return sa_exchange_bound(path,m,w,size,deadline,0);}
 
 // Size of one SSH string including its four-byte length. Empty strings
 // occupy four bytes. Zero means truncated or outside the parent field.

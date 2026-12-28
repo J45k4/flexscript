@@ -3,6 +3,7 @@
 // The parent runs a fresh signed SSH exchange *through* that endpoint.
 // No helper executable, local shell, command string or forwarded agent.
 import "forward.flex";
+import "connection.flex";
 
 fn sj_endpoints(a,b) {return a>=3 && a<=2147483647 && b>=3 && b<=2147483647 && a!=b;}
 fn sj_ranges(a,b,w) {
@@ -12,7 +13,7 @@ fn sj_ranges(a,b,w) {
 }
 fn sj_isolate(a,b,parent,w) {
     if !sj_endpoints(a,b) || parent<=0 || syscall(157,1,9,0,0,0,0)
-        || syscall(110,0,0,0,0,0,0)!=parent {return 0;}
+        || syscall(110,0,0,0,0,0,0)!=parent || syscall(112,0,0,0,0,0,0)<0 {return 0;}
     if a>b {sj_ranges(b,a,w);}else {sj_ranges(a,b,w);}
     // Gaps between descriptors may be empty. close_range is inclusive.
     return !syscall(436,0,load64(w),0,0,0,0)
@@ -75,7 +76,7 @@ fn sj_fork(s,j) {
 // Consume the exclusive authenticated first hop on every outcome. The
 // returned object owns the destination session and the helper until close.
 // A successful constructor still requires destination trust and login.
-fn ssh_jump_open(s,host,port,timeout_ms) {
+fn sj_connect(s,host,port,timeout_ms,c) {
     if !sfr_ready(s) || ssh_fd(s)<3 || !sfr_host(host) || !sfr_options(ssh_fd(s),port,timeout_ms)
         || !ssh_channel_direct(s,host,port,"127.0.0.1",0) {return ssh_close(s);}
     let j=cr_alloc(304);if !j {return ssh_close(s);}
@@ -85,7 +86,13 @@ fn ssh_jump_open(s,host,port,timeout_ms) {
     // The child now owns this connection. Close the parent's duplicate
     // without sending a DISCONNECT through the child's socket.
     store64(s+40,0);ssh_close(s);
-    let dest=ssh_client_fd(fd,j+48,port,timeout_ms);
+    let dest=0;
+    if c {dest=ssh_client_fd_config(fd,c);}
+    else {dest=ssh_client_fd(fd,j+48,port,timeout_ms);}
     if !dest {ssh_jump_close(j);return 0;}
     store64(j,dest);return j;
+}
+fn ssh_jump_open(s,host,port,timeout_ms) {return sj_connect(s,host,port,timeout_ms,0);}
+fn ssh_jump_open_config(s,c) {
+    return sj_connect(s,ssh_config_host(c),ssh_config_port(c),ssh_config_timeout(c),c);
 }

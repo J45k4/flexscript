@@ -7,7 +7,11 @@ TLS. The latter two use the general FFI interface.
 The [native SSH-2 library](../libs/ssh/README.md) and [flexssh client](../libs/ssh/cli.md)
 use a separate [TCP and DNS implementation](../libs/ssh/net.md) and
 [native cryptography](../libs/crypto/README.md). These run without FFI on
-Linux x86-64 and ARM64.
+Linux x86-64 and ARM64. See [key exchange](../libs/ssh/hybrid.md) for
+ML-KEM-768 with X25519, [host verification](../libs/ssh/hosts.md) for
+OpenSSH CA and revocation policy, and [routing](../libs/ssh/channels.md#jump-hosts)
+for multi-hop connections. [Git SSH remotes](../libs/git/ssh.md) use the
+same transport, with a separate host check at each hop.
 
 ```flex
 import "lib/net.flex";

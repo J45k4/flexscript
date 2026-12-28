@@ -71,20 +71,38 @@ class Client:
                                capture_output=True, timeout=5)
             assert p.returncode == 255, (fd, p)
             self.count += 1
-        p = self.run("-G", "-p2431", "-l", "override", "-oConnectTimeout=1m5s",
+        p = self.run("-G", "-F", self.config, "-p2431", "-l", "override", "-oConnectTimeout=1m5s",
                      "-oServerAliveCountMax=9", "-J", "gateway", "ignored@box", out=None)
         fields = dict(line.split(" ", 1) for line in p.stdout.decode().splitlines())
         assert fields == {"hostname": self.peer.address, "port": "2431", "user": "override",
                           "connecttimeout": "65", "batchmode": "no", "stricthostkeychecking": "ask",
                           "userknownhostsfile": str(self.peer.known), "serveraliveinterval": "1",
-                          "serveralivecountmax": "9", "proxyjump": "gateway", "identityfile": str(self.key)}, fields
+                          "serveralivecountmax": "9", "proxyjump": "gateway", "identityfile": str(self.key),
+                          "controlmaster": "no", "controlpersist": "no", "requesttty": "auto",
+                          "compression": "no", "identitiesonly": "no",
+                          "kexalgorithms": "mlkem768x25519-sha256,curve25519-sha256",
+                          "hostkeyalgorithms": "ssh-ed25519-cert-v01@openssh.com,"
+                          "ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,"
+                          "rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,"
+                          "rsa-sha2-512,rsa-sha2-256"}, fields
+        p = self.run("-GC", "-F", self.config, "-oCompression=no", "-oControlMaster=auto",
+                     "-oControlPersist=1m30s", "-oIdentityAgent=none", "-oIdentitiesOnly=yes",
+                     "-oRequestTTY=force", "-oCertificateFile=~/.ssh/cert.pub", "-S~/.ssh/%h-%p",
+                     "-oKexAlgorithms=curve25519-sha256", "-oHostKeyAlgorithms=ssh-ed25519", "box", out=None)
+        fields = dict(line.split(" ", 1) for line in p.stdout.decode().splitlines())
+        assert {"compression": "yes", "controlmaster": "auto", "controlpersist": "90",
+                "requesttty": "force", "identityagent": "none", "identitiesonly": "yes",
+                "controlpath": str(self.ssh / f"{self.peer.address}-{self.peer.port}"),
+                "certificatefile": str(self.ssh / "cert.pub"), "kexalgorithms": "curve25519-sha256",
+                "hostkeyalgorithms": "ssh-ed25519"}.items() <= fields.items(), fields
+        self.run("-S", self.home / "missing", "box", code=255, err=None)
         # These must fail before network I/O, even on a working alias.
         for args in (("-oStrictHostKeyChecking=no",), ("-oProxyCommand=echo",), ("-oBadOption=yes",),
                      ("-F", self.home / "missing"), ("-p0",), ("-p65536",), ("-D", "0.0.0.0:0"),
                      ("-L", "127.0.0.1:99:host:0"), ("-R", "9:[::1:22"), ("-N",),
-                     ("-M",), ("-O", "exit"), ("-S", self.home / "missing"), ("--pin",),
+                     ("-M",), ("-O", "exit"), ("--pin",),
                      ("--get",), ("--put", "--get"), ("--pipeline", "17"), ("--resume",),
-                     ("--auth", "other"), ("-oProxyJump=box", "-J", "bad,hop")):
+                     ("--auth", "other"), ("-J", "bad,,hop"), ("-J", "box")):
             self.run(*args, "box", code=2, err=None)
         self.run("box", "z" * 32769, code=2, err=None)
         self.run("box", "x" * 32767, "y", code=2, err=None)

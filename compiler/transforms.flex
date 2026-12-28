@@ -90,8 +90,19 @@ fn tx_child(fd,path,config,request_module,phase) {
     baremetal_target=0;arm64_target=0;a64_object=0;wasm_target=0;ptx_target=0;sass_target=0;hip_target=0;cpu_cxx_target=0;frontend_language=0;
     tx_inside=1;tx_vm_reset();
     if phase {
-        output_size=0;function_count=0;global_count=0;call_count=0;tx_recording=1;
-        compile_modules();tx_recording=0;
+        output_size=0;function_count=0;global_count=0;call_count=0;
+        // The snapshot IR describes executable instructions, even for
+        // imported functions with source contracts. Prepare the ordinary
+        // parser's offset-preserving copy before recording function sites.
+        pl_prepare();pf_prepare();
+        tx_recording=1;compile_module_range(0);tx_recording=0;
+        // Hooks still see the complete source, including proof statements.
+        // These copies belong to this fork. The parent applies edits to
+        // its original modules and prepares their contracts independently.
+        if pf_copies {
+            let m=0;
+            while m<module_count {store64(modules+m*64+8,load64(pf_copies+m*8));m=m+1;}
+        }
     }
     let snapshot=tx_snapshot(phase,config,request_module);let size=load64(snapshot+8);
     source_path=path;module_count=0;arena_size=0;import_depth=0;source_deadline=0;

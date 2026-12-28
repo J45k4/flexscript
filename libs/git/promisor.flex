@@ -1,7 +1,8 @@
-// Git Shared Transport (HTTP/HTTPS TLS streaming, Protocol v2 demux) &
+// Git shared transport (streaming HTTP/HTTPS, SSH and local repositories) and
 // Automatic On-Demand Lazy Promisor Object Fetcher (partial clone support).
 
 import "pktline.flex";
+import "ssh.flex";
 import "../http.flex";
 
 global gp_prom_repo = 0;
@@ -1505,7 +1506,14 @@ fn git_promisor_fetch_oids(repo, oid_vec) {
     let pack_oid = g_alloc(24);
     g_oid_zero(pack_oid);
 
-    if !gr_is_http_url(url) {
+    if gr_is_ssh_url(url) {
+        let pack_dir = g_path_join(odb, "pack");
+        g_mkdir_p(pack_dir, 493);
+        let pid = syscall(39, 0, 0, 0, 0, 0, 0);
+        let tmp_pack = g_path_join(pack_dir, g_strjoin2("tmp_prom_", g_i64_to_str(pid)));
+        rc = gr_ssh_fetch_missing(repo, url, missing, tmp_pack, pack_oid);
+        if !rc { rc = git_promisor_mark_pack(repo, pack_oid); }
+    } else if !gr_is_http_url(url) {
         // Local promisor repository: pack ONLY the requested missing objects directly!
         let rpath = gr_local_path_from_url(url);
         let rrepo = git_repo_open(rpath);

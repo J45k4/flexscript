@@ -14,7 +14,7 @@ to `ssh_read_secret` has no session and cannot make that decision for you.
 
 | Call | First method | If the server requires another factor |
 | --- | --- | --- |
-| `ssh_auth_key_mfa(s,user,key,pass,pass_n)` | Sign with a [private key file](keys.md) | Hidden keyboard-interactive prompts |
+| `ssh_auth_key_mfa(s,user,key,pass,pass_n)` | Sign with an [Ed25519, ECDSA P-256 or RSA SHA-2 key](identity.md) | Hidden keyboard-interactive prompts |
 | `ssh_auth_password_mfa_tty(s,user)` | Read a hidden password | Hidden keyboard-interactive prompts |
 | `ssh_auth_password_mfa(s,user,password,n)` | Send the supplied password bytes | Hidden keyboard-interactive prompts |
 | `ssh_auth_interactive(s,user)` | Start keyboard-interactive directly | Continue the same exchange across rounds |
@@ -37,8 +37,9 @@ method list. The client keeps the same SSH service and connection. A
 challenge with no prompts gets an empty response, so a push approval can
 complete without a code. A partial reply never enables channels.
 
-The existing key, seed and agent calls stay noninteractive. No method is
-retried automatically. Rejection, a password-change request, a malformed
+The raw key, seed and agent calls stay noninteractive. An unsigned RSA
+offer can negotiate either SHA-2 hash before the client signs. Rejection
+of a signed request, a password-change request, a malformed
 reply, cancellation or a timeout ends the attempted exchange. Close the
 session with `ssh_close` on either outcome when finished with it.
 `ssh_authenticated_user(s)` returns a borrowed NUL-terminated copy of

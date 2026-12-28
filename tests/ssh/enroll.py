@@ -19,12 +19,14 @@ import termios
 import time
 
 from fixture import temporary_peer
+from hosts import host_certificate, host_key, padded
 
 
 ROOT = Path(__file__).resolve().parents[2]
 UNKNOWN = b"Unknown SSH host key"
 CONFLICT = b"SSH host key changed"
 REVOKED = b"SSH host key revoked"
+CERTIFICATE = b"SSH host certificate invalid or missing a trusted authority"
 INVALID = b"Unsafe, invalid or inaccessible"
 DECLINED = b"SSH host key confirmation"
 REQUEST = b"Invalid SSH host verification request"
@@ -64,9 +66,12 @@ class Enrollment:
         self.path = fixture.dir / ("enroll-" + binary.name)
         self.count = 0
         self.servers = servers
+        self.algorithm = None
         self.restart_at = 0
         pub = fixture.host.with_suffix(".pub")
         self.key = b" ".join(pub.read_bytes().split()[:2])
+        self.label = {b"ssh-ed25519": b"ED25519", b"ecdsa-sha2-nistp256": b"ECDSA",
+                      b"ssh-rsa": b"RSA"}[self.key.split()[0]]
         self.other = b" ".join(fixture.client.with_suffix(".pub").read_bytes().split()[:2])
         # Check both the OpenSSH utility's output and an independent hash of K_S.
         self.fingerprint = subprocess.check_output(
@@ -86,7 +91,7 @@ class Enrollment:
         # OpenSSH 9.8+ penalizes many client disconnects before login. Each
         # negative test must disconnect without authenticating. Keep the
         # unmodified fixture in small batches, preserving the keys and port.
-        if self.count >= self.restart_at:
+        if self.servers is not None and self.count >= self.restart_at:
             self.servers.close()
             self.servers.enter_context(self.f.server())
             self.restart_at = self.count + 10
@@ -112,6 +117,8 @@ class Enrollment:
             f = self.f
             args = [self.binary, f.address, str(port or f.port), path or self.path, str(ask),
                     str(timeout), f.user, f.client, self.fingerprint, host or self.host]
+            if self.algorithm:
+                args.append(self.algorithm)
             # Preload the redirected answer before exec. An immediate
             # rejection (e.g. timeout=0) can otherwise beat stdin.flush().
             reader, writer = os.pipe()
@@ -143,7 +150,8 @@ class Enrollment:
                 data += os.read(master, 2048)
         expect = self.lookup(host or self.host)
         require(data.startswith(b"Unknown SSH host " + expect + b"\r\n"), bytes(data))
-        require(data.count(b"ED25519 key fingerprint is " + self.fingerprint + b"\r\n") == 1, bytes(data))
+        require(data.count(self.label + b" key fingerprint is " + self.fingerprint + b"\r\n") == 1,
+                bytes(data))
         require(b"\x1b" not in data and data.count(b"SHA256:") == 1, bytes(data))
         require(not termios.tcgetattr(slave)[3] & (termios.ICANON | termios.ECHO), "tty left in cooked mode")
 
@@ -370,6 +378,103 @@ class Enrollment:
             require(not list(self.f.dir.glob(".flex-hosts-*")), "orphaned staging file")
 
 
+class AlgorithmEnrollment(Enrollment):
+    """Force an exact host algorithm on one disposable sshd connection."""
+
+    def __init__(self, binary, f, algorithm, certificate=None):
+        super().__init__(binary, f, None)
+        self.algorithm = algorithm
+        self.path = f.dir / (binary.name + "-" + algorithm)
+        sshd = next(p for p in ("/usr/sbin/sshd", "/usr/bin/sshd") if os.access(p, os.X_OK))
+        self.args = [sshd, "-i", "-e", "-f", "/dev/null", "-h", f.host]
+        if certificate:
+            self.args.extend(["-c", certificate])
+            fp = subprocess.check_output(["ssh-keygen", "-lf", certificate], timeout=5).split()[1]
+            require(self.fingerprint == fp, "OpenSSH certificate subject fingerprint")
+        for option in (f"HostKeyAlgorithms={algorithm}", "UsePAM=no", "PasswordAuthentication=no",
+                       "KbdInteractiveAuthentication=no", "AuthenticationMethods=publickey",
+                       "PermitRootLogin=no", f"AllowUsers={f.user}", f"AuthorizedKeysFile={f.client}.pub",
+                       "StrictModes=no", "PermitUserRC=no", "PermitUserEnvironment=no",
+                       "DisableForwarding=yes", "UseDNS=no", "ForceCommand=/bin/false"):
+            self.args.extend(["-o", option])
+
+    @contextmanager
+    def client(self, **options):
+        with socket.socket() as listener, tempfile.TemporaryFile() as log:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((self.f.address, self.f.port))
+            listener.listen(1)
+            listener.settimeout(5)
+            with super().client(**options) as client, listener.accept()[0] as conn:
+                listener.close()
+                with subprocess.Popen(self.args, cwd=self.f.dir, stdin=conn, stdout=conn, stderr=log,
+                                      env={"PATH": "/usr/sbin:/usr/bin:/bin", "LANG": "C"}) as server:
+                    conn.close()
+                    try:
+                        yield client
+                    except Exception:
+                        log.seek(0)
+                        print(log.read()[-1500:], file=sys.stderr)
+                        raise
+                    finally:
+                        if server.poll() is None:
+                            server.terminate()
+                            server.wait(5)
+
+    def ordinary(self):
+        self.run(UNKNOWN, ask=0)
+        self.run(answer=b"yes\n")
+        require(self.path.read_bytes() == self.line, ("unexpected key record", self.algorithm))
+        self.run(ask=0, tty=False)
+        self.path.write_bytes(b"@revoked " + hashed(self.name) + b" " + self.key + b"\n")
+        self.run(REVOKED)
+        self.path.write_bytes(b"@cert-authority " + self.line)
+        self.run(CONFLICT)
+        data = padded(b"# before\n", 1048576 - len(self.line))
+        self.path.write_bytes(data + b"\n")
+        self.run(INVALID)
+        self.path.write_bytes(data)
+        self.run(answer=b"yes\n")
+        require(self.path.read_bytes() == data + self.line, "generic record size at 1 MiB")
+
+    def certified(self, ca, cert):
+        self.run(CERTIFICATE)
+        require(not self.path.exists(), "enrolled a certificate without a trusted authority")
+        trust = b"@cert-authority " + hashed(self.name) + b" " + ca
+        for data, error in ((self.line, CERTIFICATE), (b"* " + cert, CERTIFICATE),
+                            (b"@cert-authority * " + self.other + b"\n", CERTIFICATE),
+                            (trust, b""), (trust + b"@revoked * " + ca, REVOKED),
+                            (b"@revoked " + self.line + trust, REVOKED),
+                            (trust + b"@revoked * " + cert, REVOKED)):
+            self.path.write_bytes(data)
+            self.run(error)
+            require(self.path.read_bytes() == data, "rewrote certificate policy")
+        self.path.write_bytes(b"@cert-authority * " + ca)
+        self.run(ask=0, tty=False)
+        self.run(CERTIFICATE, host="wrong.test")
+
+
+def algorithms(binary):
+    count = 0
+    with temporary_peer() as f:
+        for kind, issuer, choices in (
+                ("ed25519", "rsa", ("ssh-ed25519",)),
+                ("ecdsa", "ed25519", ("ecdsa-sha2-nistp256",)),
+                ("rsa", "ecdsa", ("rsa-sha2-512", "rsa-sha2-256"))):
+            f.host = f.dir / kind
+            host_key(f.dir, kind, kind)
+            ca = host_key(f.dir, "ca-" + issuer, issuer)
+            cert = host_certificate(f.dir, kind, issuer, principals="edge.test," + f.address)
+            for name in choices:
+                plain = AlgorithmEnrollment(binary, f, name)
+                plain.ordinary()
+                signed = AlgorithmEnrollment(binary, f, name + "-cert-v01@openssh.com",
+                                             f.dir / (kind + "-cert.pub"))
+                signed.certified(ca, cert)
+                count += plain.count + signed.count
+    return count
+
+
 def main():
     compiler = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FLEXSCRIPT", "flexscript")
     with tempfile.TemporaryDirectory(prefix="flex-enroll-tests-") as directory, temporary_peer() as f:
@@ -389,6 +494,7 @@ def main():
                 cases.filesystem()
                 cases.races()
                 print(f"Passed {cases.count} OpenSSH host enrollment checks and native tests ({pipeline})")
+            print(f"Passed {algorithms(binary)} forced host key and CA enrollment checks ({pipeline})")
 
 
 if __name__ == "__main__":

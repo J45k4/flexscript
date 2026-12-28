@@ -46,9 +46,9 @@ and no configuration file, use
     -i "$HOME/.ssh/id_ed25519" -p 2222 user@host uname -a
 ```
 
-The trust file must contain the Ed25519 host key under `[host]:2222`.
-The [configuration reference](config.md) describes the independent
-settings needed for a jump host.
+The [trust file](hosts.md) must match the server's key or host CA under
+`[host]:2222`. The [configuration reference](config.md) describes the
+independent settings needed for each gateway.
 
 ## Checked transport
 
@@ -158,8 +158,10 @@ python3 -B tests/ssh/arm64-interop.py "$compiler"
 This [optional driver](../../tests/ssh/arm64-interop.py) reuses the
 [TCP and DNS](../../tests/ssh/net.py), [CLI](../../tests/ssh/cli.py) and
 [OpenSSH fixtures](../../tests/ssh/interop.py) with disposable keys and
-loopback listeners. It runs the raw ARM64 binaries, including a two-server
-jump, recursive and resumed SFTP, control sockets, local, remote and SOCKS5
+loopback listeners. It runs the raw ARM64 binaries, including [key exchange,
+compression and rekey in both roles](../../tests/ssh/algorithms.py), a route
+through two gateways, recursive and resumed SFTP, persistent control
+sockets, local, remote and SOCKS5
 forwarding, agent login, encrypted keys, PTY restoration and IPv6 when
 the host has `::1`. A 4 KiB host also runs the standalone SSH tests, some
 of which assume a 4 KiB guard page or pipe buffer. Set

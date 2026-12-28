@@ -4,6 +4,7 @@
 import "../crypto/base64.flex";
 import "../crypto/curve25519.flex";
 import "../crypto/kdf.flex";
+import "host-trust.flex";
 
 fn shost_fold(c) {
     if c>=65 && c<=90 {return c+32;}
@@ -205,17 +206,8 @@ fn shost_line_size(p,n) {
     return i;
 }
 
-fn shost_ed_name(p,n) {
-    let alg="ssh-ed25519";
-    return n==11 && load64(p)==load64(alg) && load64(p+3)==load64(alg+3);
-}
-fn shost_ed_blob(p,n) {
-    return n==51 && cr_load32be(p)==11 && shost_ed_name(p+4,11) && cr_load32be(p+15)==32;
-}
-
-// Return 1 for an exact RFC 8709 key, 0 for an unrelated algorithm and
-// -1 for a malformed field. Other algorithms never grant trust. Require
-// their outer and wire names to agree too, including on revocation lines.
+// Return the complete decoded blob length or -1. Require the outer and
+// wire names to agree even on unrelated keys and revocation lines.
 // At most 16384 Base64 characters on one line decode to 12288 bytes.
 fn shost_key(p,end,blob) {
     let q=shost_field_end(p,end);
@@ -224,38 +216,19 @@ fn shost_key(p,end,blob) {
     let base=shost_skip(q,end);
     let size=shost_field_end(base,end)-base;
     let n=crypto_unbase64(base,size,blob,12288);
+    if n<=4+alglen || cr_load32be(blob)!=alglen || !crypto_equal(p,blob+4,alglen) {return -1;}
     if shost_ed_name(p,alglen) {
         if !shost_ed_blob(blob,n) {return -1;}
-        return 1;
-    }
-    if n<=4+alglen || cr_load32be(blob)!=alglen || !crypto_equal(p,blob+4,alglen) {return -1;}
-    return 0;
+    }else if shk_key_id(p,alglen) && !shk_valid(blob,n) {return -1;}
+    return n;
 }
 
-// Lookup states: 1 trusted, 0 unknown, -1 covered by different keys or
-// policy, -2 this key revoked, -3 invalid. Never use as a boolean.
-// A matching host with only a CA, an unsupported key algorithm, or a
-// revocation of a different key is not a first encounter. An ordinary
-// exact key can coexist with other keys, unless that exact key is revoked.
-fn shost_decide(prior,marker,matched,kind,blob,pub) {
-    if prior< -2 || prior>1 || matched<0 || matched>1 || kind<0 || kind>1
-        || marker<0 || marker>2 {return -3;}
-    if !matched || prior== -2 {return prior;}
-    if kind==1 && marker!=2 && crypto_equal(blob+19,pub,32) {
-        if marker==1 {return -2;}
-        return 1;
-    }
-    if prior==1 {return 1;}
-    return -1;
-}
-
-fn shost_record(p,end,name,m,pub,w,prior) {
+fn shost_record(p,end,name,m,t,w,prior) {
     let marker=0;
     let q=shost_field_end(p,end);
     if load8(p)==64 {
-        if q-p==8 && crypto_equal(p,"@revoked",8) {marker=1;}
-        else if q-p==15 && crypto_equal(p,"@cert-authority",15) {marker=2;}
-        else {return -3;}
+        marker=shost_marker(p,q-p);
+        if marker<0 {return -3;}
         p=shost_skip(q,end);
         q=shost_field_end(p,end);
     }
@@ -263,8 +236,8 @@ fn shost_record(p,end,name,m,pub,w,prior) {
     let matched=0;
     if load8(p)==124 {matched=shost_hashed(p,q-p,name,m,w);}
     else {matched=shost_patterns(p,q,name,m);}
-    let kind=shost_key(shost_skip(q,end),end,w);
-    return shost_decide(prior,marker,matched,kind,w,pub);
+    let n=shost_key(shost_skip(q,end),end,w);
+    return shost_compare(t,w,n,prior,marker,matched);
 }
 
 fn shost_store_key(blob,out,valid) {
@@ -275,7 +248,7 @@ fn shost_store_key(blob,out,valid) {
 
 // name is zero only in the single public-key loader. This scan does not
 // publish that key or validate the candidate point. The caller does both.
-fn shost_scan_status(data,n,name,m,pub,w) {
+fn shost_scan_records(data,n,name,m,t,w) {
     let p=data;let end=data+n;let found=0;
     while p<end {
         let length=shost_line_size(p,end-p);
@@ -284,10 +257,10 @@ fn shost_scan_status(data,n,name,m,pub,w) {
         p=shost_skip(p,q);
         if p<q && load8(p)!=35 {
             if name {
-                found=shost_record(p,q,name,m,pub,w,found);
+                found=shost_record(p,q,name,m,t,w,found);
                 if found== -3 {return -3;}
             }else {
-                if found || shost_key(p,q,w)!=1 {return -3;}
+                if found || !shost_ed_blob(w,shost_key(p,q,w)) {return -3;}
                 found=1;
             }
         }
@@ -296,6 +269,17 @@ fn shost_scan_status(data,n,name,m,pub,w) {
         if p<end {p=p+1;}
     }
     return found;
+}
+
+// Raw Ed25519 callers use exactly the same scan as signed wire blobs.
+fn shost_scan_status(data,n,name,m,pub,w) {
+    if !name {return shost_scan_records(data,n,0,0,0,w);}
+    let t=cr_alloc(40+51);
+    if !t {return -3;}
+    shost_legacy(t,pub);
+    let status=shost_scan_records(data,n,name,m,t,w);
+    cr_free(t,40+51);
+    return status;
 }
 
 fn shost_scan(data,n,name,m,pub,w) {
@@ -312,6 +296,21 @@ fn ssh_known_hosts_check(data,n,host,port,pub) {
     let m=shost_name(host,port,name);
     let ok=m>0 && shost_scan(data,n,name,m,pub,w);
     cr_free(w,12288+263);
+    return ok;
+}
+
+// Generic K_S input (no outer string length). A signed certificate
+// requires its own bare-host principal as well as a CA entry matching
+// the port-qualified lookup name. No ordinary pin authorizes a certificate.
+fn ssh_known_blob_check(data,n,host,port,blob,bn) {
+    if n<1 || n>1048576 || bn<1 || bn>32768 {return 0;}
+    if !cr_span(data,n) || !cr_span(blob,bn) {return 0;}
+    let size=12288+shost_target_size()+263;
+    let w=cr_alloc(size);if !w {return 0;}
+    let t=w+12288;let name=t+shost_target_size();
+    let m=shost_name(host,port,name);
+    let ok=m>0 && shost_target(t,host,blob,bn) && shost_scan_records(data,n,name,m,t,w)==1;
+    cr_free(w,size);
     return ok;
 }
 
@@ -369,6 +368,14 @@ fn ssh_known_hosts(path,host,port,pub) {
     if !file {return 0;}
     let n=load64(file);
     let ok=ssh_known_hosts_check(file+8,n,host,port,pub);
+    cr_free(file,n+9);
+    return ok;
+}
+
+fn ssh_known_host_blob(path,host,port,blob,bn) {
+    let file=shost_file(path,1048576);if !file {return 0;}
+    let n=load64(file);
+    let ok=ssh_known_blob_check(file+8,n,host,port,blob,bn);
     cr_free(file,n+9);
     return ok;
 }

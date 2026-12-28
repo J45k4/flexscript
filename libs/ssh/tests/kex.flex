@@ -2,7 +2,7 @@ import "../kex.flex";
 
 fn test_proposal(s,w) {
     let c=w;let p=w+3072;
-    let n=kx_propose(c,p,1,1);
+    let n=kx_propose(s,c,p,1,1);
     if n<=0 {return 1;}
     store64(st_rx(s)+48,1);
     if kx_negotiate(s,c,p,n)!=1 || !load64(s+48) {return 2;}
@@ -46,7 +46,7 @@ fn test_proposal(s,w) {
 fn test_offer(s,w,strict,c2s,s2c) {
     let p=w+3072;
     let c=sw_begin(w,p,1024);sw_byte(c,20);sw_take(c,16);
-    sw_text(c,kx_names(!st_server(s),strict));sw_text(c,"ssh-ed25519");
+    kx_put_names(c,kx_default_kex(),!st_server(s),strict);sw_text(c,"ssh-ed25519");
     sw_text(c,c2s);sw_text(c,s2c);
     sw_text(c,"");sw_text(c,"other-mac");
     sw_text(c,"none");sw_text(c,"none");sw_text(c,"");sw_text(c,"");
@@ -124,8 +124,8 @@ fn test_mpint(w) {
 }
 // Make deterministic byte strings for transcript.py. The interpreted
 // address of each key and the two KEXINITs differs between client/server.
-fn test_hash(s,w,server,epoch,zeros,high) {
-    cr_fill(w,0,4096);store64(s+8,server);store64(s+40,epoch);
+fn test_hash(s,w,server,epoch,zeros,high,hybrid) {
+    cr_fill(w,0,4096);store64(s+288,1+hybrid);store64(s+8,server);store64(s+40,epoch);
     let i=0;
     while i<32 {
         store8(st_pub(s)+i,i);store8(w+64+i,64+i);store8(w+96+i,96+i);
@@ -140,31 +140,40 @@ fn test_hash(s,w,server,epoch,zeros,high) {
     store64(w+240,local);store64(w+248,remote);
     i=0;while i<local {store8(w+2048+i,20+i+server);i=i+1;}
     i=0;while i<remote {store8(w+3072+i,21+i-server);i=i+1;}
-    if !kx_hash(s,w) || !kx_derive(s,w) {return 0;}
-    return 1;
+    if hybrid {
+        // These synthetic strings test the transcript separately from the
+        // host signature check. Include the maximum accepted host blob.
+        let bn=72+zeros;if zeros==31 {bn=st_host_max();}
+        i=0;while i<bn {store8(st_out(s)+i,i*5+17);i=i+1;}
+        i=0;while i<1216 {store8(kx_qc(w,1)+i,i*7+3);i=i+1;}
+        i=0;while i<1120 {store8(kx_qs(w,1)+i,i*13+1);i=i+1;}
+        if !kx_transcript(s,w,st_out(s),bn) || load64(w+232)!=36 {return 0;}
+    }else if !kx_hash(s,w) {return 0;}
+    return kx_derive(s,w);
 }
 fn test_emit(p,n) {return syscall(1,1,p,n,0,0,0)==n;}
-fn test_transcripts(s,w,emit) {
+fn test_transcripts(s,w,emit,hybrid) {
     store64(st_pending(s,0),3);store64(st_pending(s,1),3);
     let i=0;
     while i<256 {
         let epoch=(i>>6)&1;
-        if !test_hash(s,w,i>>7,epoch,(i>>1)&31,i&1) {return 14;}
+        if !test_hash(s,w,i>>7,epoch,(i>>1)&31,i&1,hybrid) {return 14;}
         if !epoch && !crypto_equal(st_sid(s),w+200,32) {return 15;}
         if epoch && load8(st_sid(s))!=224 {return 16;}
-        if emit==1 && (!test_emit(w+200,32) || !test_emit(st_sid(s),32) || !test_emit(w+384,128)) {return 17;}
-        if emit==2 && !test_emit(kx_key(w,0),128) {return 18;}
+        if (emit&1) && (!test_emit(w+200,32) || !test_emit(st_sid(s),32) || !test_emit(w+384,128)) {return 17;}
+        if (emit&2) && !test_emit(kx_key(w,0),128) {return 18;}
         i=i+1;
     }
     return 0;
 }
 fn main(argc,argv) {
-    let w=cr_alloc(265216);let s=cr_alloc(st_size());
+    let w=cr_alloc(kx_work_size());let s=cr_alloc(st_size());
     if !w || !s {return 20;}
     let rc=test_proposal(s,w);
     if !rc {rc=test_ciphers(s,w,0);}
     if !rc {rc=test_ciphers(s,w,1);}
     if !rc {rc=test_mpint(w);}
-    if !rc {rc=test_transcripts(s,w,argc-1);}
-    cr_free(w,265216);cr_free(s,st_size());return rc;
+    if !rc && argc<=3 {rc=test_transcripts(s,w,argc-1,0);}
+    if !rc && (argc==1 || argc==4) {rc=test_transcripts(s,w,argc-1,1);}
+    cr_free(w,kx_work_size());cr_free(s,st_size());return rc;
 }

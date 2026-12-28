@@ -31,13 +31,26 @@ for pipeline in ir direct; do
     # Exercise the native entry points with hardware lowering disabled.
     "$compiler" --native-pipeline "$pipeline" --lowering-mode reference libs/crypto/tests/aes.flex -o "$tmp/fallback"
     PATH='' "$tmp/fallback" | grep -F 'AES-GCM portable + fallback'
-    printf 'Passed %s crypto test programs and the AES fallback (%s)\n' "$count" "$pipeline"
+    # Check exact ML-KEM object extents and the failure contract when
+    # the runtime denies entropy. Keep both paths in the offline suite.
+    "$compiler" --native-pipeline "$pipeline" --native-safety checked --native-allow random \
+        libs/crypto/tests/mlkem.flex -o "$tmp/mlkem-checked"
+    PATH='' "$tmp/mlkem-checked" --checked-objects
+    "$compiler" --native-pipeline "$pipeline" --native-safety checked \
+        libs/crypto/tests/mlkem.flex -o "$tmp/mlkem-denied"
+    PATH='' "$tmp/mlkem-denied" --denied-random
+    printf 'Passed %s crypto test programs, AES fallback and checked ML-KEM with and without randomness (%s)\n' "$count" "$pipeline"
     "$compiler" --native-pipeline "$pipeline" libs/crypto/examples/seal.flex -o "$tmp/seal"
     PATH='' "$tmp/seal"
 done
 if [[ ${INTEROP:-0} == 1 ]]; then
     python3 libs/crypto/tests/interop/primitives.py "$compiler"
     python3 libs/crypto/tests/interop/tls13.py "$compiler"
+    if openssl list -kem-algorithms 2>/dev/null | grep -i 'ML-KEM-768' >/dev/null; then
+        python3 tests/crypto/mlkem.py "$compiler"
+    else
+        echo 'Skipping ML-KEM OpenSSL comparison (provider lacks ML-KEM-768)'
+    fi
 fi
 if [[ ${PROOFS:-1} == 1 ]]; then
     for path in libs/crypto/proofs/*.flex; do

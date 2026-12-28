@@ -7,7 +7,7 @@ close state and exit status. Polling, encryption, key exchange and
 keepalives belong to the transport. A fatal transport error ends all
 of its channels.
 
-For separate local processes, use the [foreground control master](control.md).
+For separate local processes, use a [foreground or detached control master](control.md).
 For a TCP listener, use [persistent forwarding](tunnels.md). Both use
 the same in-process channel implementation.
 
@@ -110,6 +110,57 @@ reply. It suspends new probes during a listener operation.
 
 ## Jump hosts
 
+Use `-J edge,gateway` or [configure a route](config.md) with
+`ProxyJump`. The client resolves all aliases before connecting, including
+any gateways configured on those aliases. A route may have up to eight
+gateways. Repeated host and port pairs, cycles, and a gateway with the
+same endpoint as the destination are errors. A failed route never falls
+back to a direct connection.
+
+For a library client, resolve the destination configuration `c` first.
+Use the same home directory, local username and configuration file
+selection when creating the route. This example requires `BatchMode yes`
+on the destination, which also disables prompts on all gateways. Every
+endpoint needs its own trusted host entry and an authorized file identity.
+
+```flex
+import "ssh";
+
+fn run_route(r) {
+    let s=ssh_route_open(r);
+    let i=0;
+    while s {
+        let endpoint=ssh_route_config(r,i);
+        if !ssh_verify_host(s,ssh_config_known(endpoint)) || !ssh_auth_config(s,endpoint) {return -1;}
+        if i==ssh_route_count(r) {return ssh_exec(s,"uname -a");}
+        s=ssh_route_next(r);
+        i=i+1;
+    }
+    return -1;
+}
+
+fn route_command(c,home,local_user,file) {
+    if !ssh_config_batch(c) {return -1;}
+    let r=ssh_route_new(c,home,local_user,file);
+    if !r {return -1;}
+    let status=run_route(r);
+    if !ssh_route_free(r) {return -1;}
+    return status;
+}
+```
+
+`ssh_route_count(r)` counts gateways. The final index is the destination,
+including index 0 on a direct route. The route borrows the destination
+configuration and owns the gateway configurations. Keep `c` alive until
+after `ssh_route_free(r)`. All returned session pointers are borrowed.
+Treat the old session as consumed when calling `ssh_route_next(r)`, even
+on failure. The route checks for an authenticated client with the configured
+username before advancing. Each new session awaits independent host
+verification. Free the route on every outcome to close the last session
+and reap relays in reverse order.
+
+### Single gateway primitive
+
 `ssh_jump_open(hop,host,port,timeout_ms)` **consumes** an authenticated,
 exclusively owned gateway connection, even on failure. The gateway must
 allow a direct TCP channel to the destination. The helper is a fork of
@@ -141,9 +192,11 @@ The helper inherits a private memory snapshot of the caller. Use a
 single-threaded process with the default SIGCHLD disposition, no other
 child waiters, and no unrelated secrets in memory. Load destination
 credentials after the fork. Linux must support `close_range`, parent
-death signals and socketpairs. The CLI accepts one jump host.
+death signals and socketpairs. These requirements also apply to each
+gateway of a configured route.
 
-The [channel proofs](proofs/multiplex.flex) and [jump proofs](proofs/jump.flex)
-cover selected source properties. The [CLI tests](../../tests/ssh/cli.py)
-exercise independent host verification on two OpenSSH servers, including
-changed gateway and destination keys.
+The [channel](proofs/multiplex.flex), [jump](proofs/jump.flex) and
+[route](proofs/route.flex) proofs cover selected source properties.
+The [CLI tests](../../tests/ssh/cli.py) and [route tests](../../tests/ssh/routes.py)
+exercise independent host verification, changed keys, cyclic routes
+and sharing through two OpenSSH gateways.

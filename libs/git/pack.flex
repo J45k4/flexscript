@@ -2413,6 +2413,12 @@ fn gp_stream_feed_body(ps, ptr, len) {
 
 fn git_pack_stream_begin(repo, tmp_pack_path) {
     let fd = syscall(2, tmp_pack_path, 577, 420, 0, 0, 0);
+    return gp_stream_from_fd(repo, tmp_pack_path, fd);
+}
+
+// Takes ownership of the temporary file on successful open. Callers
+// choosing exclusive creation can supply their own descriptor.
+fn gp_stream_from_fd(repo, tmp_pack_path, fd) {
     if fd < 0 { g_set_err("cannot create temporary packfile"); return 0; }
     let ps = g_alloc(464);
     g_memset(ps, 0, 464);

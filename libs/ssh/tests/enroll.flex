@@ -123,15 +123,27 @@ fn sent_verify(s,argv,out) {
         || ssh_host_fingerprint(s,out,51)!=50 || !sw_eq(out,50,expected) {return 7;}
     return 0;
 }
+// The optional algorithm argument also exercises retained signature
+// verification independently of the already completed exchange.
+fn sent_retained(s,algorithm,out) {
+    let n=st_signature_len(s);
+    if n<1 || !sw_eq(algorithm,sw_len(algorithm),ssh_host_algorithm(s)) {return 0;}
+    let last=st_signature_blob(s)+n-1;let saved=load8(last);
+    store8(last,saved^1);
+    let result=ssh_host_fingerprint(s,out,51);
+    store8(last,saved);
+    return result== -1 && st_untrusted(s);
+}
 fn main(argc,argv) {
     if argc==1 {return sent_native();}
-    if argc!=10 {return 2;}
+    if argc!=10 && argc!=11 {return 2;}
     let port=sent_number(load64(argv+16));
     let fd=ssh_tcp_connect(load64(argv+8),port,5000);
     let s=ssh_client_fd(fd,load64(argv+72),port,5000);
     if !s {return 3;}
     let p=cr_alloc(51);if !p {ssh_close(s);return 2;}
-    let code=sent_verify(s,argv,p);
+    let code=8;
+    if argc==10 || sent_retained(s,load64(argv+80),p) {code=sent_verify(s,argv,p);}
     cr_free(p,51);ssh_close(s);
     return code;
 }

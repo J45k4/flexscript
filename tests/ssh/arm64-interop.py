@@ -8,9 +8,11 @@ import subprocess
 import sys
 import tempfile
 
+import algorithms
 import cli
 import interop
 import net
+import routes
 
 
 def main():
@@ -56,6 +58,10 @@ def main():
         net.check_addresses(probe, work)
         net.fixtures(probe, work)
         print("ARM64 TCP and DNS fixtures passed", flush=True)
+        available = algorithms.peer_algorithms()
+        algorithms.client_test(client, available)
+        algorithms.server_test(server, client, available)
+        print("ARM64 key exchange, compression and rekey passed in both roles", flush=True)
         with interop.temporary_peer() as fixture, interop.temporary_peer() as hop, \
                 socket.create_server(("127.0.0.1", 0)) as listener:
             listener.settimeout(10)
@@ -64,6 +70,8 @@ def main():
             runner = cli.Client(client.with_suffix(""), fixture, prefix=(Path(qemu).resolve(),))
             runner.exercise(listener, hop, arm=True)
             print(f"ARM64 client options and jump host passed ({runner.count} checks)", flush=True)
+        count = routes.exercise(client.with_suffix(""), prefix=(Path(qemu).resolve(),))
+        print(f"ARM64 multi-hop and shared CLI passed ({count} checks)", flush=True)
         with interop.temporary_peer() as fixture:
             interop.native_client(client, reuse, fixture)
             print("ARM64 client and OpenSSH passed", flush=True)

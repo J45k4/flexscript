@@ -19,11 +19,13 @@ low-level adapters in `lib/` remain available and can be imported directly.
   authenticated encryption, signatures, key exchange, and an opt-in TLS 1.3
   client and server. Includes verification contracts and test vectors.
 - [`ssh`](ssh/README.md) provides a native SSH-2 client and embedded server,
-  the [flexssh CLI](ssh/cli.md), verified host keys, multi-factor login,
-  multiplexing, forwarding and resumable SFTP on Linux x86-64 and ARM64.
+  the [flexssh CLI](ssh/cli.md), [hybrid exchange](ssh/hybrid.md), OpenSSH
+  certificates, multi-factor login, multi-hop routing, persistent sharing,
+  forwarding and resumable SFTP on Linux x86-64 and ARM64.
 - [`git`](git/README.md): native Git client library and `flexgit` CLI with pure
   Flexscript SHA-1, zlib/DEFLATE, packfiles, index, Myers diff, 3-way merge,
-  and Smart HTTP(S)/local remote transport.
+  and SSH, Smart HTTP(S) and local transports. The [static Git client](git/ssh.md)
+  supports SSH and local repositories.
 - [`http`](http/README.md) provides native HTTP/HTTPS requests, incremental
   streaming, deadlines and cancellation with verified OpenSSL TLS.
   [`http/server.flex`](../docs/web-services.md#http-and-monolith) accepts

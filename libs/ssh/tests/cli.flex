@@ -10,7 +10,8 @@ fn cli_args(w,argv) {
     store64(argv+72,"--");store64(argv+80,"bob@Host");
     store64(argv+88,"printf");store64(argv+96,"-p");store64(argv+104,"33");
     if !scl_options(w,14,argv) {return 1;}
-    let c=load64(w);let other=load64(w+192);
+    let c=load64(w);let r=load64(w+192);let other=ssh_route_config(r,0);
+    if ssh_route_count(r)!=1 || ssh_route_config(r,1)!=c {return 1;}
     if !scl_equal(ssh_config_host(c),"host") || !scl_equal(ssh_config_user(c),"bob")
         || ssh_config_port(c)!=2022 || !scl_equal(ssh_config_identity(c,0),"/home/test/.ssh/private")
         || !ssh_config_batch(c) || ssh_config_ask(c) || load64(w+48)!=1 || !load64(w+136)

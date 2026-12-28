@@ -25,6 +25,59 @@ fn git_pkt_delim(buf) {
     return g_buf_puts(buf, "0001");
 }
 
+// Protocol v0/v1 is shared by HTTP fallback and stateful SSH. Return the
+// byte offset after the wants flush. An SSH client requesting a depth
+// change must consume the shallow list before sending "have" and "done".
+fn git_pkt_fetch_v0(req_body, caps, wants, haves, existing_shallow, depth, deepen, unshallow, filter_spec, multi_ack) {
+    let cap_str = g_buf_new(256);
+    if multi_ack { g_buf_puts(cap_str, " multi_ack_detailed"); }
+    if git_caps_has(caps, "side-band-64k") { g_buf_puts(cap_str, " side-band-64k"); }
+    else if git_caps_has(caps, "side-band") { g_buf_puts(cap_str, " side-band"); }
+    if git_caps_has(caps, "ofs-delta") { g_buf_puts(cap_str, " ofs-delta"); }
+    if git_caps_has(caps, "no-progress") { g_buf_puts(cap_str, " no-progress"); }
+    if g_vec_len(haves) > 0 && git_caps_has(caps, "thin-pack") { g_buf_puts(cap_str, " thin-pack"); }
+    if deepen > 0 && git_caps_has(caps, "deepen-relative") { g_buf_puts(cap_str, " deepen-relative"); }
+    if filter_spec && g_strlen(filter_spec) > 0 && git_caps_has(caps, "filter") { g_buf_puts(cap_str, " filter"); }
+    if git_caps_has(caps, "agent") { g_buf_puts(cap_str, " agent=flexgit/0.1"); }
+    let req_caps = g_buf_to_str(cap_str);
+    g_buf_free(cap_str);
+
+    let i = 0;
+    while i < g_vec_len(wants) {
+        let hex = g_oid_hex_alloc(g_vec_get(wants, i));
+        if i == 0 && g_strlen(req_caps) > 0 {
+            git_pkt_write_str(req_body, g_strjoin3("want ", hex, g_strjoin2(req_caps, "\n")));
+        } else {
+            git_pkt_write_str(req_body, g_strjoin3("want ", hex, "\n"));
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < g_vec_len(existing_shallow) {
+        git_pkt_write_str(req_body, g_strjoin3("shallow ", g_vec_get(existing_shallow, i), "\n"));
+        i = i + 1;
+    }
+    if depth > 0 {
+        git_pkt_write_str(req_body, g_strjoin3("deepen ", g_i64_to_str(depth), "\n"));
+    } else if deepen > 0 {
+        git_pkt_write_str(req_body, g_strjoin3("deepen ", g_i64_to_str(deepen), "\n"));
+    } else if unshallow {
+        git_pkt_write_str(req_body, "deepen 2147483647\n");
+    }
+    if filter_spec && g_strlen(filter_spec) > 0 {
+        git_pkt_write_str(req_body, g_strjoin3("filter ", filter_spec, "\n"));
+    }
+    git_pkt_flush(req_body);
+    let split = g_buf_len(req_body);
+    i = 0;
+    while i < g_vec_len(haves) {
+        git_pkt_write_str(req_body, g_strjoin3("have ", g_oid_hex_alloc(g_vec_get(haves, i)), "\n"));
+        i = i + 1;
+    }
+    git_pkt_write_str(req_body, "done\n");
+    return split;
+}
+
 // Parse one pkt-line at *pos_ptr.
 // Returns: 1=data packet (*out_ptr, *out_len_ptr set), 0=flush (0000),
 // -2=delim (0001), -3=response-end (0002), -1=EOF or error.
