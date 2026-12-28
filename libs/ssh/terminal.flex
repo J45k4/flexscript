@@ -1,6 +1,6 @@
-// Linux x86-64 session front ends. The caller retains the connection and
-// all standard descriptors. Only ssh_shell requests a remote PTY.
-import "channel.flex";
+// Linux session front ends. The caller retains the connection and
+// all standard descriptors. The terminal and tunnels share one pump.
+import "tunnels.flex";
 
 fn sht_finish(s,ok) {
     if ok && ssh_channel_finish(s) {return ssh_exit_status(s);}
@@ -185,8 +185,10 @@ fn sht_read(fd,q,events) {
     return 0;
 }
 fn sht_send(s,q) {
-    let send=sht_limit(load64(q+8),ssh_channel_capacity(s));
-    return send>0 && ssh_channel_write(s,q+24+load64(q),send) && sht_advance(q,send);
+    // Let the bridge route deferred DATA, exit-status and CLOSE in order.
+    // A rekey can queue those events even after poll reported writable.
+    let sent=ssh_channel_try_write(s,q+24+load64(q),load64(q+8));
+    return !sent || (sent>0 && sht_advance(q,sent));
 }
 
 // The mask selects socket reads (1), standard input (2) and socket writes
@@ -202,12 +204,14 @@ fn sht_interest(sent,closed,left,credit) {
 // One bounded input slot allows EOF detection even with no send credit.
 // Two output slots let stderr advance past a blocked stdout (or vice
 // versa), but never let two chunks for the same stream overtake each other.
-fn sht_bridge(s,p,fd,sig,shell,size) {
-    let input=p+320;
+fn sht_bridge(s,p,fd,sig,shell,size,tunnels) {
+    let input=p+640;
     let first=input+sht_slot();
     let second=first+sht_slot();
-    let sent=0;
+    let sent=0;let closing=0;
     while 1 {
+        if tunnels && !ssh_tunnels_step(tunnels) {return 0;}
+        if (tunnels || !ssh_channel_closed(s)) && !ssh_keepalive_tick(s) {return 0;}
         if !load64(first+8) && load64(second+8) {
             let tmp=first;first=second;second=tmp;
         }
@@ -227,10 +231,21 @@ fn sht_bridge(s,p,fd,sig,shell,size) {
             if !ssh_channel_send_eof(s) {return 0;}
             sent=1;
         }
-        if !pending && !load64(first+8) && (closed || (sent && ssh_channel_eof(s))) {return 1;}
+        if !pending && !load64(first+8) {
+            if closed {return 1;}
+            // EOF doesn't carry an exit status. Keep the forwarding and
+            // signal loop alive through CLOSE under a single deadline.
+            if !closing && sent && ssh_channel_eof(s) {
+                closing=st_deadline(s);
+                store64(s+56,closing);
+            }
+        }
         let take=pending && !load64(second+8);
-        let queued=!closed && ssh_channel_queued(s);
+        // A closed terminal can still have local output to flush. Other
+        // channels must keep receiving traffic until the bridge returns.
+        let queued=(tunnels || !closed) && ssh_channel_queued(s);
         let watch=sht_interest(sent,closed,load64(input+8),ssh_channel_capacity(s));
+        if tunnels {watch=watch|1;}
         sht_poll(p,sig,1,1);
         sht_poll(p+8,fd,watch&5,watch&1);
         sht_poll(p+16,0,1,watch&2);
@@ -240,11 +255,19 @@ fn sht_bridge(s,p,fd,sig,shell,size) {
         // may be no SIGWINCH. Periodically check its geometry while idle.
         let wait= -1;
         if shell && !closed {wait=500;}
+        if closing {
+            let left=sn_left(sn_now(),closing);
+            if !left {return st_fail(s,"SSH channel close timed out");}
+            if wait<0 || wait>left {wait=left;}
+        }
         if take || queued {wait=0;}
-        let ready=syscall(7,p,5,wait,0,0,0);
+        let extra=ssh_tunnels_pollfds(tunnels,p+40);
+        wait=ssh_tunnels_wait(tunnels,wait);
+        if tunnels || !closed {wait=ssh_keepalive_wait(s,wait);}
+        let ready=syscall(7,p,5+extra,wait,0,0,0);
         if ready<0 && ready!= -4 {return 0;}
         if ready>=0 {
-            if sht_ready(p) && !sht_signals(p+64,sig) {return 0;}
+            if sht_ready(p) && !sht_signals(p+384,sig) {return 0;}
             if !sht_flush(first,p+24) || !sht_flush(second,p+32) {return 0;}
             // Keep servicing window updates and close requests when local
             // output stalls. The channel's receive window bounds its queue.
@@ -255,7 +278,7 @@ fn sht_bridge(s,p,fd,sig,shell,size) {
             }else if socket&8 {return 0;}
             if !ssh_channel_closed(s) {
                 if shell {
-                    let current=sht_size(p+40);
+                    let current=sht_size(p+360);
                     if current!=size && !ssh_channel_resize(s,current>>16,current&65535) {return 0;}
                     size=current;
                 }
@@ -268,35 +291,40 @@ fn sht_bridge(s,p,fd,sig,shell,size) {
     }
     return 0;
 }
-fn sht_session(s,text,shell) {
-    if s<=0 || text<=0 {return -1;}
+// command=0 requests a shell. term=0 disables the PTY. Optional persistent
+// forwards live for the duration of this session and remain caller-owned.
+fn ssh_terminal(s,command,term,tunnels) {
+    if s<=0 || term<0 || command<0 || (tunnels && load64(tunnels)!=s) {return -1;}
+    let shell=term!=0;
     let fd=ssh_fd(s);
     if fd<3 {return -1;}
-    let bytes=320+3*sht_slot();
+    let bytes=640+3*sht_slot();
     let p=cr_alloc(bytes);
     if !p {return -1;}
-    // pollfd[5] and winsize at 0, signal state at 64, termios at 224.
+    // pollfd[45] and winsize at 0, signal state at 384, termios at 544.
     // Reserve the signal descriptor before requesting a remote process.
     // A result below 3 would occupy a missing standard descriptor.
-    let sig=sht_guard(p+64,shell);
+    let sig=sht_guard(p+384,shell);
     if sig<0 {cr_free(p,bytes);return -1;}
     let size=0;
     let opened=0;
     if sig>=3 {
-        if shell {
-            size=sht_size(p+40);
-            opened=ssh_channel_shell(s,text,size>>16,size&65535);
-        }else {opened=ssh_channel_exec(s,text);}
+        if shell {size=sht_size(p+360);}
+        opened=ssh_channel_session(s,command,term,size>>16,size&65535);
     }
     let ok=0;
-    if opened && sht_signals(p+64,sig) {
+    if opened && sht_signals(p+384,sig) {
         let raw=0;
-        if shell {raw=sht_enter(0,p+224);}
-        if raw>=0 {ok=sht_bridge(s,p,fd,sig,shell,size);}
+        if shell {raw=sht_enter(0,p+544);}
+        if raw>=0 {
+            let saved=load64(s+56);
+            ok=sht_bridge(s,p,fd,sig,shell,size,tunnels);
+            store64(s+56,saved);
+        }
         // Always restore before unblocking and before any blocking close.
-        if raw>0 && sht_ioctl(0,0x5402,p+224)!=0 {ok=0;}
+        if raw>0 && sht_ioctl(0,0x5402,p+544)!=0 {ok=0;}
     }
-    if !sht_unguard(p+64,sig) {ok=0;}
+    if !sht_unguard(p+384,sig) {ok=0;}
     cr_free(p,bytes);
     if !opened {return -1;}
     return sht_finish(s,ok);
@@ -304,6 +332,9 @@ fn sht_session(s,text,shell) {
 fn ssh_shell(s,term) {
     if s<=0 || term<0 {return -1;}
     if !term || !load8(term) {term="xterm-256color";}
-    return sht_session(s,term,1);
+    return ssh_terminal(s,0,term,0);
 }
-fn ssh_exec(s,command) {return sht_session(s,command,0);}
+fn ssh_exec(s,command) {
+    if command<=0 {return -1;}
+    return ssh_terminal(s,command,0,0);
+}

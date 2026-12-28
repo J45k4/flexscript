@@ -7,18 +7,29 @@ import "net.flex";
 //   0 fd, 8 server, 16 timeout ms, 24 failure message, 32 phase,
 //  40 epoch, 48 strict initial KEX, 56 enclosing deadline or zero,
 //  64 rekey byte limit, 72 last KEX ms, 80/88 deferred queue read/end,
-//  96 destination port, 104 peer version length, 112 channel allocation,
+//  96 destination port, 104 peer version length, 112 selected channel,
 // 120 next channel id, 128 last exit status, 136 no-more-sessions,
-// 144 deferred queue, 152 channel allocation size.
+// 144 deferred queue, 152 reserved.
 // Phase 0 handshake, 1 signed host key, 2 trusted peer, 3 authenticated.
-// 160 session id, 192 server public key, 224 server seed, 256/320 tx/rx,
+// 160 session id, 192 server public key, 224 server seed, 256..383 reserved,
 // 384 peer version, 640 unbracketed host, 896/928 send and receive cursors.
 // 960 optional read-ahead buffer, 968/976 read/end, 984 clock and pollfd.
+// 593920/594048 tx/rx, 594176/594184 pending client/server cipher IDs,
+// 594192 initial host signature, 594944..595199 owned channel pointers.
+// 595200 remote listener ports, 595264 listener operation, 595968 timers,
+// 596992 authenticated username. See channel-global.flex and auth.flex.
 // Control-message construction is separate from the KEX workspace so a
 // rekey can run between constructing a message and sending it.
-fn st_size() {return 593920;}
-fn st_tx(s) {return s+256;}
-fn st_rx(s) {return s+320;}
+fn st_size() {return 598016;}
+// Allocation and teardown share the same bounds even for transports
+// closed while a channel is deselected, opening or draining.
+fn sc_table(s) {return s+594944;}
+fn sc_limit() {return 32;}
+fn sc_size() {return 561152;}
+fn st_tx(s) {return s+593920;}
+fn st_rx(s) {return s+594048;}
+fn st_pending(s,direction) {return s+594176+direction*8;}
+fn st_host_signature(s) {return s+594192;}
 fn st_sid(s) {return s+160;}
 fn st_pub(s) {return s+192;}
 fn st_seed(s) {return s+224;}
@@ -40,10 +51,19 @@ fn ssh_error(s) {
 }
 fn ssh_fd(s) {if !st_live(s) {return -1;}return load64(s);}
 fn ssh_epoch(s) {if !st_live(s) {return 0;}return load64(s+40);}
+fn ssh_cipher_tx(s) {
+    if !ssh_epoch(s) {return 0;}
+    return sp_cipher_name(load64(st_tx(s)+56));
+}
+fn ssh_cipher_rx(s) {
+    if !ssh_epoch(s) {return 0;}
+    return sp_cipher_name(load64(st_rx(s)+56));
+}
 fn st_fail(s,why) {
     if st_live(s) {
         store64(s+24,why);store64(s+32,-1);
         crypto_wipe(s+160,224);
+        crypto_wipe(st_tx(s),336);
         syscall(48,load64(s),2,0,0,0,0);
     }
     return 0;
@@ -131,15 +151,25 @@ fn st_exact(s,p,n,deadline) {
 }
 fn st_read(s) {
     if !st_live(s) {return 0;}
+    if !sp_available(st_rx(s)) {return st_fail(s,"SSH receive key exhausted");}
     let deadline=st_deadline(s);let raw=st_raw(s);
     if !st_exact(s,raw,4,deadline) {return 0;}
-    let total=sp_wire_size(cr_load32be(raw),load64(st_rx(s)+56));
+    let total=sp_peek(st_rx(s),raw);
     if !total {return st_fail(s,"Invalid SSH packet length");}
     if !st_exact(s,raw+4,total-4,deadline) {return 0;}
     let n=sp_unpack(st_rx(s),raw,total);
     if !n {return st_fail(s,"Invalid SSH packet");}
     if load8(st_in(s))==1 {return st_fail(s,"Peer sent SSH disconnect");}
     return n;
+}
+fn st_channels_free(s) {
+    let i=0;
+    while i<sc_limit() {
+        let q=load64(sc_table(s)+i*8);
+        if q {cr_free(q,sc_size());}
+        i=i+1;
+    }
+    return 0;
 }
 fn ssh_close(s) {
     if s<=0 {return 0;}
@@ -149,7 +179,7 @@ fn ssh_close(s) {
         st_send(s,st_out(s),sw_size(c));
     }
     syscall(3,load64(s),0,0,0,0,0);
-    cr_free(load64(s+112),load64(s+152));
+    st_channels_free(s);
     cr_free(load64(s+144),2097152);
     cr_free(load64(s+960),st_ahead_size());
     return cr_free(s,st_size());

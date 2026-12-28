@@ -104,11 +104,18 @@ fn skey_prove_tail(comment,remaining,block) {
 }
 
 // Exact padding sequence, including zero padding on an aligned record.
-requires n>=0 && n<16 && readable_bytes(p,n);
+requires n>=0 && n<8 && readable_bytes(p,n);
+reads bytes(p,n);
+modifies nothing;
+ensures result==(forall j in 0..7: j>=n || load8(p+j)==j+1);
+fn skey_prove_padding(p,n) {return skey_padding(p,n);}
+
+// This branch consumes a complete eight-byte prefix before its tail.
+requires n>=8 && n<16 && readable_bytes(p,n);
 reads bytes(p,n);
 modifies nothing;
 ensures result==(forall j in 0..15: j>=n || load8(p+j)==j+1);
-fn skey_prove_padding(p,n) {return skey_padding(p,n);}
+fn skey_prove_padding_long(p,n) {return skey_padding(p,n);}
 
 // Verify the only seed publication step on symbolic inputs at four
 // disjoint model addresses. A mismatch preserves every destination byte.

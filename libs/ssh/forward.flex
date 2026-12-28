@@ -7,9 +7,10 @@ fn sfr_options(listener,port,ms) {
         && ms>=1 && ms<=0x7fffffff;
 }
 // Reject an unavailable connection before taking a client from the queue.
-fn sfr_ready(s) {
+fn sfr_eligible(s) {
     return ssh_authenticated(s) && !st_server(s) && !sc_get(s) && sn_fd(ssh_fd(s));
 }
+fn sfr_ready(s) {return sfr_eligible(s) && sg_idle(s);}
 fn sfr_host(host) {
     if !cr_span(host,256) {return 0;}
     let i=0;
@@ -110,14 +111,16 @@ fn sfr_polled(ready,ms,local,remote) {
     if remote&8 {return -1;}
     return 0;
 }
-fn sfr_wait(w,fd,events,transport,ms) {
+fn sfr_wait_until(w,fd,events,transport,ms,expire) {
     // Disable inactive descriptors completely, including unsolicited HUP.
     if !events {fd=-1;}
     store64(w,(fd&0xffffffff)|(events<<32));
     store64(w+8,(transport&0xffffffff)|(1<<32));
     let ready=syscall(7,w,2,ms,0,0,0);
+    if !expire {ms=0;}
     return sfr_polled(ready,ms,load8(w+6),load8(w+14));
 }
+fn sfr_wait(w,fd,events,transport,ms) {return sfr_wait_until(w,fd,events,transport,ms,1);}
 
 // The first 32 scratch bytes hold two pollfds or a timespec, and a stream ID.
 // Try both directions every turn and pump at most one incoming SSH packet.
@@ -126,9 +129,13 @@ fn sfr_relay(s,fd,ms,w) {
     let up=w+32;let down=up+sfr_slot();
     cr_clear16(up);cr_clear16(down);
     let sent_eof=0;let sent_fin=0;
-    let deadline=sn_deadline(sn_clock(w),ms);
-    if deadline<0 {return 0;}
+    let deadline=0;
+    if ms {
+        deadline=sn_deadline(sn_clock(w),ms);
+        if deadline<0 {return 0;}
+    }
     while 1 {
+        if !ssh_channel_closed(s) && !ssh_keepalive_tick(s) {return 0;}
         let progress=0;
         let pending=ssh_channel_pending(s);
         if pending<0 {return 0;}
@@ -159,17 +166,21 @@ fn sfr_relay(s,fd,ms,w) {
             if load64(up+8) {
                 let n=sfr_packet(load64(up+8),ssh_channel_capacity(s));
                 if n {
-                    if !ssh_channel_write(s,up+16+load64(up),n) || sfr_advance(up,n)!=1 {return 0;}
-                    progress=1;
+                    let sent=ssh_channel_try_write(s,up+16+load64(up),n);
+                    if sent<0 || (sent && sfr_advance(up,sent)!=1) {return 0;}
+                    if sent {progress=1;}
                 }
             }
         }
         let closed=ssh_channel_closed(s);
         if sent_fin && (sent_eof || closed) {return load64(up+8)==0;}
-        let now=sn_clock(w);
-        if progress {deadline=sn_deadline(now,ms);}
-        let wait=sn_left(now,deadline);
-        if !wait {return 0;}
+        let wait= -1;
+        if ms {
+            let now=sn_clock(w);
+            if progress {deadline=sn_deadline(now,ms);}
+            wait=sn_left(now,deadline);
+            if !wait {return 0;}
+        }
         let queued=!closed && ssh_channel_queued(s);
         if progress || queued {wait=0;}
         let events=sfr_events(sent_eof,closed,load64(up+8),load64(down+8));
@@ -178,7 +189,9 @@ fn sfr_relay(s,fd,ms,w) {
             transport=ssh_fd(s);
             if transport<0 {return 0;}
         }
-        let pump=sfr_wait(w,fd,events,transport,wait);
+        let delay=wait;
+        if !closed {delay=ssh_keepalive_wait(s,wait);}
+        let pump=sfr_wait_until(w,fd,events,transport,delay,delay==wait);
         if pump<0 || ((queued || pump) && !ssh_channel_pump(s)) {return 0;}
     }
     return 0;

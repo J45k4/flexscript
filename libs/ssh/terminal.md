@@ -1,18 +1,19 @@
 # SSH terminal and command execution
 
 Import `"ssh"` or `"ssh/terminal.flex"`. Pass an authenticated client
-connection with no open channel. Each call opens one session, handles its
+connection with no selected channel. Each call opens one session, handles its
 I/O and closes the channel. The caller owns the connection and eventually
-calls `ssh_close(s)`. The implementation uses native Linux x86-64 syscalls
-and the [channel API](channel.flex).
+calls `ssh_close(s)`. The implementation uses Linux system calls and the
+[channel API](channels.md). For ARM64 use the [cross-builder](arm64.md).
 
 | Call | Behavior |
 | --- | --- |
 | `ssh_shell(s,term)` | Request a remote PTY and interactive shell. A null or empty terminal name selects `xterm-256color`. |
 | `ssh_exec(s,command)` | Request a command without a PTY. Connect stdin, stdout and stderr to the remote process. |
+| `ssh_terminal(s,command,term,tunnels)` | Pass a null command for a shell and a null terminal name to disable the PTY. Pass 0 or a [tunnel set](tunnels.md) on the same connection. |
 | `ssh_exec_capture(s,command,out,capacity,err,err_capacity,counts)` | Send EOF immediately and capture stdout and stderr in separate binary buffers. |
 
-All three return the remote exit status, including a nonzero status, or
+All four return the remote exit status, including a nonzero status, or
 `-1` on failure or missing status. A remote exit signal supplies no numeric
 status. Commands and terminal names are NUL-terminated. The server decides
 how to interpret the command string. Avoid interpolating untrusted text.
@@ -26,9 +27,11 @@ channel data goes to stdout and extended stderr data to stderr. A remote
 PTY generally merges both at the server. Remote bytes reach the terminal
 unchanged, including escape sequences.
 
-The loop polls stdin, the SSH socket, output descriptors with queued bytes
-and a private signal descriptor. It buffers at most one 32 KiB chunk of
-stdin and two 32 KiB chunks of output in addition to the channel's own
+The loop polls stdin, the SSH socket, output descriptors with queued bytes,
+a private signal descriptor and any supplied forwarding endpoints. The
+caller owns the tunnel set and must free it after the call. The loop
+services configured keepalives while waiting. It buffers at most one 32 KiB
+chunk of stdin and two 32 KiB chunks of output in addition to the channel's own
 receive window. It sends stdin only with channel credit and a writable
 socket. Short local writes preserve the unconsumed suffix. A stalled stream
 can delay later output when both slots fill. The loop continues processing
@@ -36,13 +39,14 @@ channel control messages. Each local read or write temporarily enables
 `O_NONBLOCK` if needed and restores the original file status flags.
 
 Local EOF sends SSH EOF after buffered input. The client continues draining
-output. Remote EOF alone still allows input until exit or close. The channel
-implementation's packet timeout applies during an in-progress packet or
-close. An otherwise idle session can wait indefinitely.
+output. Remote EOF alone still allows input until exit or close. After
+both EOFs and output drain, the loop keeps servicing tunnels and keepalives
+until CLOSE under one session timeout. It can still receive exit status
+during that wait. An otherwise idle session can wait indefinitely.
 
 ## Terminal and signals
 
-A shell saves the Linux terminal attributes on stdin, enables raw
+When a PTY is requested, the client saves the Linux terminal attributes on stdin, enables raw
 eight-bit input and disables echo, local signal generation and output
 translation. Control keys such as Ctrl-C and Ctrl-Z travel to the remote
 PTY. Redirected input skips the local mode change. The client reads window
@@ -54,8 +58,8 @@ During streaming, HUP, INT, QUIT, PIPE, TERM, TSTP, TTIN and TTOU abort the
 call with `-1`. A private `signalfd` receives only signals newly blocked
 by the calling thread. No process-wide handler is replaced. Use a single
 thread or keep the same signals blocked on other threads. Cleanup restores
-the terminal before restoring the original signal mask and waiting for
-channel close. Signal handling may wait for channel setup or a synchronous
+the terminal before restoring the original signal mask and completing
+any remaining teardown. Signal handling may wait for channel setup or a synchronous
 packet operation.
 An uncatchable kill or abnormal process crash can prevent restoration.
 

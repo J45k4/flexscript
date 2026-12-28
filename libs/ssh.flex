@@ -1,5 +1,12 @@
-// Native SSH-2 for Linux x86-64. All credentials and trust inputs are explicit.
+// Native SSH-2 for Linux. Embedders opt into discovery and enrollment.
 import "ssh/terminal.flex";
 import "ssh/server.flex";
 import "ssh/sftp.flex";
 import "ssh/forward.flex";
+import "ssh/config.flex";
+import "ssh/mfa.flex";
+import "ssh/sk.flex";
+import "ssh/enroll.flex";
+import "ssh/tunnels.flex";
+import "ssh/control.flex";
+import "ssh/jump.flex";

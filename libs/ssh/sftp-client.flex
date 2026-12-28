@@ -4,14 +4,17 @@ import "sftp-packet.flex";
 
 // 0 session, 8 request ID, 16 status, 24 active OPEN/OPENDIR type,
 // 32 opaque handle length, 40 remaining names (-1 EOF), 48 stream,
-// 56 stderr budget, 64 cursor, 96 staged ATTRS, 160 handle (256 bytes).
+// 56 stderr budget, 64 cursor, 96 staged ATTRS, 152 channel handle,
+// 160 SFTP file or directory handle (256 bytes).
 // Local transfers use 416..511 for random staging names, 512..4607 for
 // the parent path. One reusable packet follows a four-byte length prefix.
+// A pipelined transfer also uses 16 slots (ID, offset, length, retries).
 fn sf_cursor(f) {return f+64;}
 fn sf_attributes(f) {return f+96;}
 fn sf_handle(f) {return f+160;}
 fn sf_frame(f) {return f+4608;}
-fn sf_context_size() {return 4608+4+262144;}
+fn sf_slots(f) {return f+4608+8+262144;}
+fn sf_context_size() {return 4608+8+262144+512;}
 fn ssh_sftp_status(f) {
     if f<=0 {return -1;}
     return load64(f+16);
@@ -22,15 +25,17 @@ fn sf_local(f) {
     if !ssh_sftp_failed(f) {store64(f+16,-1);}
     return 0;
 }
+fn sf_selected(f) {return ssh_channel_current(load64(f))==load64(f+152);}
 // Public operations start with a local error until a response succeeds.
 // A directory batch owns the packet until explicitly closed.
 fn sf_start(f,active) {
     if ssh_sftp_failed(f) {return 0;}
     store64(f+16,-1);
-    return load64(f+24)==active;
+    return sf_selected(f) && load64(f+24)==active;
 }
 fn sf_exact(f,p,n) {
     while n>0 {
+        if !sf_selected(f) {return 0;}
         let got=ssh_channel_read(load64(f),p,n,f+48);
         if got<=0 || got>n {return 0;}
         let stream=load64(f+48);
@@ -64,17 +69,25 @@ fn sf_by_handle(f,kind) {
     sw_string(c,sf_handle(f),load64(f+32));
     return c;
 }
-fn sf_exchange(f,expected) {
-    let c=sf_cursor(f);
-    let n=sw_size(c);
+fn sf_send(f) {
+    let n=sw_size(sf_cursor(f));
     if !sf_packet_size(n) {return sf_local(f);}
     let p=sf_frame(f);
     cr_store32be(p,n);
+    if !sf_selected(f) || !ssh_channel_write(load64(f),p,n+4) {return sf_fail(f);}
+    return 1;
+}
+fn sf_receive(f) {
+    let p=sf_frame(f);
     store64(f+56,65536);
-    if !ssh_channel_write(load64(f),p,n+4) || !sf_exact(f,p,4) {return sf_fail(f);}
-    n=cr_load32be(p);
+    if !sf_exact(f,p,4) {return sf_fail(f);}
+    let n=cr_load32be(p);
     if !sf_packet_size(n) || !sf_exact(f,p+4,n) {return sf_fail(f);}
-    sw_begin(c,p+4,n);
+    return sw_begin(sf_cursor(f),p+4,n);
+}
+fn sf_exchange(f,expected) {
+    if !sf_send(f) {return 0;}
+    let c=sf_receive(f);if !c {return 0;}
     let id=load64(f+8);
     if expected==2 {id=3;}
     let kind=sf_reply_header(c,expected,id);
@@ -92,10 +105,11 @@ fn ssh_sftp_open(s) {
     let f=cr_alloc(sf_context_size());
     if !f {return 0;}
     if !ssh_channel_subsystem(s,"sftp") {return cr_free(f,sf_context_size());}
-    store64(f,s);
+    store64(f,s);store64(f+152,ssh_channel_current(s));
+    if !load64(f+152) {return cr_free(f,sf_context_size());}
     let c=sf_begin(f,1);
     if !sf_exchange(f,2) || !sf_extensions(c) {
-        ssh_channel_close(s);
+        if sf_selected(f) {ssh_channel_close(s);}
         return cr_free(f,sf_context_size());
     }
     return f;
@@ -133,9 +147,13 @@ fn sf_release(f,ok) {
 }
 fn ssh_sftp_close(f) {
     if f<=0 {return 0;}
+    let s=load64(f);let saved=ssh_channel_current(s);
+    let switched=saved!=load64(f+152);
+    if switched && !ssh_channel_select(s,load64(f+152)) {return cr_free(f,sf_context_size());}
     let ok=!ssh_sftp_failed(f);
     if ok && load64(f+24) {ok=sf_release(f,1);}
-    let closed=ssh_channel_close(load64(f));
+    let closed=sf_selected(f) && ssh_channel_close(s);
+    if switched && !ssh_channel_select(s,saved) {ok=0;}
     cr_free(f,sf_context_size());
     return ok && closed;
 }

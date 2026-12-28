@@ -1,15 +1,31 @@
 import "../transport.flex";
 
-// Check the rekey triggers against the six high octets of the actual
-// counter, independently of the two uint32 loads in the implementation.
+// The GCM boundary is expressed as six high octets, independently of
+// the implementation's two uint32 loads. ChaCha uses the SSH sequence.
 requires readable_bytes(d,64);
 requires limit>=16384 && limit<=1073741824;
 reads bytes(d,64);
 modifies nothing;
 ensures result==(load64(d+32)>=limit || load64(d+40)>=8388608 ||
-    (load8(d+20)==255 && load8(d+21)==255 && load8(d+22)==255 &&
+    (load64(d+56)==3 && load64(d+48)>=0x100000000-65536) ||
+    (load64(d+56)!=3 && load8(d+20)==255 && load8(d+21)==255 && load8(d+22)==255 &&
      load8(d+23)==255 && load8(d+24)==255 && load8(d+25)==255));
 fn st_prove_due(d,limit) {return st_due(d,limit);}
+
+// Each traffic state and both pending choices are disjoint from the
+// application send buffer, retained signature and multi-channel table.
+ensures result==598016;
+fn st_prove_layout() {
+    let s=4096;let end=s+st_size();
+    let tx=st_tx(s);let rx=st_rx(s);
+    let first=st_pending(s,0);let second=st_pending(s,1);
+    let signature=st_host_signature(s);let data=st_out(s);
+    let channels=sc_table(s);let count=sc_limit();
+    assert data+65536<=tx && tx+128<=rx && rx+128<=first;
+    assert first+8<=second && second+8<=signature && signature+64<=channels;
+    assert channels+count*8<=end;
+    return end-s;
+}
 
 requires writable_bytes(s,72);
 requires s>0;

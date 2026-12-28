@@ -10,7 +10,7 @@ reads bytes(s,120);
 modifies nothing;
 ensures result==(load64(s+24)==0 && load64(s+32)==3 && load64(s+8)==0
     && load64(s+112)==0 && load64(s)>=0 && load64(s)<=2147483647);
-fn sfr_prove_ready(s) {return sfr_ready(s);}
+fn sfr_prove_ready(s) {return sfr_eligible(s);}
 
 // For all sockaddr bytes and returned lengths, an accepted endpoint is
 // exactly IPv4 loopback with a nonzero, correctly decoded network port.

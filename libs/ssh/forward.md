@@ -1,6 +1,6 @@
 # Forward one local TCP connection
 
-On native Linux x86-64, import `"ssh/forward.flex"`. The
+On Linux x86-64 or [ARM64](arm64.md), import `"ssh/forward.flex"`. The
 [forwarder](forward.flex) accepts one IPv4 loopback client and opens one
 RFC 4254 `direct-tcpip` channel on an authenticated SSH client connection.
 The SSH server connects to the configured destination. In this example,
@@ -34,7 +34,7 @@ listener and destination stable and exclusively owned during the call.
   1–255 printable ASCII bytes without spaces and a port in 1–65535.
   The SSH server resolves the host and enforces its forwarding policy.
   A local client cannot choose a different target through the byte stream.
-  There is no SOCKS, HTTP CONNECT or remote listener protocol.
+  For SOCKS5, multiple clients or remote listeners, use [persistent forwarding](tunnels.md).
 * **Any local process able to connect to the listener can use the service.**
   Loopback binding does not authenticate local users. Limit the lifetime
   of the listener and restrict permitted destinations on the SSH server.

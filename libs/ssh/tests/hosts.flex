@@ -137,6 +137,34 @@ fn shost_test_policy(p,pub) {
     return 0;
 }
 
+// Exercise the enrollment distinctions in the normal offline suite too.
+// The same buffers are used by the guard-page and exact-object tests.
+fn shost_test_status(p,n,pub) {
+    return shost_scan_status(p,n,"example.test",12,pub,p+1024);
+}
+fn shost_test_states(p,pub) {
+    let a=shost_test_key();let b=shost_test_other();
+    if shost_test_status(p,0,pub)!=0 {return 44;}
+    let n=shost_test_line(p,"*.test,!example.test",b);
+    if shost_test_status(p,n,pub)!=0 {return 45;}
+    n=shost_test_line(p,shost_test_hash(),b);
+    if shost_test_status(p,n,pub)!= -1 {return 46;}
+    store8(p+n,10);n=n+1;
+    n=n+shost_test_line(p+n,"*.test",a);
+    if shost_test_status(p,n,pub)!=1 {return 47;}
+    store8(p+n,10);n=n+1;
+    n=n+shost_test_line(p+n,"@revoked *",a);
+    if shost_test_status(p,n,pub)!= -2 {return 48;}
+    store8(p+n,10);n=n+1;
+    n=n+shost_test_line(p+n,"@unknown other",b);
+    if shost_test_status(p,n,pub)!= -3 {return 49;}
+    n=shost_test_line(p,"@cert-authority *",a);
+    if shost_test_status(p,n,pub)!= -1 {return 50;}
+    n=shost_test_line(p,"@revoked |1|AAECAwQFBgcICQoLDA0ODxAREhM=|d0hCUhtedqDmZe+GOclev4GRnCg=",a);
+    if shost_test_status(p,n,pub)!= -2 {return 51;}
+    return 0;
+}
+
 fn shost_test_bad(p,pub) {
     let h="example.test";
     let n=shost_test_line(p,h,shost_test_key());
@@ -197,6 +225,7 @@ fn shost_test_cases(p,end,host_end,pub) {
     if !code {code=shost_test_public(p,pub);}
     if !code {code=shost_test_names(p,pub);}
     if !code {code=shost_test_policy(p,pub);}
+    if !code {code=shost_test_states(p,pub);}
     if !code {code=shost_test_bad(p,pub);}
     if !code {code=shost_test_guards(p,end,host_end,pub);}
     return code;

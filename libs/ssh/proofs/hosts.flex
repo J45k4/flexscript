@@ -42,17 +42,19 @@ fn shost_prove_blob(p,n) {return shost_ed_blob(p,n);}
 // Two disjoint model buffers with fully symbolic contents. Check an
 // arbitrary scan prefix and the exact 32-byte comparison at wire offset 19.
 requires readable_bytes(4096,51) && readable_bytes(8192,32);
-requires prior>=-1 && prior<=1 && matched>=-1 && matched<=1 && kind>=-1 && kind<=1;
 reads bytes(4096,51),bytes(8192,32);
 modifies nothing;
-ensures result>=-1 && result<=1;
-ensures (result<0)==(prior<0 || kind<0 || matched<0 || marker<0 || marker>2 ||
-    (marker==1 && kind==1 && matched==1 && (forall i in 0..32: load8(4115+i)==load8(8192+i))));
-ensures result!=1 || prior==1 || (marker==0 && matched==1 && kind==1 &&
-    (forall i in 0..32: load8(4115+i)==load8(8192+i)));
-ensures result!=0 || (prior==0 && (marker!=0 || matched!=1 || kind!=1 ||
-    !(forall i in 0..32: load8(4115+i)==load8(8192+i))));
+ensures result>=-3 && result<=1;
+ensures (result==-3)==(prior< -2 || prior>1 || kind<0 || kind>1 || matched<0 ||
+    matched>1 || marker<0 || marker>2);
+ensures result==-3 || ((result==0)==(prior==0 && matched==0));
+ensures result==-3 || ((result==-2)==(prior==-2 ||
+    (marker==1 && kind==1 && matched==1 && (forall i in 0..32: load8(4115+i)==load8(8192+i)))));
+ensures result<=-2 || ((result==1)==(prior==1 || (marker==0 && matched==1 && kind==1 &&
+    (forall i in 0..32: load8(4115+i)==load8(8192+i)))));
 fn shost_prove_decision(prior,marker,matched,kind) {
+    let same=crypto_equal(4115,8192,32);
+    assert same==(forall j in 0..32: load8(4115+j)==load8(8192+j));
     return shost_decide(prior,marker,matched,kind,4096,8192);
 }
 
@@ -81,8 +83,12 @@ ensures result>=64+name_len+9 && result<64+name_len+9+64;
 ensures (result&63)==0 && result<=384;
 fn shost_prove_padding(name_len) {return shost_padded(64+name_len);}
 
+// Prove the selector independently from the word addition.
+ensures result==((b&c)|((~b)&d));
+fn shost_prove_choose(b,c,d) {return cr_sha2_ch(b,c,d);}
+
 requires t>=0 && t<80;
-ensures t>=20 || result==((b&c)|((~b)&d))+0x5a827999;
+ensures t>=20 || result==((b&c)^((~b)&d))+0x5a827999;
 ensures t<20 || t>=40 || result==(b^c^d)+0x6ed9eba1;
 ensures t<40 || t>=60 || result==((b&c)^(b&d)^(c&d))+0x8f1bbcdc;
 ensures t<60 || result==(b^c^d)+0xca62c1d6;

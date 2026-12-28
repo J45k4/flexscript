@@ -1,4 +1,4 @@
-// RFC 4252 public-key authentication. No credentials or agent requests
+// RFC 4252 authentication. No credentials or agent requests
 // until the client has matched a host pin or known_hosts record.
 import "transport.flex";
 import "keys.flex";
@@ -23,16 +23,67 @@ fn su_expect(s,type) {
     let c=st_reader(s,n);
     return sw_match(c,"ssh-userauth") && sw_left(c)==0;
 }
+fn su_start(s) {return su_service(s,5) && su_expect(s,6);}
+// Keep the exact client username carried on the wire. The connection
+// owner may use it to bind shared sessions only after final success.
+fn su_record_user(s,user,n) {
+    if st_size()<597248 || n<1 || n>255 {return 0;}
+    cr_copy(s+596992,user,n);store8(s+596992+n,0);
+    return 1;
+}
+fn ssh_authenticated_user(s) {
+    if !ssh_authenticated(s) || st_server(s) || st_size()<597248 || !load8(s+596992) {return 0;}
+    return s+596992;
+}
+fn su_userauth(s,user,method) {
+    let c=st_writer(s,50);
+    let n=sw_len(user);
+    if !su_record_user(s,user,n) {sw_error(c);return c;}
+    sw_string(c,s+596992,n);sw_text(c,"ssh-connection");sw_text(c,method);
+    return c;
+}
+// A banner may precede any authentication reply. Bound the number and
+// parse both strings, but never render untrusted banner bytes locally.
+fn su_login_next(s) {
+    let count=0;
+    while count<16 {
+        let n=st_receive(s);if !n {return 0;}
+        if load8(st_in(s))!=53 {return n;}
+        let c=st_reader(s,n);
+        sw_field(c);sw_field(c);
+        if sw_left(c)!=0 {return 0;}
+        count=count+1;
+    }
+    return 0;
+}
+// Only an exact SSH_MSG_USERAUTH_SUCCESS authenticates. Partial success
+// is a distinct instruction to an opt-in caller, never a truthy login.
+fn su_login_decision(type,n,partial,offer,left) {
+    if type==52 {return n==1;}
+    if type==51 && partial==1 && offer>0 && left==0 {return 2;}
+    return 0;
+}
+fn su_login_reply(s) {
+    let n=su_login_next(s);if !n {return 0;}
+    let type=load8(st_in(s));
+    if type!=51 {return su_login_decision(type,n,0,0,0);}
+    let c=st_reader(s,n);
+    let offer=kx_choice(c,"keyboard-interactive");
+    let partial=sw_get8(c);
+    return su_login_decision(type,n,partial,offer,sw_left(c));
+}
 // The 36 bytes before each payload are reserved for the signature input:
 // string(session_id) followed by the exact unmodified userauth request.
 fn su_prefix(p,sid) {
     cr_store32be(p-36,32);cr_copy(p-32,sid,32);
     return p-36;
 }
-fn su_request(s,user,seed,agent,pub,sig) {
-    if !su_service(s,5) || !su_expect(s,6) {return 0;}
-    let c=st_writer(s,50);
-    sw_text(c,user);sw_text(c,"ssh-connection");sw_text(c,"publickey");
+fn su_key_send(s,user,seed,agent,pub,sig) {
+    return su_start(s) && su_key_submit(s,user,seed,agent,pub,sig);
+}
+// For callers that already negotiated the service and received PK_OK.
+fn su_key_submit(s,user,seed,agent,pub,sig) {
+    let c=su_userauth(s,user,"publickey");
     sw_byte(c,1);sw_text(c,"ssh-ed25519");sw_ed_put(c,pub,32);
     if !sw_ok(c) {return 0;}
     let msg=su_prefix(st_out(s),st_sid(s));let n=36+sw_size(c);
@@ -41,30 +92,22 @@ fn su_request(s,user,seed,agent,pub,sig) {
         let left=sn_left(sn_now(),st_deadline(s));
         ok=left && ssh_agent_sign(agent,pub,msg,n,sig,left);
     }else {ok=crypto_ed25519_sign(seed,msg,n,sig);}
-    if !ok || !sw_ed_put(c,sig,64) || !st_message(s,c) {return 0;}
-    let count=0;
-    while count<16 {
-        let size=st_receive(s);if !size {return 0;}
-        let type=load8(st_in(s));
-        if type==52 {return size==1;}
-        // Do not display untrusted terminal control codes in banners.
-        if type!=53 {return 0;}
-        c=st_reader(s,size);
-        sw_field(c);sw_field(c);
-        if sw_left(c)!=0 {return 0;}
-        count=count+1;
-    }
-    return 0;
+    return ok && sw_ed_put(c,sig,64) && st_message(s,c);
+}
+// Ordinary key and agent callers do not opt in to an interactive prompt.
+fn su_request(s,user,seed,agent,pub,sig) {
+    return su_key_send(s,user,seed,agent,pub,sig) && su_login_reply(s)==1;
 }
 fn su_complete(s,ok) {
     if !st_live(s) || ok!=1 || !su_allowed(load64(s+32),st_server(s),st_server(s)) {return 0;}
     store64(s+32,3);return 1;
 }
-fn su_result(s,ok) {
+fn su_finish(s,ok,why) {
     store64(s+56,0);
     if su_complete(s,ok) {return 1;}
-    return st_fail(s,"SSH public-key authentication failed");
+    return st_fail(s,why);
 }
+fn su_result(s,ok) {return su_finish(s,ok,"SSH public-key authentication failed");}
 fn ssh_auth_seed(s,user,seed) {
     if !su_ready(s,user,0) {return 0;}
     let w=cr_alloc(96);if !w {return 0;}

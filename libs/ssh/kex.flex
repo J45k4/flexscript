@@ -1,6 +1,5 @@
-// SSH-2 transport negotiation, RFC 4253 and RFC 8731. This profile
-// intentionally offers one choice per negotiated algorithm. AES-GCM
-// authenticates packets itself, so no standalone MAC is ever installed.
+// SSH-2 transport negotiation, RFC 4253 and RFC 8731. Each direction
+// selects its own AEAD according to the client's preference order.
 import "stream.flex";
 import "../crypto/curve25519.flex";
 
@@ -9,36 +8,78 @@ fn kx_names(server,initial) {
     if server {return "curve25519-sha256,kex-strict-s-v00@openssh.com";}
     return "curve25519-sha256,kex-strict-c-v00@openssh.com";
 }
+fn kx_ciphers() {return "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com";}
 fn kx_propose(c,p,server,initial) {
     sw_begin(c,p,1024);sw_byte(c,20);
     let cookie=sw_take(c,16);
     if !cookie || !crypto_random(cookie,16) {return 0;}
     sw_text(c,kx_names(server,initial));sw_text(c,"ssh-ed25519");
-    sw_text(c,"aes128-gcm@openssh.com");sw_text(c,"aes128-gcm@openssh.com");
+    sw_text(c,kx_ciphers());sw_text(c,kx_ciphers());
     sw_text(c,"hmac-sha2-256");sw_text(c,"hmac-sha2-256");
     sw_text(c,"none");sw_text(c,"none");sw_text(c,"");sw_text(c,"");
     sw_byte(c,0);sw_word(c,0);
     return sw_size(c);
 }
-// A valid nonempty RFC 4251 name-list. Return 2 for a first-choice
-// match, 1 for a later match, 0 for no match, -1 for malformed input.
-fn kx_find(p,n,name) {
-    if !p || n<1 {return -1;}
-    let i=0;let start=0;let found=0;
-    while i<=n {
-        if i==n || load8(p+i)==44 {
-            let size=i-start;
-            if !size || size>64 {return -1;}
-            if !found && sw_eq(p+start,size,name) {found=1+(start==0);}
-            start=i+1;
-        }else if load8(p+i)<33 || load8(p+i)>126 {return -1;}
+// A server keeps the first common cipher in the client's list. As a
+// client, larger IDs rank earlier in kx_ciphers(). Unknown names have ID 0.
+fn kx_prefer(server,selected,next) {
+    if !selected || (!server && next>selected) {return next;}
+    return selected;
+}
+fn kx_cipher_id(p,n) {
+    if n==29 && crypto_equal(p,sp_cipher_name(3),29) {return 3;}
+    if n==22 && crypto_equal(p,sp_cipher_name(2),22) {return 2;}
+    if n==22 && crypto_equal(p,sp_cipher_name(1),22) {return 1;}
+    return 0;
+}
+// One RFC 4251 algorithm name, up to 64 printable US-ASCII bytes.
+// A comma terminates the current name and belongs to neither entry.
+requires n>=0 && n<=262144 && readable_bytes(p,n);
+reads bytes(p,n);
+modifies nothing;
+ensures result== -1 || (result>=1 && result<=64 && result<=n);
+ensures result<0 || result==n || load8(p+result)==44;
+fn kx_name_size(p,n) {
+    let i=0;
+    invariant i>=0 && i<=n && i<=64;
+    decreases n-i;
+    while i<n {
+        let c=load8(p+i);
+        if c==44 && i {return i;}
+        if c==44 || c<33 || c>126 || i==64 {return -1;}
         i=i+1;
     }
-    return found;
+    if !i {return -1;}
+    return i;
+}
+// Validate the full name-list, including any suffix after a match. With
+// name=0 select a cipher, otherwise distinguish first and later matches.
+fn kx_list(p,n,name,server) {
+    if n<1 || n>262144 || !cr_span(p,n) {return -1;}
+    let at=0;let found=0;
+    while at<n {
+        let size=kx_name_size(p+at,n-at);
+        if size<1 {return -1;}
+        if !name {found=kx_prefer(server,found,kx_cipher_id(p+at,size));}
+        else if !found && sw_eq(p+at,size,name) {found=1+(at==0);}
+        at=at+size;
+        if at==n {return found;}
+        at=at+1;
+    }
+    return -1;
+}
+fn kx_find(p,n,name) {return kx_list(p,n,name,0);}
+fn kx_cipher(c,server) {
+    let list=sw_field(c);
+    return kx_list(list,sw_length(c),0,server);
 }
 fn kx_choice(c,name) {
     let list=sw_field(c);
     return kx_find(list,sw_length(c),name);
+}
+fn kx_optional_list(c) {
+    let list=sw_field(c);
+    return list && (!sw_length(c) || kx_find(list,sw_length(c),"")>=0);
 }
 fn kx_first_ok(strict,sequence) {return !strict || sequence==1;}
 fn kx_discard(guess,kex,host) {return guess && (kex!=2 || host!=2);}
@@ -49,27 +90,28 @@ fn kx_negotiate(s,c,p,n) {
     let alg=sw_field(c);let size=sw_length(c);
     let kex=kx_find(alg,size,"curve25519-sha256");
     let host=kx_choice(c,"ssh-ed25519");
-    if kex<=0 || host<=0 || kx_choice(c,"aes128-gcm@openssh.com")<=0
-        || kx_choice(c,"aes128-gcm@openssh.com")<=0 {return 0;}
-    // RFC 5647 AEAD ignores the peer's MAC preference. Both MAC fields
-    // must still parse as name-lists.
-    let i=0;
-    while i<2 {
-        let mac=sw_field(c);
-        if !mac || (sw_length(c) && kx_find(mac,sw_length(c),"")<0) {return 0;}
-        i=i+1;
-    }
+    let c2s=kx_cipher(c,st_server(s));
+    let s2c=kx_cipher(c,st_server(s));
+    if kex<=0 || host<=0 || c2s<=0 || s2c<=0 {return 0;}
+    // All offered ciphers provide authentication. Both MAC fields must
+    // still parse as name-lists.
+    if !kx_optional_list(c) || !kx_optional_list(c) {return 0;}
     if kx_choice(c,"none")<=0 || kx_choice(c,"none")<=0 {return 0;}
-    sw_field(c);sw_field(c);
+    if !kx_optional_list(c) || !kx_optional_list(c) {return 0;}
     let guess=sw_get8(c);
     if sw_get32(c) || sw_left(c)!=0 {return 0;}
+    let strict=load64(s+48);
     if !ssh_epoch(s) {
         let marker="kex-strict-s-v00@openssh.com";
         if st_server(s) {marker="kex-strict-c-v00@openssh.com";}
-        let strict=kx_find(alg,size,marker)>0;
+        strict=kx_find(alg,size,marker)>0;
         if !kx_first_ok(strict,load64(st_rx(s)+48)) {return 0;}
-        store64(s+48,strict);
     }
+    // ChaCha uses the SSH sequence as its nonce. Require strict KEX from
+    // the initial exchange onward and never silently choose another cipher.
+    if !sp_allowed(c2s,strict) || !sp_allowed(s2c,strict) {return 0;}
+    store64(s+48,strict);
+    store64(st_pending(s,0),c2s);store64(st_pending(s,1),s2c);
     if kx_discard(guess,kex,host) {return 2;}
     return 1;
 }
@@ -148,7 +190,25 @@ fn kx_session_id(s,hash) {
     if !load64(s+40) {cr_copy(st_sid(s),hash,32);}
     return st_sid(s);
 }
-// RFC 4253 section 7.2. Each requested value fits a single digest.
+// Retain the signature over the session ID for an independent verifier.
+// Later exchanges sign a different hash and must leave this pair intact.
+fn kx_record_signature(s,sig,verified) {
+    if verified!=1 {return 0;}
+    if !load64(s+40) {cr_copy(st_host_signature(s),sig,64);}
+    return 1;
+}
+// RFC 4253 section 7.2. Keep the four first digests at 384..511.
+// The reply is finished, so 1728..1855 now holds two complete traffic
+// keys. Only ChaCha needs a second digest, HASH(K || H || K1).
+fn kx_key(w,direction) {return w+1728+direction*64;}
+fn kx_expand(w,direction,cipher) {
+    let key=kx_key(w,direction);
+    cr_copy(key,w+448+direction*32,32);
+    if cipher!=3 {return 1;}
+    let p=w+1536;let n=load64(w+232);
+    cr_copy(p+n+32,key,32);
+    return crypto_sha256(p,n+64,key+32);
+}
 fn kx_derive(s,w) {
     let sid=kx_session_id(s,w+200);
     let p=w+1536;let n=load64(w+232);
@@ -159,7 +219,19 @@ fn kx_derive(s,w) {
         if !crypto_sha256(p,n+65,w+384+i*32) {return 0;}
         i=i+1;
     }
-    return 1;
+    return kx_expand(w,0,load64(st_pending(s,0))) && kx_expand(w,1,load64(st_pending(s,1)));
+}
+// Direction 0 = A/C (client to server), 1 = B/D (server to client).
+// NEWKEYS itself still travels under the old key in that direction.
+fn kx_direction(server,sending) {
+    if sending {return server;}
+    return 1-server;
+}
+fn kx_install(s,w,sending) {
+    let direction=kx_direction(st_server(s),sending);
+    let d=st_tx(s);if !sending {d=st_rx(s);}
+    return sp_install_cipher(d,kx_key(w,direction),w+384+direction*32,
+        load64(s+48),load64(st_pending(s,direction)));
 }
 fn kx_skip(type) {return type==2 || type==3 || type==4;}
 fn kx_allow_extra(epoch,strict,type,count) {
@@ -188,7 +260,7 @@ fn kx_client(s,w) {
     if !kx_accept_host(s,host) {return 0;}
     cr_copy(w+96,qs,32);cr_copy(w+256,sig,64);
     return crypto_x25519(w+32,w+96,w+128) && kx_hash(s,w)
-        && crypto_ed25519_verify(st_pub(s),w+200,32,w+256);
+        && kx_record_signature(s,w+256,crypto_ed25519_verify(st_pub(s),w+200,32,w+256));
 }
 fn kx_server(s,w) {
     let n=kx_expect(s,30);if !n {return 0;}
@@ -215,6 +287,19 @@ fn kx_peer_init(s) {
     }
     return 0;
 }
+// Both complete KEXINITs and the pending choices are now fixed. Keep
+// the previous traffic state until NEWKEYS in each direction.
+fn kx_finish(s,w) {
+    if !crypto_random(w+32,32) {return 0;}
+    if st_server(s) {if !kx_server(s,w) {return 0;}}
+    else if !kx_client(s,w) {return 0;}
+    if !kx_derive(s,w) {return 0;}
+    store8(w+1664,21);
+    if !st_send(s,w+1664,1) || !kx_install(s,w,1) {return 0;}
+    if kx_expect(s,21)!=1 || !kx_install(s,w,0) {return 0;}
+    store64(s+40,ssh_epoch(s)+1);store64(s+72,sn_now());
+    return load64(s+72)>=0;
+}
 fn kx_exchange(s,w,peer_n) {
     let server=st_server(s);
     let local_n=kx_propose(w,w+2048,server,!ssh_epoch(s));
@@ -228,18 +313,7 @@ fn kx_exchange(s,w,peer_n) {
     if negotiated==2 {
         if !st_read(s) || load8(st_in(s))<30 || load8(st_in(s))>49 {return 0;}
     }
-    if !crypto_random(w+32,32) {return 0;}
-    if server {if !kx_server(s,w) {return 0;}}
-    else if !kx_client(s,w) {return 0;}
-    if !kx_derive(s,w) {return 0;}
-    store8(w+1664,21);
-    if !st_send(s,w+1664,1) {return 0;}
-    let tx=server*32;let rx=32-tx;
-    sp_install(st_tx(s),w+448+tx,w+384+tx,load64(s+48));
-    if kx_expect(s,21)!=1 {return 0;}
-    sp_install(st_rx(s),w+448+rx,w+384+rx,load64(s+48));
-    store64(s+40,ssh_epoch(s)+1);store64(s+72,sn_now());
-    return load64(s+72)>=0;
+    return kx_finish(s,w);
 }
 fn kx_run(s,peer_n) {
     if !st_live(s) {return 0;}

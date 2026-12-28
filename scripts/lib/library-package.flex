@@ -8,6 +8,7 @@ fn lp_bundle(dist,version) {
     h_add(args,"platform/wasm");
     h_add(args,"examples/ui/counter.flex");h_add(args,"examples/ui/counter-view.flex");h_add(args,"examples/ui/desktop-counter.flex");h_add(args,"docs/ui.md");
     h_add(args,"examples/online");h_add(args,"scripts/play-online.flex");
+    h_add(args,"scripts/build-ssh-arm64.flex");h_add(args,"tests/ssh/arm64-proof.flex");
     h_add(args,"examples/relay");h_add(args,"docs/game-multiplayer.md");
     h_add(args,"examples/render");h_add(args,"docs/render.md");
     h_add(args,"docs/game.md");h_add(args,"examples/seta/ragdoll.seta");

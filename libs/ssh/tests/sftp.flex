@@ -1,12 +1,19 @@
 // Native, offline SFTP v3 tests. Script independent reply bytes, capture
 // every outbound request and fragment reads across packet boundaries.
 // The only local file used here is an anonymous Linux memfd.
-import "../sftp-files.flex";
+import "../sftp-tree.flex";
 
 fn sft_rx(s) {return s+4096;}
 fn sft_tx(s) {return s+131072;}
-fn ssh_channel_subsystem(s,name) {return sw_eq(name,4,"sftp");}
-fn ssh_channel_close(s) {store64(s+40,load64(s+40)+1);return 1;}
+fn ssh_channel_subsystem(s,name) {store64(s+48,1);return sw_eq(name,4,"sftp");}
+fn ssh_channel_current(s) {return load64(s+48);}
+fn ssh_channel_select(s,id) {
+    if id<0 || id>2 {return 0;}
+    store64(s+48,id);return 1;
+}
+fn ssh_channel_close(s) {
+    store64(s+40,load64(s+40)+1);store64(s+56,load64(s+48));store64(s+48,0);return 1;
+}
 fn ssh_channel_write(s,p,n) {
     let at=load64(s);
     if n<9 || n>131072-at || cr_load32be(p)!=n-4 {return 0;}
@@ -291,8 +298,172 @@ fn sft_bounds(p) {
     return sf_next_id(0xffffffff)==1 && sf_advance(0x7fffffffffffffff,1,0x7fffffffffffffff)== -1
         && sf_advance(0x7ffffffffffffffe,1,0x7fffffffffffffff)==0x7fffffffffffffff;
 }
+fn sft_channels(s,p) {
+    sft_begin(s);sft_handle(s,1);sft_status(s,2,0);
+    let f=sft_start(s);if !f {return 0;}
+    if !ssh_channel_select(s,2) || ssh_sftp_remove(f,"x") || load64(s)!=9
+        || ssh_sftp_status(f)!= -1 || !ssh_channel_select(s,1)
+        || !ssh_sftp_opendir(f,".") || !ssh_channel_select(s,2)
+        || ssh_sftp_readdir(f,p,32,0)!= -1 || !ssh_sftp_close(f)
+        || load64(s+56)!=1 || ssh_channel_current(s)!=2 || load64(s+8)!=load64(s+16) {return 0;}
+    sft_begin(s);f=sft_start(s);if !f {return 0;}
+    // The original handle has disappeared. Leave the selected one alone.
+    store64(f+152,3);
+    return ssh_channel_select(s,2) && !ssh_sftp_close(f) && ssh_channel_current(s)==2
+        && !load64(s+40) && load64(s)==9;
+}
+fn sft_pipeline(s,data,fd) {
+    let i=0;
+    while i<65547 {store8(data+i,i*17+(i>>10));i=i+1;}
+    sft_begin(s);store64(s+24,997);sft_handle(s,1);
+    // Force request ID wrap within the window. Reply to the last READ
+    // first, then split the middle one and delay the initial READ.
+    sft_bytes(sft_reply(s,103,1,15),data+65536,11);
+    sft_bytes(sft_reply(s,103,0xffffffff,7),data+32768,3);
+    sft_bytes(sft_reply(s,103,0xfffffffe,32772),data,32768);
+    sft_bytes(sft_reply(s,103,2,32769),data+32771,32765);
+    sft_status(s,3,1);sft_status(s,4,0);
+    let f=sft_start(s);if !f || !sf_acquire(f,3,"x",1) {return 1;}
+    store64(f+8,0xfffffffd);
+    if !sf_pipeline(f,fd,0,65547,3,0) || !sf_remote_eof(f,65547)
+        || !sf_release(f,1) || !sft_done(s,f) {return 2;}
+    if !sf_pread(fd,data+98304,65547,0) || !crypto_equal(data,data+98304,65547) {return 3;}
+    let p=sft_tx(s)+9+22;
+    if load8(p+4)!=5 || cr_load32be(p+5)!=0xfffffffe || cr_load64be(p+16)
+        || cr_load32be(p+24)!=32768 || cr_load32be(p+33)!=0xffffffff
+        || cr_load64be(p+44)!=32768 || cr_load32be(p+61)!=1
+        || cr_load64be(p+72)!=65536 || cr_load32be(p+80)!=11
+        || cr_load32be(p+89)!=2 || cr_load64be(p+100)!=32771 || cr_load32be(p+108)!=32765 {return 4;}
+    // WRITE responses arrive in a different order. Check that the first
+    // request begins after the verified prefix, even at a non-chunk offset.
+    sft_begin(s);sft_handle(s,1);sft_status(s,4,0);sft_status(s,2,0);
+    sft_status(s,3,0);sft_status(s,5,0);
+    f=sft_start(s);if !f || !sf_acquire(f,3,"x",7) {return 5;}
+    if !sf_pipeline(f,fd,7,65547,16,1) || !sf_release(f,1) || !sft_done(s,f) {return 6;}
+    p=sft_tx(s)+9+22;i=7;
+    while i<65547 {
+        let n=sf_request_size(i,65547);
+        if load8(p+4)!=6 || cr_load64be(p+16)!=i || cr_load32be(p+24)!=n
+            || !crypto_equal(p+28,data+i,n) {return 7;}
+        i=i+n;p=p+n+28;
+    }
+    return 0;
+}
+fn sft_pipeline_errors(s,fd) {
+    let i=0;
+    while i<10 {
+        sft_begin(s);sft_handle(s,1);
+        if !i {sft_status(s,0,1);} // zero cannot address a free slot
+        if i==1 {sft_status(s,4,1);} // outside the window
+        if i==2 {sft_status(s,1,1);} // stale OPEN
+        if i==3 { // duplicate DATA
+            sft_bytes(sft_reply(s,103,3,5),"a",1);
+            sft_bytes(sft_reply(s,103,3,5),"b",1);
+        }
+        if i==4 {sft_status(s,3,0);} // READ needs DATA
+        if i==5 {sft_bytes(sft_reply(s,103,3,6),"xx",2);} // oversized
+        if i==6 {sft_bytes(sft_reply(s,103,3,6),"x",1);} // trailing byte
+        if i==7 {sft_reply(s,101,2,10);} // truncated STATUS
+        if i==8 {sft_bytes(sft_reply(s,103,3,4),0,0);} // no progress
+        if i==9 {sft_bytes(sft_reply(s,103,3,5),"x",1);} // WRITE needs STATUS
+        let f=sft_start(s);if !f || !sf_acquire(f,3,"x",3) {return 0;}
+        if sf_pipeline(f,fd,0,32769,2,i==9) || !ssh_sftp_failed(f)
+            || ssh_sftp_status(f)!= -2 || ssh_sftp_close(f) || load64(s+40)!=1 {return 0;}
+        i=i+1;
+    }
+    return 1;
+}
+fn sft_pipeline_drain(s,fd) {
+    let i=0;
+    while i<4 {
+        sft_begin(s);sft_handle(s,1);
+        if i==0 {sft_status(s,3,3);sft_status(s,2,4);}
+        if i==1 {sft_status(s,3,1);sft_status(s,2,3);}
+        if i==2 {sft_bytes(sft_reply(s,103,3,5),"x",1);sft_status(s,2,1);}
+        if i==3 {sft_status(s,3,4);sft_status(s,2,0);}
+        sft_status(s,4,0);sft_status(s,5,0);
+        let f=sft_start(s);if !f || !sf_acquire(f,3,"x",3) {return 0;}
+        let dest=fd;let expected= -1;
+        if !i {expected=3;}
+        if i==2 {dest= -1;}
+        if i==3 {expected=4;}
+        // The outstanding two replies are drained. There must be no
+        // third request in the window or retry after the first error.
+        if sf_pipeline(f,dest,0,65547,2,i==3) || sf_release(f,0)
+            || ssh_sftp_status(f)!=expected || !ssh_sftp_remove(f,"x") || !sft_done(s,f) {return 0;}
+        i=i+1;
+    }
+    return 1;
+}
+fn sft_pipeline_limits(s,p,fd) {
+    let depth=1;
+    while depth<=16 {
+        let i=0;
+        while i<16 {store64(p+32*i,1+i);i=i+1;}
+        if sf_slot(p,depth,0) || sf_slot(p,depth,depth+1) || sf_slot(p,depth,-1) {return 0;}
+        let q=p+32*(depth-1);
+        if sf_slot(p,depth,depth)!=q {return 0;}
+        store64(q,0);
+        if sf_slot(p,depth,depth) || sf_slot(p,depth,0) || sf_slot(p,depth,-1)!=q {return 0;}
+        depth=depth+1;
+    }
+    // Repeated single-byte DATA cannot cause unbounded retries.
+    sft_begin(s);sft_handle(s,1);
+    let id=2;
+    while id<=66 {sft_bytes(sft_reply(s,103,id,5),"a",1);id=id+1;}
+    sft_status(s,67,0);
+    let f=sft_start(s);if !f || !sf_acquire(f,3,"x",1) {return 0;}
+    if sf_pipeline(f,fd,0,66,1,0) || sf_release(f,0) || ssh_sftp_status(f)!= -1
+        || !sft_done(s,f) {return 0;}
+    // The local source is shorter than advertised. Two WRITEs have
+    // already gone out. Drain both replies and never send a partial third.
+    sft_begin(s);sft_handle(s,1);sft_status(s,3,0);sft_status(s,2,0);sft_status(s,5,0);
+    f=sft_start(s);if !f || !sf_acquire(f,3,"x",7) {return 0;}
+    return !sf_pipeline(f,fd,0,70000,3,1) && !sf_release(f,0) && ssh_sftp_status(f)== -1
+        && load64(s)==9+22+2*(28+32768)+16 && sft_done(s,f);
+}
+fn sft_transfer_bounds(s,p,names) {
+    sft_begin(s);let f=sft_start(s);if !f {return 0;}
+    if ssh_sftp_download(f,"x","x",0,0,0) || ssh_sftp_upload(f,"x","x",0,0,17)
+        || ssh_sftp_download(f,"x","x",-1,0,1) || ssh_sftp_upload(f,"x","x",0,2,16)
+        || ssh_sftp_download(f,"a/../x","x",0,0,1)
+        || ssh_sftp_upload(f,"x","bad/",0,0,3) || ssh_sftp_status(f)!= -1
+        || load64(s)!=9 || !sft_done(s,f) {return 0;}
+    if !sf_root("./a/b",p,0) || !sf_root("/a/b",p,1) || !sf_root(".",p,1)
+        || sf_root(".",p,0) || sf_root("a//b",p,0) || sf_root("..",p,1)
+        || sf_root("a/..",p,1) || sf_root("a/\nb",p,1) || sf_root("a/\\b",p,0)
+        || sf_child_size(4093,2) || sf_child_size(3839,255)!=4095 {return 0;}
+    // Repeated dot entries cannot keep a directory scan alive indefinitely.
+    cr_fill(p,0,128);store64(p+48,names);
+    if !sf_store_name(p,0,".",1) || !sf_store_name(p,0,"..",2) || sf_store_name(p,0,".",1)
+        || !sf_store_name(p,0,".ok",3) || sf_store_name(p,0,".ok",3) || sf_store_name(p,0,"a/b",3)
+        || sf_store_name(p,0,"a\\b",3) || sf_store_name(p,0,"a\nb",3) {return 0;}
+    // Prefixes are distinct. Ordering the lookup index must leave the
+    // directory in its original order, and subdirectories start afresh.
+    if !sf_store_name(p,0,".ok2",4) || !sf_store_name(p,0,".o",2)
+        || sf_store_name(p,0,".ok",3) || sf_store_name(p,0,".ok2",4)
+        || !sw_eq(names,3,".ok") || !sw_eq(names+256,4,".ok2") || !sw_eq(names+512,2,".o")
+        || !sf_store_name(p,3,".ok",3) || sf_store_name(p,3,".ok",3) {return 0;}
+    store64(p+56,4096);
+    if sf_store_name(p,4096,"x",1) || sf_prefix(1,7,8)!=7 || sf_prefix(1,8,7)!= -1
+        || sf_prefix(0,0,0)!= -1 || sf_prefix(1,-2,7)!= -1 || sf_charge(0,1)!= -1 {return 0;}
+    cr_fill(p,65,4096);store8(p+4095,0);
+    let i=0;
+    while i<255 {
+        store8(p+i,47);if sf_component(p,255) {return 0;}
+        store8(p+i,0);if sf_component(p,255) {return 0;}
+        store8(p+i,92);if sf_component(p,255) {return 0;}
+        store8(p+i,127);if sf_component(p,255) {return 0;}
+        store8(p+i,65);i=i+1;
+    }
+    while i<4095 {store8(p+i,47);i=i+256;}
+    if sf_root(p,p+4096,0)!=p+4096+3840 {return 0;}
+    i=1;while i<257 {store8(p+i,47);i=i+2;}
+    store8(p+257,0);if sf_root(p,p+4096,1) {return 0;}
+    store8(p+255,0);return sf_root(p,p+4096,1)==p+4096+254;
+}
 fn main() {
-    let s=cr_alloc(262144);let p=cr_alloc(81920);
+    let s=cr_alloc(262144);let p=cr_alloc(196608);
     if !s || !p || ssh_sftp_open(0) || ssh_sftp_close(0) {return 1;}
     if !sft_versions(s) {return 2;}
     let err=sft_metadata(s,p);if err {return 10+err;}
@@ -303,8 +474,17 @@ fn main() {
     let fd=syscall(319,"sftp-test",1,0,0,0,0);
     if fd<0 {return 33;}
     err=sft_stream(s,p,fd);if err {return 40+err;}
-    if !sft_limits(s,fd) || syscall(3,fd,0,0,0,0,0) {return 50;}
+    if !sft_limits(s,fd) {return 50;}
     if !sft_bounds(p) {return 51;}
+    if !sft_channels(s,p) {return 52;}
+    err=sft_pipeline(s,p,fd);if err {return 60+err;}
+    if !sft_pipeline_errors(s,fd) {return 70;}
+    if !sft_pipeline_drain(s,fd) {return 71;}
+    if !sft_pipeline_limits(s,p,fd) {return 74;}
+    let names=cr_alloc(sf_tree_bytes());
+    if !names || !sft_transfer_bounds(s,p,names) {return 72;}
+    cr_free(names,sf_tree_bytes());
+    if syscall(3,fd,0,0,0,0,0) {return 73;}
     cr_free(s,262144);
-    return cr_free(p,81920);
+    return cr_free(p,196608);
 }

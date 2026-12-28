@@ -28,13 +28,27 @@ fn sa_prove_sign_size(n) {return sa_sign_size(n);}
 
 // Check the four byte loads and bound the whole field, including the
 // exact-fit and empty cases. The wire length is an arbitrary unsigned u32.
-requires n>=0 && n<=262144 && readable_bytes(p,n);
-reads bytes(p,n);
+requires n>=0 && n<4;
+reads nothing;
 modifies nothing;
-ensures !result || (result>=4 && result<=n);
-ensures (result!=0)==(n>=4 && ((load8(p)<<24)|(load8(p+1)<<16)|(load8(p+2)<<8)|load8(p+3))<=n-4);
-ensures !result || result==4+((load8(p)<<24)|(load8(p+1)<<16)|(load8(p+2)<<8)|load8(p+3));
-fn sa_prove_string(p,n) {return sa_string_size(p,n);}
+ensures !result;
+fn sa_prove_short_string(p,n) {return sa_string_size(p,n);}
+
+requires remaining>=0 && remaining<=262140 && readable_bytes(p,4);
+requires ((load8(p)<<24)|(load8(p+1)<<16)|(load8(p+2)<<8)|load8(p+3))<=remaining;
+reads bytes(p,4);
+modifies nothing;
+ensures result>=4;
+ensures result-4<=remaining;
+ensures result==4+((load8(p)<<24)|(load8(p+1)<<16)|(load8(p+2)<<8)|load8(p+3));
+fn sa_prove_string(p,remaining) {return sa_string_size(p,remaining+4);}
+
+requires remaining>=0 && remaining<=262140 && readable_bytes(p,4);
+requires ((load8(p)<<24)|(load8(p+1)<<16)|(load8(p+2)<<8)|load8(p+3))>remaining;
+reads bytes(p,4);
+modifies nothing;
+ensures !result;
+fn sa_prove_oversized_string(p,remaining) {return sa_string_size(p,remaining+4);}
 
 // A public key can be selected only for the exact algorithm, length and
 // blob extent. Bytes of the public point remain arbitrary at this layer.

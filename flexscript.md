@@ -368,6 +368,7 @@ Library imports supply higher-level facilities without changing core syntax:
 | --- | --- |
 | Binary64 arithmetic and mathematical helpers | `lib/f64.flex`, `lib/f64-math*.flex`; [numerical contract](docs/f64.md) |
 | TCP, TLS and HTTP | `lib/net.flex`, `lib/tls.flex`; [networking](docs/networking.md), [HTTP](docs/http.md) |
+| Native SSH-2 and SFTP | [`import "ssh";`](libs/ssh/README.md), [flexssh CLI](libs/ssh/cli.md), [checked transport](libs/ssh/sandbox.md) |
 | Native windows, canvas and OpenGL | `libs/gui`; [GUI](docs/gui.md) |
 | Terminal UI | `libs/tui`; [TUI](docs/tui.md) |
 | ML, autodiff and Pup graphs | `libs/ml`; [ML library](libs/ml/README.md), [Pup](libs/ml/pup/README.md), [transforms](docs/program-transforms.md) |

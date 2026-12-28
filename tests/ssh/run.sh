@@ -16,10 +16,14 @@ if grep -nE '\bffi_[a-z0-9_]+\(' libs/ssh.flex libs/ssh/*.flex libs/ssh/examples
     exit 1
 fi
 compile() {
-    "$compiler" --native-pipeline "$pipeline" "$1" -o "$tmp/$2"
-    if command -v readelf >/dev/null && readelf -l "$tmp/$2" | grep -E 'INTERP|DYNAMIC'; then
-        echo "Unexpected dynamic dependency in $2" >&2
-        exit 1
+    "$compiler" --native-pipeline "$pipeline" "${@:3}" "$1" -o "$tmp/$2"
+    if command -v readelf >/dev/null; then
+        readelf -W -l "$tmp/$2" > "$tmp/program-headers"
+        if grep -E 'INTERP|DYNAMIC|LOAD .*W *E|GNU_STACK .*E ' "$tmp/program-headers" \
+                || ! grep -Eq 'GNU_STACK .* RW ' "$tmp/program-headers"; then
+            echo "Unsafe stack, writable executable segment or dynamic dependency in $2" >&2
+            exit 1
+        fi
     fi
 }
 for pipeline in ir direct; do
@@ -33,12 +37,21 @@ for pipeline in ir direct; do
     done
     compile libs/ssh/examples/client.flex flexssh
     compile libs/ssh/examples/echo-server.flex echo-server
-    printf 'Passed %s native SSH tests and built both standalone examples (%s)\n' "$count" "$pipeline"
+    compile libs/ssh/examples/launcher.flex flexssh-sandbox
+    compile libs/ssh/examples/worker.flex flexssh-worker --native-safety checked \
+        --native-allow socket:3 --native-allow socket:4 --native-allow clock --native-allow random
+    printf 'Passed %s native SSH tests and built four static examples (%s)\n' "$count" "$pipeline"
 done
 if [[ ${INTEROP:-0} == 1 ]]; then
-    for check in transcript keys hosts agent net sftp interop; do
+    for check in transcript keys hosts enroll config agent net ciphers mfa sk multiplex tunnels control sftp interop sandbox cli; do
         python3 "tests/ssh/$check.py" "$compiler"
     done
+fi
+if [[ ${ARM64_INTEROP:-0} == 1 ]]; then
+    python3 tests/ssh/arm64-interop.py "$compiler"
+fi
+if [[ ${FIDO_INTEROP:-0} == 1 ]]; then
+    python3 tests/ssh/cli_sk.py "$compiler"
 fi
 if [[ ${PROOFS:-1} == 1 ]]; then
     for source in libs/ssh/proofs/*.flex; do
@@ -50,5 +63,7 @@ if [[ ${PROOFS:-1} == 1 ]]; then
     done
     echo 'Checking SSH source contracts'
     "$compiler" verify libs/ssh/proofs/all.flex --no-trusted --defer-memory-aliases \
+        --circuit-gates=524287 --circuit-words=131072
+    "$compiler" verify tests/ssh/arm64-proof.flex --no-trusted --defer-memory-aliases \
         --circuit-gates=524287 --circuit-words=131072
 fi

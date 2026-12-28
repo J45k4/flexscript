@@ -1,8 +1,11 @@
 # Native TCP and name lookup
 
 Import `"ssh/net.flex"` for the TCP layer alone. [The implementation](net.flex)
-uses Linux x86-64 system calls and the shared [byte helpers](../crypto/common.flex).
-It needs no libc, dynamic loader, external resolver process or shared state.
+uses Linux system calls and the shared [byte helpers](../crypto/common.flex).
+Compile directly on Linux x86-64. For Linux ARM64 use the
+[SSH cross-builder](arm64.md) so the networking, crypto and application
+modules all use the target ABI. The executable needs no libc, dynamic loader
+or external resolver process.
 The [address and DNS codecs](dns.flex) perform no I/O.
 
 ## Socket ownership

@@ -1,7 +1,7 @@
-import "channel-state.flex";
+import "channel-global.flex";
 
-// Reject unrequested features such as remote forwarding, new channels
-// while one is live, or forwarding the user's local agent.
+// The embedded server recognizes no-more-sessions. Unknown global requests
+// get a standard failure if the sender requested a reply.
 fn sc_global(s,c) {
     let name=sw_field(c);
     let no_more=name && sw_eq(name,sw_length(c),"no-more-sessions@openssh.com");
@@ -14,18 +14,17 @@ fn sc_global(s,c) {
     return !reply || st_message(s,st_writer(s,82));
 }
 fn sc_open_request(s,q,c) {
-    let session=sw_match(c,"session");
+    let name=sw_field(c);let size=sw_length(c);
     let peer=sw_get32(c);let window=sw_get32(c);let max=sw_get32(c);
-    if !sw_ok(c) {return 0;}
-    if !st_server(s) || !session || load64(s+136) || load64(q+16) || sw_left(c) || !max {
-        let reject=st_writer(s,92);sw_word(reject,peer);sw_word(reject,1);
-        sw_text(reject,"Channel not available");sw_text(reject,"");
-        return st_message(s,reject);
+    if !sw_ok(c) || !size || !sc_peer_available(s,peer) {return 0;}
+    if !st_server(s) && sw_eq(name,size,"forwarded-tcpip") {
+        return sg_offer(s,c,peer,window,max);
     }
-    if !sc_establish(q,peer,window,max) {return 0;}
-    let accept=sc_writer(s,q,91);
-    sw_word(accept,load64(q));sw_word(accept,sc_window());sw_word(accept,sc_packet());
-    return st_message(s,accept);
+    if !st_server(s) || !q || !sw_eq(name,size,"session") || load64(s+136)
+        || load64(q+16) || sw_left(c) || !max {
+        return sg_reject(s,peer);
+    }
+    return sc_establish(q,peer,window,max) && sg_confirm(s,q);
 }
 fn sc_open_response(s,q,c,type) {
     if st_server(s) || load64(q+16) {return 0;}
@@ -36,7 +35,7 @@ fn sc_open_response(s,q,c,type) {
     }
     if type!=91 {return 0;}
     let peer=sw_get32(c);let window=sw_get32(c);let max=sw_get32(c);
-    return sw_left(c)==0 && sc_establish(q,peer,window,max);
+    return sw_left(c)==0 && sc_peer_available(s,peer) && sc_establish(q,peer,window,max);
 }
 fn sc_response(s,q,reply,success) {
     if !reply || load64(q+88) {return 1;}
@@ -90,6 +89,12 @@ fn sc_server_request(s,q,c,name,n,reply) {
     store64(q+128,kind);store64(q+136,length);store64(q+176,1);store64(q+184,reply);
     return 1;
 }
+fn sc_status(s,q,status,left) {
+    if load64(q+112) || left!=0 {return 0;}
+    store64(q+112,1);store64(q+208,status);
+    if load64(s+112)==q {store64(s+128,status);}
+    return 1;
+}
 fn sc_request(s,q,c) {
     let name=sw_field(c);let n=sw_length(c);let reply=sw_get8(c);
     if !name || !n || !sw_ok(c) {return 0;}
@@ -97,9 +102,7 @@ fn sc_request(s,q,c) {
     if load64(q+120) {return sc_response(s,q,reply,0);}
     if sw_eq(name,n,"exit-status") {
         let status=sw_get32(c);
-        if load64(q+112) || sw_left(c)!=0 {return 0;}
-        store64(q+112,1);store64(s+128,status);
-        return sc_response(s,q,reply,1);
+        return sc_status(s,q,status,sw_left(c)) && sc_response(s,q,reply,1);
     }
     if sw_eq(name,n,"exit-signal") {
         sw_field(c);sw_get8(c);sw_field(c);sw_field(c);
@@ -109,11 +112,7 @@ fn sc_request(s,q,c) {
     }
     return sc_response(s,q,reply,0);
 }
-fn sc_dispatch(s,q,n) {
-    let type=load8(st_in(s));let c=st_reader(s,n);
-    if type==80 {return sc_global(s,c);}
-    if type==90 {return sc_open_request(s,q,c);}
-    if sw_get32(c)!=load64(q) || !sw_ok(c) {return 0;}
+fn sc_route(s,q,c,type) {
     if !load64(q+16) {return sc_open_response(s,q,c,type);}
     if load64(q+16)!=1 || load64(q+96) {return 0;}
     if type==93 {
@@ -141,11 +140,20 @@ fn sc_dispatch(s,q,n) {
     }
     return 0;
 }
+fn sc_dispatch(s,n) {
+    let type=load8(st_in(s));let c=st_reader(s,n);
+    if type==80 {return sc_global(s,c);}
+    if type==81 || type==82 {return sg_result(s,c,type==81);}
+    if type==90 {return sc_open_request(s,sc_get(s),c);}
+    let id=sw_get32(c);
+    if !sw_ok(c) {return 0;}
+    let q=sc_lookup(s,id);
+    if !q || !sc_route(s,q,c,type) {return 0;}
+    return !load64(q+216) || sc_retire(s,q);
+}
 fn ssh_channel_pump(s) {
-    let q=sc_get(s);
-    if !q || load64(q+96) {return 0;}
+    if !ssh_authenticated(s) {return 0;}
     let n=st_event(s);if !n {return 0;}
-    if n>0 && !sc_dispatch(s,q,n) {return st_fail(s,"Unexpected SSH channel message");}
-    if load64(q+96) {return 1;}
-    return st_maintain(s);
+    if n>0 && !sc_dispatch(s,n) {return st_fail(s,"Unexpected SSH channel message");}
+    return sg_activity(s) && st_maintain(s);
 }

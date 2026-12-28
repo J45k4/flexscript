@@ -1,4 +1,5 @@
-// Native Linux x86-64 TCP and bounded DNS. Descriptors are created with
+// Native Linux TCP and bounded DNS. The ARM64 build translates these Linux
+// x86-64 calls with linux-arm64.flex. Descriptors are created with
 // SOCK_NONBLOCK | SOCK_CLOEXEC and remain owned by the caller on success.
 import "dns.flex";
 

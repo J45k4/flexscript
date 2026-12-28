@@ -57,6 +57,25 @@ def bound(stack, address, kind, port=0):
     return sock
 
 
+def listeners(stack, address, *companions):
+    # An ephemeral TCP port can be occupied by UDP or on another address.
+    # Reserve the whole group before starting the probe, retrying only bind
+    # collisions. Failures after the probe starts must always reach the test.
+    for attempt in range(16):
+        with ExitStack() as group:
+            server = bound(group, address, socket.SOCK_STREAM)
+            port = server.getsockname()[1]
+            try:
+                others = [bound(group, host, kind, port) for host, kind in companions]
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE or attempt == 15:
+                    raise
+                continue
+            server.listen(1)
+            stack.enter_context(group.pop_all())
+            return server, *others
+
+
 def respond(udp, tcp, host, kind, action):
     query, source = udp.recvfrom(1024)
     expected = b"\x01\0\0\x01" + bytes(6) + name(host) + word(kind) + word(1)
@@ -121,21 +140,18 @@ def respond(udp, tcp, host, kind, action):
 def exercise(binary, tmp, actions=(), *, host="Ssh.Example.", dest="127.0.0.1",
              resolver="127.0.0.1", hosts="", success=True, timeout=1600, fallback=False):
     with ExitStack() as stack:
-        server = bound(stack, dest, socket.SOCK_STREAM)
-        server.listen(1)
+        # Reserve the first hosts-file address without listening. It must
+        # refuse the connection before the second hosts-file entry is tried.
+        refused = [("127.0.0.2", socket.SOCK_STREAM)] if "127.0.0.2" in hosts else []
+        server = listeners(stack, dest, *refused)[0]
         port = server.getsockname()[1]
-        if "127.0.0.2" in hosts:
-            # Reserve the first address without listening. It must refuse
-            # the connection before the second hosts-file entry is tried.
-            bound(stack, "127.0.0.2", socket.SOCK_STREAM, port)
-        tcp = bound(stack, resolver, socket.SOCK_STREAM)
-        tcp.listen(1)
+        endpoints = [(resolver, socket.SOCK_DGRAM)]
+        if fallback:
+            endpoints.append(("127.0.0.2", socket.SOCK_DGRAM))
+        tcp, udp, *first = listeners(stack, resolver, *endpoints)
         dns_port = tcp.getsockname()[1]
-        udp = bound(stack, resolver, socket.SOCK_DGRAM, dns_port)
-        first = None
         config = f"search ignored.test\nnameserver invalid\nnameserver {resolver}\n"
         if fallback:
-            first = bound(stack, "127.0.0.2", socket.SOCK_DGRAM, dns_port)
             config = "nameserver 127.0.0.2\n" + config
         (tmp / "hosts").write_text(hosts)
         (tmp / "resolv.conf").write_text(config)
@@ -145,7 +161,7 @@ def exercise(binary, tmp, actions=(), *, host="Ssh.Example.", dest="127.0.0.1",
         proc = subprocess.Popen(args, env={"PATH": ""})
         try:
             if first:
-                respond(first, tcp, host, 1, "silent")
+                respond(first[0], tcp, host, 1, "silent")
             for kind, action in actions:
                 respond(udp, tcp, host, kind, action)
             if success:

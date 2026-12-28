@@ -72,20 +72,28 @@ fn ssh_set_rekey_limit(s,bytes) {
     if !st_live(s) || bytes<16384 || bytes>1073741824 {return 0;}
     store64(s+64,bytes);return 1;
 }
-// A peer may disconnect immediately after the channel CLOSE exchange.
-// Finish the handshake before initiating any new local key exchange.
+// A peer may disconnect immediately after the last channel CLOSE exchange.
+// A closing selection must never block rekey for other registered channels.
 // Peer-initiated KEXINITs still go through st_event during this interval.
 fn st_closing(s) {
     let q=load64(s+112);
-    return q && load64(q+88)!=0;
+    if !q || !load64(q+88) {return 0;}
+    let i=0;
+    while i<sc_limit() {
+        let other=load64(sc_table(s)+i*8);
+        if other && other!=q {return 0;}
+        i=i+1;
+    }
+    return 1;
 }
 fn ssh_rekey(s) {
     if !ssh_authenticated(s) || ssh_channel_queued(s) || st_closing(s) {return 0;}
     return kx_run(s,0);
 }
 fn st_due(d,limit) {
-    return load64(d+32)>=limit || load64(d+40)>=8388608
-        || (cr_load32be(d+20)==0xffffffff && cr_load32be(d+24)>=0xffff0000);
+    if load64(d+32)>=limit || load64(d+40)>=8388608 {return 1;}
+    if load64(d+56)==3 {return load64(d+48)>=0xffff0000;}
+    return cr_load32be(d+20)==0xffffffff && cr_load32be(d+24)>=0xffff0000;
 }
 fn st_maintain(s) {
     if !st_live(s) {return 0;}

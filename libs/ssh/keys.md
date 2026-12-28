@@ -1,6 +1,6 @@
 # Loading an OpenSSH Ed25519 private key
 
-Import `"ssh/keys.flex"` on native Linux x86-64. The [loader](keys.flex)
+Import `"ssh/keys.flex"` on Linux x86-64 or [ARM64](arm64.md). The [loader](keys.flex)
 uses Flexscript and Linux system calls. It does not search for identities,
 prompt for a password, invoke OpenSSH, or load a shared crypto library.
 

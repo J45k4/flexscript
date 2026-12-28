@@ -64,8 +64,8 @@ fn shost_glob(p,n,name,m) {
     return i==n;
 }
 
-// -1 is an absorbing veto. Within a list it excludes only that record.
-// Across records a matching @revoked key vetoes the entire lookup.
+// -1 is an absorbing veto within one pattern list. An excluded record
+// says nothing about the identity, even when its marker is @revoked.
 fn shost_merge(prior,matched,veto) {
     if prior<0 || (matched && veto) {return -1;}
     return prior==1 || matched!=0;
@@ -232,12 +232,21 @@ fn shost_key(p,end,blob) {
     return 0;
 }
 
-// 0 = ordinary, 1 = revoked, 2 = CA. Only an ordinary record can trust
-// a raw host key. Fail closed on unknown markers and parsing errors.
+// Lookup states: 1 trusted, 0 unknown, -1 covered by different keys or
+// policy, -2 this key revoked, -3 invalid. Never use as a boolean.
+// A matching host with only a CA, an unsupported key algorithm, or a
+// revocation of a different key is not a first encounter. An ordinary
+// exact key can coexist with other keys, unless that exact key is revoked.
 fn shost_decide(prior,marker,matched,kind,blob,pub) {
-    if matched<0 || kind<0 || marker<0 || marker>2 {return -1;}
-    let same=matched==1 && kind==1 && marker!=2 && crypto_equal(blob+19,pub,32);
-    return shost_merge(prior,same,marker==1);
+    if prior< -2 || prior>1 || matched<0 || matched>1 || kind<0 || kind>1
+        || marker<0 || marker>2 {return -3;}
+    if !matched || prior== -2 {return prior;}
+    if kind==1 && marker!=2 && crypto_equal(blob+19,pub,32) {
+        if marker==1 {return -2;}
+        return 1;
+    }
+    if prior==1 {return 1;}
+    return -1;
 }
 
 fn shost_record(p,end,name,m,pub,w,prior) {
@@ -246,11 +255,11 @@ fn shost_record(p,end,name,m,pub,w,prior) {
     if load8(p)==64 {
         if q-p==8 && crypto_equal(p,"@revoked",8) {marker=1;}
         else if q-p==15 && crypto_equal(p,"@cert-authority",15) {marker=2;}
-        else {return -1;}
+        else {return -3;}
         p=shost_skip(q,end);
         q=shost_field_end(p,end);
     }
-    if p==q || q==end {return -1;}
+    if p==q || q==end {return -3;}
     let matched=0;
     if load8(p)==124 {matched=shost_hashed(p,q-p,name,m,w);}
     else {matched=shost_patterns(p,q,name,m);}
@@ -264,21 +273,21 @@ fn shost_store_key(blob,out,valid) {
     return 1;
 }
 
-// name is zero only in the single public-key loader. Its destination is
-// committed after the entire file and the point have passed validation.
-fn shost_scan(data,n,name,m,pub,w) {
+// name is zero only in the single public-key loader. This scan does not
+// publish that key or validate the candidate point. The caller does both.
+fn shost_scan_status(data,n,name,m,pub,w) {
     let p=data;let end=data+n;let found=0;
     while p<end {
         let length=shost_line_size(p,end-p);
-        if length<0 {return 0;}
+        if length<0 {return -3;}
         let q=p+length;
         p=shost_skip(p,q);
         if p<q && load8(p)!=35 {
             if name {
                 found=shost_record(p,q,name,m,pub,w,found);
-                if found<0 {return 0;}
+                if found== -3 {return -3;}
             }else {
-                if found || shost_key(p,q,w)!=1 {return 0;}
+                if found || shost_key(p,q,w)!=1 {return -3;}
                 found=1;
             }
         }
@@ -286,7 +295,11 @@ fn shost_scan(data,n,name,m,pub,w) {
         if p<end && load8(p)==13 {p=p+1;}
         if p<end {p=p+1;}
     }
-    if !found {return 0;}
+    return found;
+}
+
+fn shost_scan(data,n,name,m,pub,w) {
+    if shost_scan_status(data,n,name,m,pub,w)!=1 {return 0;}
     if name {return crypto_ed25519_validate(pub);}
     return shost_store_key(w,pub,crypto_ed25519_validate(w+19));
 }

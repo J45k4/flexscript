@@ -1,8 +1,13 @@
 # TCP, HTTP and HTTPS
 
-Networking libraries are written in Flexscript. TCP socket operations use raw
-Linux syscalls; hostname resolution uses the system's `getaddrinfo` through FFI.
-TLS uses OpenSSL 3 through the same general FFI interface.
+The `lib/net.flex` and `lib/tls.flex` adapters use raw Linux system calls
+for TCP, the system's `getaddrinfo` for name resolution and OpenSSL 3 for
+TLS. The latter two use the general FFI interface.
+
+The [native SSH-2 library](../libs/ssh/README.md) and [flexssh client](../libs/ssh/cli.md)
+use a separate [TCP and DNS implementation](../libs/ssh/net.md) and
+[native cryptography](../libs/crypto/README.md). These run without FFI on
+Linux x86-64 and ARM64.
 
 ```flex
 import "lib/net.flex";

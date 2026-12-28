@@ -12,6 +12,12 @@ also supports static PIEs and stack guards. On either Linux target, opt into
 [checked native execution](docs/native-safety.md) for per-object memory checks,
 protected returns, restricted callbacks and explicit descriptor permissions.
 
+Build [flexssh](libs/ssh/README.md#start-with-flexssh) from this checkout for
+Linux x86-64 or [ARM64](libs/ssh/arm64.md). The experimental [SSH-2 client](libs/ssh/cli.md)
+supports interactive sessions, jump hosts, connection sharing, forwarding
+and resumable SFTP. Its [source proofs](libs/ssh/proofs/README.md) cover
+selected properties. Independent security review is still needed.
+
 The [native RDNA4 renderer](libs/render/path/README.md) runs ordinary
 Flexscript scenes in a game or as a path-traced film. Start with
 [one small scene](examples/orbit/minimal.flex), [Periapsis and its flight

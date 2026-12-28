@@ -32,6 +32,9 @@ fn main(argc,argv) {
     install_copy("examples/seta/ragdoll.seta",h_join(share,"examples/seta/ragdoll.seta"));
     h_mkdir(h_join(share,"scripts/lib"));
     install_copy("scripts/play-online.flex",h_join(share,"scripts/play-online.flex"));
+    install_copy("scripts/build-ssh-arm64.flex",h_join(share,"scripts/build-ssh-arm64.flex"));
+    h_mkdir(h_join(share,"tests/ssh"));
+    install_copy("tests/ssh/arm64-proof.flex",h_join(share,"tests/ssh/arm64-proof.flex"));
     install_copy("scripts/lib/build.flex",h_join(share,"scripts/lib/build.flex"));
     install_copy("scripts/lib/json.flex",h_join(share,"scripts/lib/json.flex"));
     install_copy("scripts/lib/host.flex",h_join(share,"scripts/lib/host.flex"));

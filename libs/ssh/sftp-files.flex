@@ -41,15 +41,19 @@ fn sf_download(f,fd,limit) {
     }
     return 0;
 }
-fn sf_stage(f,dir,base) {
+fn sf_stage_name(f,base) {
     let tmp=f+432;
     cr_copy(tmp,".flex-sftp-",11);
-    if !crypto_random(f+416,16) || crypto_hex(f+416,16,tmp+11,32)!=32 {return -1;}
+    if !crypto_random(f+416,16) || crypto_hex(f+416,16,tmp+11,32)!=32 {return 0;}
     store8(tmp+43,0);
-    if sw_eq(tmp,43,base) {return -1;}
-    // O_CLOEXEC | O_NOFOLLOW | O_EXCL | O_CREAT | O_WRONLY
-    return syscall(257,dir,tmp,0xa00c1,384,0,0);
+    return !sw_eq(tmp,43,base);
 }
+fn sf_named_stage(f,dir,base,access) {
+    if !sf_stage_name(f,base) {return -1;}
+    // O_CLOEXEC | O_NOFOLLOW | O_EXCL | O_CREAT, plus the access mode.
+    return syscall(257,dir,f+432,0xa00c0|access,384,0,0);
+}
+fn sf_stage(f,dir,base) {return sf_named_stage(f,dir,base,1);} // O_WRONLY
 fn sf_get_in(f,remote,dir,base,limit) {
     // Reject existing files, including dangling links, before the transfer.
     // RENAME_NOREPLACE below also protects a destination created during it.

@@ -31,20 +31,23 @@ fn sw_prove_word(x) {
 // Symbolic four-byte header. The field body need not be readable merely
 // to validate its bounds. A declared length past the buffer must never expose a pointer.
 requires writable_bytes(4096,32) && readable_bytes(8192,4);
-requires n>=4 && n<=262144;
+requires remaining>=0 && remaining<=262140;
+requires ((load8(8192)<<24)|(load8(8193)<<16)|(load8(8194)<<8)|load8(8195))<=remaining;
 reads bytes(4096,32),bytes(8192,4);
 modifies bytes(4096,32);
-ensures (result!=0)==(n>=4 && load64(4120)<=n-4 && load64(4112)>=0);
-ensures !result || (result==8196 && load64(4112)==load64(4120)+4 && load64(4112)<=n);
-ensures result || load64(4112)== -1;
-fn sw_prove_field(n) {
-    sw_begin(4096,8192,n);
-    let declared=cr_load32be(8192);
-    let p=sw_field(4096);
-    if declared<=n-4 {assert p==8196;}else {assert !p;}
-    let length=sw_length(4096);assert !p || length==declared;
-    return p;
-}
+ensures result==8196;
+ensures load64(4112)==load64(4120)+4;
+ensures load64(4112)<=remaining+4;
+ensures load64(4120)==((load8(8192)<<24)|(load8(8193)<<16)|(load8(8194)<<8)|load8(8195));
+fn sw_prove_field(remaining) {return sw_field(sw_begin(4096,8192,remaining+4));}
+
+requires writable_bytes(4096,32) && readable_bytes(8192,4);
+requires remaining>=0 && remaining<=262140;
+requires ((load8(8192)<<24)|(load8(8193)<<16)|(load8(8194)<<8)|load8(8195))>remaining;
+reads bytes(4096,32),bytes(8192,4);
+modifies bytes(4096,32);
+ensures !result && load64(4112)== -1 && load64(4120)==0;
+fn sw_prove_long_field(remaining) {return sw_field(sw_begin(4096,8192,remaining+4));}
 
 // No header bytes need to be readable if fewer than four remain.
 requires writable_bytes(4096,32);

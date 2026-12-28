@@ -5,12 +5,16 @@
 current Flexscript compiler.
 
 ```sh
-build/orbit/flexscript verify libs/ssh/proofs/all.flex --no-trusted \
+build/stage2 verify libs/ssh/proofs/all.flex --no-trusted \
+    --defer-memory-aliases --circuit-gates=524287 --circuit-words=131072
+build/stage2 verify tests/ssh/arm64-proof.flex --no-trusted \
     --defer-memory-aliases --circuit-gates=524287 --circuit-words=131072
 ```
 
 The [test runner](../../../tests/ssh/run.sh) also checks that the aggregate
-imports every proof file. `--no-trusted` rejects reliance on external trusted
+imports every proof file in this directory. The ARM64 adapter has a
+separate entry point because it translates system calls for a different
+target ABI. `--no-trusted` rejects reliance on external trusted
 contracts. [Deferred memory alias checking](../../../proof_checker.md)
 changes when constraints are generated. An unresolved query fails the run.
 
@@ -28,8 +32,8 @@ Those requirements describe caller obligations.
 | Module | Examples of properties checked |
 | --- | --- |
 | [Wire](wire.flex) | Overflow-safe cursor bounds, sticky failures, 32-bit round trip and length-prefixed field acceptance for every buffer extent through 256 KiB, including short headers |
-| [Packets](packet.flex) | Clear and protected alignment, padding and payload lengths, frame-size round trip, packet budgets, big-endian nonce advancement, sequence updates and rejection at the counter or traffic limit |
-| [Key exchange](kex.flex) | Strict first-packet rule, optimistic guesses, extra messages, host key and session ID continuity across rekeys, exact directional key and IV installation, sequence reset, leading zero count over 32 bytes and positive mpint encoding for 32 significant bytes with and without a sign guard |
+| [Packets](packet.flex) | Clear and protected alignment, padding and payload lengths, frame-size round trip, packet budgets, cipher-specific nonce advancement, sequence updates and rejection at the counter or traffic limit |
+| [Key exchange](kex.flex) | Exact supported cipher names, rank selection, strict exchange requirement for ChaCha, initial packet rule, host key and session ID continuity, directional key and IV installation, sequence reset and selected mpint encoding cases |
 | [Transport](transport.flex) | Byte, packet and counter thresholds, rekey limit configuration, detection of both input queues and bounds on deferred packets |
 | [Authentication](auth.flex) | Role and phase checks, rejection by all three client login calls in a model of the pre-trust state, host trust and login transitions, required decisions for a signed request, distinction between a key query and successful login, exact session-ID prefix |
 | [Channels](channel.flex) | Channel lookup for symbolic session states, rejection of I/O and rekey after host verification but before login, window overflow rejection, consumption bounds, ring wrap and split, peer window installation, send permission, packet cap and PTY geometry updates |
@@ -38,8 +42,19 @@ Those requirements describe caller obligations.
 | [Agent](agent.flex) | Deadlines, short transfers, frame and string bounds, Ed25519 envelopes and publication only on a successful decision before expiry |
 | [Network](net.flex) | Deadline arithmetic, poll decisions, address layout, decimal octets, DNS header policy, label and compression steps, resource bounds and answer selection |
 | [Terminal](terminal.flex) | Capture spans, selected exact copies, saved mode transformations, signal mask, PTY dimensions, poll interests and buffer accounting |
-| [SFTP](sftp.flex) | Packet size and ID checks, response headers, handle and data bounds, selected status and attribute layouts, transfer request sizes and offset arithmetic |
+| [SFTP](sftp.flex) | Packet and request IDs, response headers, handle and data bounds, selected status and attribute layouts, prefix and suffix sizes, offset arithmetic, file types, directory entries, path extent and pipeline retries |
 | [Forwarding](forward.flex) | Authenticated client eligibility, loopback and originator address handling, buffer accounting, send credit and polling decisions |
+| [Configuration](config.flex) | First-value precedence, host policy, batch mode, port and time bounds, file and directory policy, identity slot limits and socket names |
+| [Host enrollment](enroll.flex) | Client phase, fingerprint input and rendering, exact confirmation decisions, staging bounds, file identity and ownership checks |
+| [Command line](cli.flex) | Login rejected before trust, batch restrictions, PK_OK length checks, exact equality of all 70 echoed Ed25519 field bytes, failure decisions, rejection of premature success, command length, listener layout, PTY choice and status conversion |
+| [MFA](mfa.flex) | Authenticated username storage, partial success, prompt and round limits, truncated fields, display filtering and pre-trust denial |
+| [Security keys](sk.flex) | Pre-trust refusal, user presence and verification policy, credential and output bounds, method names and Ed25519 signature framing |
+| [Multiplexing](multiplex.flex) | Channel and timer layout, occupancy of eight-slot groups, handle range and uniqueness, separation of two channel statuses, pre-login rejection, port limits, probe deadlines and timeout decisions |
+| [Persistent tunnels](tunnels.flex) | Listener policy, storage layout, SOCKS5 greeting and request sizes, reply decisions, half-close accounting, poll masks and waiting |
+| [Jump hosts](jump.flex) | First-hop eligibility, disjoint descriptor ranges and child reaping prerequisites |
+| [Connection sharing](control.flex) | Directory policy, socket identity, UID gate, destination authorization decision, record bounds and event-loop slots |
+| [Sandbox](sandbox.flex) | Worker frame boundaries, rejected host proof and tag, login gating, signing request framing, local files, stream slots, PTY geometry and policy limits |
+| [ARM64 adapter](../../../tests/ssh/arm64-proof.flex) | Flag conversion, stat layout, timeout conversion and selected networking, filesystem and process syscall mappings |
 
 For example, the login transition takes the result of a verification step
 as an input. Its proof requires an exact success flag in the correct role
@@ -48,16 +63,34 @@ matching user, method and key, and a successful signature check before
 returning the authenticated decision. These properties alone cannot tell
 whether every caller supplied the correct verification result.
 
+For the CLI's Ed25519 offer, the checker treats the server reply and the
+original 70 field bytes as independent inputs. With the PK_OK type and
+length fixed, acceptance is equivalent to equality of every echoed byte.
+Variable-length security-key offers share the length and decision checks.
+The [native CLI tests](../tests/cli.flex) exercise their byte comparison
+at every size from 108 through 420, including a changed last byte,
+truncation and extra data.
+
 ## Independent checks and limits
 
 The [native tests](../tests) exercise actual packets, malformed inputs,
 rekeying, full-duplex writes, rejection and reuse, binary streams and
-filesystem behavior. The [transcript fixture](../../../tests/ssh/transcript.py)
+filesystem behavior. The [channel lifecycle tests](../tests/lifecycle.flex)
+check output across deferred CLOSE, pending OPEN cleanup, a delayed exit
+with active forwarding and probes, and a missing status on a blocked pipe.
+The [transcript fixture](../../../tests/ssh/transcript.py)
 independently constructs the RFC 4253 / 8731 byte strings using Python's
 standard library. It compares the exchange hash, session ID and four
 derivations in each role, including rekeys, leading zeros and sign guards.
 [Interoperability tests](../../../tests/ssh/interop.py) use disposable
-OpenSSH client and server peers. These tests complement the source checks.
+OpenSSH client and server peers. The [CLI tests](../../../tests/ssh/cli.py)
+also exercise an independently authenticated jump, changed keys on each
+hop, a live command alongside a listener, sharing, passphrase input and
+resumable transfers. They check gateway logins for a shared master and
+a separate SFTP session to confirm that both use the configured hop.
+The [sandbox fixture](../../../tests/ssh/sandbox.py)
+checks actual process restrictions and terminal cleanup. These tests
+complement the source checks.
 
 The [crypto contracts](../../crypto/proofs/README.md) describe their own
 scope. Neither suite establishes the security of an entire SSH connection.

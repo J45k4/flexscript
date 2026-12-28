@@ -35,7 +35,7 @@ class Fixture:
         trust(self.known, self.address, self.port, self.host.with_suffix(".pub"))
 
     @contextmanager
-    def server(self, forward_port=None, limit="1G", force=None):
+    def server(self, forward_port=None, limit="1G", force=None, *, allow_remote=False):
         # Never use a distribution wrapper that might start a system service.
         sshd = next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd")
                      if os.access(p, os.X_OK)), None)
@@ -47,6 +47,10 @@ class Fixture:
         forwarding = "AllowTcpForwarding no"
         if forward_port:
             forwarding = f"AllowTcpForwarding local\nPermitOpen 127.0.0.1:{forward_port}"
+        if allow_remote:
+            local = f"127.0.0.1:{forward_port}" if forward_port else "none"
+            forwarding = (f"AllowTcpForwarding yes\nPermitOpen {local}\n"
+                          "PermitListen 127.0.0.1:*\nGatewayPorts no")
         config.write_text(f"""ListenAddress {self.address}
 Port {self.port}
 PidFile none

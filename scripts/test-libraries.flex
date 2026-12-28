@@ -65,6 +65,13 @@ fn suite(compiler) {
     tl_compile(sdk,source,t_binary,0);
     h_compile(sdk,h_join(share,"libs/ssh/examples/client.flex"),t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
     h_compile(sdk,h_join(share,"libs/ssh/examples/echo-server.flex"),t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
+    // Cross-build from the installed tree, without using checkout imports.
+    let cross=h_join(t_work,"build-ssh-arm64");
+    h_compile(sdk,h_join(share,"scripts/build-ssh-arm64.flex"),cross);
+    h_check(h_wait(h_spawn(h_args(cross,sdk,"libs/ssh/examples/client.flex","-o",t_binary,0),"",share)),0,"");
+    let arm=h_read(t_binary);
+    t_assert(h_file_size>=64 && (load64(arm+16)&0xffffffff)==0xb70003,"bundled SSH ARM64 PIE");
+    t_assert(h_exists(h_join(share,"tests/ssh/arm64-proof.flex")),"bundled SSH ARM64 contracts");
     // Both agent JSON backends and the example must work from the bundle.
     h_ok(h_args(agent_tests,"--compiler",sdk,"--mode","all",h_join(share,"libs/agent/tests")));t_checks=t_checks+1;
     h_save(source,h_read(h_join(share,"libs/agent/examples/offline.flex")));

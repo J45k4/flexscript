@@ -1,5 +1,5 @@
 // SFTP v3 (draft-ietf-secsh-filexfer-02) over an ordered byte stream.
-// One request at a time. Never use a peer's length as an allocation size.
+// Never use a peer's length as an allocation size.
 import "wire.flex";
 
 fn sf_packet_size(n) {return n>=5 && n<=262144;}
@@ -33,16 +33,18 @@ fn sf_extensions(c) {
     }
     return sw_left(c)==0;
 }
-fn sf_handle_data(c) {
-    let p=sw_field(c);
-    if !p || sw_length(c)>256 || sw_left(c)!=0 {return 0;}
-    return p;
+// HANDLE and DATA each end in exactly one string. Validate the entire
+// remaining extent and the request bound before taking a borrowed view.
+fn sf_final_string(c,min,max) {
+    let at=sw_size(c);let size=load64(c+8);
+    if !sw_fits(at,4,size) {return sw_error(c);}
+    let p=load64(c)+at;let n=cr_load32be(p);
+    if max>32768 || n<min || n>max || n+4!=size-at {return 0;}
+    store64(c+16,size);store64(c+24,n);
+    return p+4;
 }
-fn sf_read_data(c,want) {
-    let p=sw_field(c);
-    if !p || want<1 || want>32768 || !sw_length(c) || sw_length(c)>want || sw_left(c)!=0 {return 0;}
-    return p;
-}
+fn sf_handle_data(c) {return sf_final_string(c,0,256);}
+fn sf_read_data(c,want) {return sf_final_string(c,1,want);}
 
 // Internal staging only. Publish the seven words after checking the whole
 // response, including all variable-length extensions and trailing bytes.

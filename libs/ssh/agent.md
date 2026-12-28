@@ -1,10 +1,11 @@
 # Local Ed25519 agent signing
 
-Import `"ssh/agent.flex"` on native Linux x86-64. The [client](agent.flex)
+Import `"ssh/agent.flex"` on Linux x86-64 or [ARM64](arm64.md). The [client](agent.flex)
 opens one nonblocking, close-on-exec Unix stream per call. It uses Linux
 system calls and [native Ed25519](../crypto/curve25519.flex). The agent
-keeps the private key. The client never reads `SSH_AUTH_SOCK`, starts a
-process, loads a private key, or forwards an agent connection.
+keeps the private key. The library takes an explicit socket path and never
+starts a process, loads a private key or forwards an agent connection.
+The [CLI](cli.md#login) can read `SSH_AUTH_SOCK` when you opt into agent login.
 
 | Call | Successful output |
 | --- | --- |
