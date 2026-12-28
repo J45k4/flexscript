@@ -71,7 +71,29 @@ fn main() {
 - `sa_blocker(m,id,solids,margin_mm)` returns the one-based index of the closest box intersecting the listener-to-source segment, or zero. Pass `game_solids` or the current `game_region` result. A small margin excludes endpoint contacts. Map the hit material to `sa_occlude(m,id,loss)`, from 0 for clear to 1000 for heavily muffled. Recheck moving sources and destructible geometry. Geometry checks run only when requested.
 - `sa_mix(m,out,frames)` writes interleaved stereo PCM16LE. Reserve four bytes per frame. `sa_mix_over` adds an existing dry stereo buffer, useful for UI sounds. Both return the frame count and work in bounded blocks without allocations. Serialize changes and mixing on one thread. Use the same event timing and mix rate to reproduce the same PCM.
 
-See the [native and Wasm tests](../tests/game/spatial-audio.flex) for overlapping sources, rotating listeners, cover, loop boundaries, release, clipping and streaming in irregular block sizes.
+### Sound travel and attached emitters
+
+Bind a mono clip to a world position once. A position can be a `game_vector`, the first three words of an entity, or a muzzle point maintained by an animation. Update the listener with `sa_listener` as usual. The mixer schedules the arrival, pans it and applies distance attenuation.
+
+```flex
+// During setup. Keep muzzle and shotClip alive for this emitter.
+let gun=sa_emitter(mix,shotClip,muzzle,850,1000,5);
+
+// Each time a shot leaves this barrel.
+sa_emit(gun);
+
+// Later, when the projectile collides. The contact can be reused immediately.
+sa_emit_at(mix,impactClip,contact,650,1000,6);
+```
+
+Each emission copies the current XYZ. Turning the barrel leaves earlier sounds in place. If the listener moves, the mixer checks the new distance to each original point. A nearby impact can arrive before a distant shot. The sample clock advances only during `sa_mix` or `sa_mix_over`. Both split blocks at arrival times. Use `sa_play` for immediate feedback such as menus and local controls.
+
+- The first `sa_emitter` sets up 128 pending events at 343,000 mm/s by default. To customize these values or use only temporary points, call `sa_propagation(mix,mm_per_second,capacity)` during setup. It takes 1–65,536 pending events. The capacity stays fixed. Speed can change when the queue is empty. `sa_sound_speed(mix)` reports the setting used for propagation and by the optional `sa_doppler` helper. `sa_range` controls the audible cutoff.
+- `sa_emit(gun)` plays independent one-shots. For a looping clip, later emissions update the same voice at their respective arrivals. `sa_emit_stop(gun,fade_ms)` sends a stop from the current point. When a nearer loop command overtakes an older one, the newer command wins. `sa_emitter_voice(gun)` returns the latest live handle or zero.
+- For a pulsed loop, call `sa_emit_for(gun,100,55)` on each shot. Each arrival renews the voice for 100 ms. When the pulses cease the voice fades for 55 ms. This keeps rapid bursts continuous across simulation ticks. Both durations accept 0–60,000 ms. Zero hold plays until the clip ends or a stop arrives.
+- `sa_emit_at` accepts one-shot clips. The emit calls return one when queued or zero on rejection, including a full queue. `sa_pending(mix)` counts sounds still traveling. They compete for voices only upon arrival. Keep clips and emitter records alive through playback. `sa_reset` clears queued events and voices and retains the propagation settings.
+
+See the [native and Wasm tests](../tests/game/spatial-audio.flex) for travel time, moving listeners, overlapping sources, cover, loop boundaries, release, clipping and streaming in irregular block sizes.
 
 ## Humanoid ragdolls
 

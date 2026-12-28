@@ -7,7 +7,8 @@ import "vector.flex";
 import "../math/fixed3.flex";
 
 // Listener XYZ, rate, capacity, serial, sin/cos(yaw), near/far, room,
-// delay lengths and cursors, damping, random seed and de-click residuals.
+// delay lengths and cursors, damping, random seed, de-click residuals,
+// ducking and an optional propagation queue.
 // Then 128 stereo accumulator frames, the voice pool and two delay lines.
 global SA_BLOCK=128;
 global SA_POOL=2240;
@@ -30,7 +31,11 @@ global SA_RELEASE=136;
 global SA_LAST_L=144;
 global SA_LAST_R=152;
 global SA_RADIUS=160;
+global SA_HOLD=168;
+global SA_FADE=176;
 global SA_HISTORY=192;
+global SA_FIELD=184;
+global SA_WAVE=104;
 
 // Clips borrow the sample memory. A nonnegative loop point plays the
 // attack once and repeats [loop,frames). No guard sample is required.
@@ -92,7 +97,9 @@ fn sa_zero(p,n) {
 }
 fn sa_reset(m) {
     let end=sa_slot(m,sa_capacity(m))+8*(load64(m+96)+load64(m+104));
+    let field=load64(m+SA_FIELD);
     sa_zero(m+112,end-m-112);
+    if field {sa_zero(field+16,32);store64(m+SA_FIELD,field);}
     store64(m+144,7919);
     return m;
 }
@@ -102,12 +109,16 @@ fn sa_random(m,limit) {
     store64(m+144,seed);return (seed*as_min(limit,1000000000))>>32;
 }
 fn sa_listener(m,x,y,z,yaw) {
+    let field=load64(m+SA_FIELD);
+    if field && (x!=game_x(m) || y!=game_y(m) || z!=game_z(m)) {store64(field+40,1);}
     game_vector(m,x,y,z);
     store64(m+48,fixed3_sin(yaw%360000));store64(m+56,fixed3_cos(yaw%360000));
     return m;
 }
 fn sa_range(m,near,far) {
     if near<1 || far<=near || far>1000000000 {return 0;}
+    let field=load64(m+SA_FIELD);
+    if field {store64(field+40,1);}
     store64(m+64,near);store64(m+72,far);return m;
 }
 fn sa_room(m,wet,feedback) {
@@ -124,6 +135,7 @@ fn sa_create(rate,capacity) {
     let m=alloc(SA_POOL+SA_STRIDE*capacity+8*(l+r));
     if !m {return 0;}
     store64(m+24,rate);store64(m+32,capacity);store64(m+40,0);
+    store64(m+SA_FIELD,0);
     store64(m+96,l);store64(m+104,r);
     sa_listener(m,0,0,0,0);sa_range(m,2000,40000);sa_room(m,0,0);
     return sa_reset(m);
@@ -135,14 +147,18 @@ fn sa_distance(m,x,y,z) {
     let dz=as_clamp(z-game_z(m),-far,far);
     return fixed3_root(dx*dx+dy*dy+dz*dz);
 }
+fn sa_sound_speed(m) {
+    let f=load64(m+SA_FIELD);if f {return load64(f);}
+    return 343000;
+}
 // Relative emitter velocity in mm/s (subtract the listener velocity).
-// For a 343 m/s speed of sound, a receding source shifts down. Bound the
-// factor for teleports and fast projectiles crossing the listener.
+// Use the propagation speed and bound the shift for fast projectiles.
 fn sa_doppler(m,x,y,z,vx,vy,vz) {
     let d=sa_distance(m,x,y,z);
     if !d || d>=load64(m+72) {return 1000;}
     let away=((x-game_x(m))*vx+(y-game_y(m))*vy+(z-game_z(m))*vz)/d;
-    return 343000000/(343000+as_clamp(away,-171500,343000));
+    let speed=sa_sound_speed(m);
+    return speed*1000/(speed+as_clamp(away,-speed/2,speed));
 }
 fn sa_level(m,d,gain,wall,radius) {
     let far=load64(m+72);let near=as_min(far-1,load64(m+64)+radius);
@@ -180,6 +196,7 @@ fn sa_retire(m,v) {
 }
 fn sa_stop(m,id,ms) {
     let v=sa_voice(m,id);if !v {return 0;}
+    store64(v+SA_HOLD,0);
     if ms<=0 {sa_retire(m,v);}
     else {
         let n=as_min(ms,60000)*load64(m+24)/1000;
@@ -221,6 +238,136 @@ fn sa_play(m,clip,x,y,z,gain,speed,priority) {
     return handle;
 }
 
+// Time of flight for world emitters. Set up once before emitting. The
+// propagation clock advances only in sa_mix / sa_mix_over. In-flight sounds
+// do not reserve voices, and the original sa_play path stays immediate.
+// Field: mm/s, capacity, count, audio frame, next arrival, listener moved.
+// Waves: XYZ, emitted frame, arrival frame, clip, gain, rate, priority,
+// optional emitter, hold and release in ms, loop command serial.
+fn sa_propagation(m,speed,capacity) {
+    if !m || speed<1 || speed>1000000000 || capacity<1 || capacity>65536 {return 0;}
+    let f=load64(m+SA_FIELD);
+    if f {
+        if load64(f+16) || capacity!=load64(f+8) {return 0;}
+    }else{
+        f=alloc(48+capacity*SA_WAVE);if !f {return 0;}
+        sa_zero(f,48);store64(m+SA_FIELD,f);
+    }
+    store64(f,speed);store64(f+8,capacity);
+    return m;
+}
+fn sa_pending(m) {
+    let f=load64(m+SA_FIELD);if !f {return 0;}
+    return load64(f+16);
+}
+// Bind a game_vector (or the position at the start of an entity). The
+// emitter borrows the position and clip. Each emission freezes its origin.
+fn sa_emitter(m,clip,at,gain,speed,priority) {
+    if !m || !clip || !at || gain<=0 {return 0;}
+    if !load64(m+SA_FIELD) && !sa_propagation(m,343000,128) {return 0;}
+    let e=alloc(72);if !e {return 0;}
+    store64(e,m);store64(e+8,clip);store64(e+16,at);store64(e+24,gain);
+    store64(e+32,speed);store64(e+40,priority);sa_zero(e+48,24);
+    return e;
+}
+fn sa_emitter_voice(e) {
+    if !e {return 0;}
+    let id=load64(e+48);if sa_voice(load64(e),id) {return id;}
+    return 0;
+}
+fn sa_arrival(m,f,w) {
+    let d=as_min(load64(m+72),sa_distance(m,game_x(w),game_y(w),game_z(w)));
+    let speed=load64(f);
+    return load64(w+24)+(d*load64(m+24)+speed-1)/speed;
+}
+fn sa_enqueue(m,clip,at,gain,speed,priority,e,hold,fade) {
+    let f=load64(m+SA_FIELD);
+    if !f || load64(f+16)>=load64(f+8) {return 0;}
+    let n=load64(f+16);let w=f+48+n*SA_WAVE;
+    game_vector(w,game_x(at),game_y(at),game_z(at));
+    store64(w+24,load64(f+24));
+    let due=sa_arrival(m,f,w);
+    store64(w+32,due);store64(w+40,clip);store64(w+48,gain);store64(w+56,speed);
+    store64(w+64,priority);store64(w+72,e);store64(w+80,hold);store64(w+88,fade);
+    // A close stop can overtake a distant start if the source teleports.
+    // Only loop controls supersede older arrivals. One-shots are independent.
+    let serial=0;
+    if e && load64(load64(e+8)+24)>=0 {
+        serial=load64(e+56)+1;store64(e+56,serial);
+    }
+    store64(w+96,serial);
+    if !n || due<load64(f+32) {store64(f+32,due);}
+    store64(f+16,n+1);
+    return 1;
+}
+// Reuse a looping voice across pulses. An optional hold counts down from
+// the most recent arrival, so a held sound can end while the source is gone.
+fn sa_emit_for(e,hold,fade) {
+    if !e || hold<0 || hold>60000 || fade<0 || fade>60000 {return 0;}
+    return sa_enqueue(load64(e),load64(e+8),load64(e+16),load64(e+24),
+        load64(e+32),load64(e+40),e,hold,fade);
+}
+fn sa_emit(e) {return sa_emit_for(e,0,0);}
+fn sa_emit_stop(e,fade) {
+    if !e || fade<0 || fade>60000 {return 0;}
+    return sa_enqueue(load64(e),0,load64(e+16),0,0,0,e,0,fade);
+}
+// One-shot from a temporary point, e.g. a collision contact. No allocation.
+fn sa_emit_at(m,clip,at,gain,speed,priority) {
+    if !m || !clip || !at || gain<=0 || load64(clip+24)>=0 {return 0;}
+    return sa_enqueue(m,clip,at,gain,speed,priority,0,0,0);
+}
+fn sa_receive(m,w) {
+    let clip=load64(w+40);let gain=load64(w+48);let speed=load64(w+56);
+    let e=load64(w+72);let hold=load64(w+80);let fade=load64(w+88);
+    let serial=load64(w+96);
+    if serial {
+        if serial<=load64(e+64) {return 0;}
+        store64(e+64,serial);
+    }
+    if !clip {return sa_stop(m,load64(e+48),fade);}
+    let x=game_x(w);let y=game_y(w);let z=game_z(w);
+    let id=0;
+    if e && load64(clip+24)>=0 {
+        let v=sa_voice(m,load64(e+48));
+        if v && !load64(v+SA_RELEASE) {id=sa_update(m,load64(e+48),x,y,z,gain,speed);}
+    }
+    if !id {id=sa_play(m,clip,x,y,z,gain,speed,load64(w+64));}
+    if !id {return 0;}
+    if e {store64(e+48,id);}
+    let voice=sa_voice(m,id);let rate=load64(m+24);
+    store64(voice+SA_HOLD,hold*rate/1000);
+    let n=fade*rate/1000;
+    if n {store64(voice+SA_FADE,(16777216+n-1)/n);}
+    else {store64(voice+SA_FADE,0);}
+    return id;
+}
+// Split at the exact first audible sample. A moved listener changes travel
+// distance from the *original* point. Preserve emission order for ties.
+fn sa_wave_block(m,f,count) {
+    let now=load64(f+24);let n=load64(f+16);let moved=load64(f+40);
+    if n && (moved || load64(f+32)<=now) {
+        let i=0;let keep=0;let next=0;
+        while i<n {
+            let w=f+48+i*SA_WAVE;let due=load64(w+32);
+            if moved {due=sa_arrival(m,f,w);store64(w+32,due);}
+            if due<=now {sa_receive(m,w);}
+            else {
+                if !keep || due<next {next=due;}
+                if keep!=i {
+                    let dst=f+48+keep*SA_WAVE;let k=0;
+                    while k<SA_WAVE {store64(dst+k,load64(w+k));k=k+8;}
+                }
+                keep=keep+1;
+            }
+            i=i+1;
+        }
+        n=keep;store64(f+16,n);store64(f+32,next);store64(f+40,0);
+    }
+    if n {count=as_min(count,load64(f+32)-now);}
+    store64(f+24,now+count);
+    return count;
+}
 
 // The opposite ear hears the wave up to about 0.6 ms later. A fractional
 // tap and slewed position avoid a zipper noise when an emitter crosses us.
@@ -258,6 +405,7 @@ fn sa_render_voice(m,v,bus,count) {
     let frames=load64(c+8);let loop=load64(c+24);
     let pos=load64(v+SA_POS);let step=load64(v+SA_STEP);
     let env=load64(v+SA_ENV);let release=load64(v+SA_RELEASE);
+    let hold=load64(v+SA_HOLD);
     let slew=rate/600;let hist=v+SA_HISTORY;let end=frames*65536;
     if !filter {filter=target_filter;delay=target_delay;}
     let last_l=0;let last_r=0;let i=0;
@@ -289,6 +437,10 @@ fn sa_render_voice(m,v,bus,count) {
         store64(bus,load64(bus)+last_l);store64(bus+8,load64(bus+8)+last_r);
         bus=bus+16;i=i+1;
         env=env-release;
+        if hold {
+            hold=hold-1;
+            if !hold {release=load64(v+SA_FADE);if !release {env=0;}}
+        }
         // Let the filter and the far ear drain after a one-shot.
         if pos>=end+step*(rate/400) {env=0;}
     }
@@ -296,6 +448,7 @@ fn sa_render_voice(m,v,bus,count) {
     store64(v+SA_LEFT,left);store64(v+SA_RIGHT,right);
     store64(v+SA_LOW,low);store64(v+SA_FILTER,filter);
     store64(v+SA_DELAY,delay);store64(v+SA_INDEX,index);
+    store64(v+SA_HOLD,hold);store64(v+SA_RELEASE,release);
     store64(v+SA_POS,pos);store64(v+SA_ENV,env);
     store64(v+SA_LAST_L,last_l);store64(v+SA_LAST_R,last_r);
     return 1;
@@ -332,8 +485,10 @@ fn sa_output(m,bus,out,count,overlay) {
 fn sa_render(m,out,frames,overlay) {
     if !out || frames<0 {return 0;}
     let left=frames;let bus=m+192;
+    let field=load64(m+SA_FIELD);
     while left {
         let count=as_min(left,SA_BLOCK);
+        if field {count=sa_wave_block(m,field,count);}
         sa_zero(bus,count*16);
         let i=0;
         while i<sa_capacity(m) {
