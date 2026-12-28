@@ -26,6 +26,15 @@ fn main(argc,argv) {
     install_copy("examples/web-services",h_join(share,"examples/web-services"));
     h_mkdir(h_join(share,"examples/ui"));install_copy("examples/ui/counter.flex",h_join(share,"examples/ui/counter.flex"));install_copy("examples/ui/counter-view.flex",h_join(share,"examples/ui/counter-view.flex"));install_copy("examples/ui/desktop-counter.flex",h_join(share,"examples/ui/desktop-counter.flex"));
     install_copy("examples/online",h_join(share,"examples/online"));
+    install_copy("examples/tls-connect.flex",h_join(share,"examples/tls-connect.flex"));
+    install_copy("examples/https-get.flex",h_join(share,"examples/https-get.flex"));
+    install_copy("examples/http-client.flex",h_join(share,"examples/http-client.flex"));
+    h_mkdir(h_join(share,"tools"));
+    install_copy("tools/flexhttps.flex",h_join(share,"tools/flexhttps.flex"));
+    install_copy("tests/https",h_join(share,"tests/https"));
+    install_copy("tests/crypto",h_join(share,"tests/crypto"));
+    h_assert(syscall(90,h_join(share,"tests/https/run.sh"),493,0,0,0,0)==0,"cannot make HTTPS tests executable");
+    h_assert(syscall(90,h_join(share,"tests/crypto/run.sh"),493,0,0,0,0)==0,"cannot make crypto tests executable");
     install_copy("examples/relay",h_join(share,"examples/relay"));
     install_copy("examples/render",h_join(share,"examples/render"));
     h_mkdir(h_join(share,"examples/seta"));
@@ -40,6 +49,7 @@ fn main(argc,argv) {
     install_copy("scripts/lib/host.flex",h_join(share,"scripts/lib/host.flex"));
     h_mkdir(h_join(share,"docs"));install_copy("docs/monolith.md",h_join(share,"docs/monolith.md"));
     install_copy("docs/ui.md",h_join(share,"docs/ui.md"));
+    install_copy("docs/networking.md",h_join(share,"docs/networking.md"));
     install_copy("docs/web-services.md",h_join(share,"docs/web-services.md"));
     install_copy("docs/render.md",h_join(share,"docs/render.md"));
     install_copy("docs/game-multiplayer.md",h_join(share,"docs/game-multiplayer.md"));

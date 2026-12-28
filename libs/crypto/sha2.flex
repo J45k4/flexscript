@@ -1,6 +1,6 @@
-// SHA-256 and SHA-512, FIPS 180-4, for byte strings. All lengths are in
+// SHA-256, SHA-384 and SHA-512, FIPS 180-4, for byte strings. All lengths are in
 // bytes. Supply readable input (null allowed for length zero) and writable
-// output of 32 or 64 bytes respectively. One-shot output may overlap input.
+// output of 32, 48 or 64 bytes respectively. One-shot output may overlap input.
 // The maximum cumulative input lengths are 2^61-1 and 2^125-1 bytes.
 // Except for the size queries, public functions return 1 on success or 0
 // on invalid arguments, length overflow or temporary allocation failure.
@@ -14,7 +14,7 @@
 
 import "common.flex";
 
-// Context layout in bytes, with block = 64 (SHA-256) or 128 (SHA-512).
+// Context layout in bytes, with block = 64 (SHA-256) or 128 (SHA-384/512).
 //   0  variant tag, 8 and 16  low and high words of the byte count
 //  24  H[0..7], each stored in a 64-bit slot
 //  88  partial block, followed by 16 schedule slots then the round constants
@@ -25,7 +25,24 @@ fn cr_sha2_rounds(block) {
 
 fn cr_sha2_size(block) {return 88+block+128+8*cr_sha2_rounds(block);}
 fn crypto_sha256_size() {return cr_sha2_size(64);}
+fn crypto_sha384_size() {return cr_sha2_size(128);}
 fn crypto_sha512_size() {return cr_sha2_size(128);}
+
+fn cr_sha2_block(d) {
+    if d==32 {return 64;}
+    return 128;
+}
+
+// Keep the SHA-256/512 tags stable. The block size alone cannot identify
+// SHA-384, which uses a separate IV and publishes only the first six words.
+fn cr_sha2_tag(d) {return 0x5348413200000000|(d*2);}
+fn cr_sha384_iv(p) {
+    store64(p,0xcbbb9d5dc1059ed8); store64(p+8,0x629a292a367cd507);
+    store64(p+16,0x9159015a3070dd17); store64(p+24,0x152fecd8f70e5939);
+    store64(p+32,0x67332667ffc00b31); store64(p+40,0x8eb44a8768581511);
+    store64(p+48,0xdb0c2e0d64f98fa7); store64(p+56,0x47b5481dbefa4fa4);
+    return 0;
+}
 
 // K is the fractional part of the cube roots of the first primes. SHA-256
 // takes the upper 32 bits of the first 64 entries. Keep the table local to
@@ -75,9 +92,10 @@ fn cr_sha2_constants(k,block) {
     return 0;
 }
 
-fn cr_sha2_init(ctx,block) {
+fn cr_sha2_start(ctx,d) {
+    let block=cr_sha2_block(d);
     if !cr_span(ctx,cr_sha2_size(block)) {return 0;}
-    store64(ctx,0x5348413200000000|block);
+    store64(ctx,cr_sha2_tag(d));
     store64(ctx+8,0);
     store64(ctx+16,0);
     if block==64 {
@@ -85,6 +103,8 @@ fn cr_sha2_init(ctx,block) {
         store64(ctx+40,0x3c6ef372); store64(ctx+48,0xa54ff53a);
         store64(ctx+56,0x510e527f); store64(ctx+64,0x9b05688c);
         store64(ctx+72,0x1f83d9ab); store64(ctx+80,0x5be0cd19);
+    } else if d==48 {
+        cr_sha384_iv(ctx+24);
     } else {
         store64(ctx+24,0x6a09e667f3bcc908); store64(ctx+32,0xbb67ae8584caa73b);
         store64(ctx+40,0x3c6ef372fe94f82b); store64(ctx+48,0xa54ff53a5f1d36f1);
@@ -96,8 +116,10 @@ fn cr_sha2_init(ctx,block) {
     return 1;
 }
 
-fn crypto_sha256_init(ctx) {return cr_sha2_init(ctx,64);}
-fn crypto_sha512_init(ctx) {return cr_sha2_init(ctx,128);}
+fn cr_sha2_init(ctx,block) {return cr_sha2_start(ctx,block>>1);}
+fn crypto_sha256_init(ctx) {return cr_sha2_start(ctx,32);}
+fn crypto_sha384_init(ctx) {return cr_sha2_start(ctx,48);}
+fn crypto_sha512_init(ctx) {return cr_sha2_start(ctx,64);}
 
 // FIPS 180-4 section 4.1. The SHA-256 path keeps each word zero extended.
 fn cr_sha2_ch(x,y,z) {return (x&y)^((~x)&z);}
@@ -201,17 +223,19 @@ fn cr_sha2_fits(block,hi,lo,n) {
     return hi>=0 && hi<=0x1fffffffffffffff-cr_sha2_carry(lo,n);
 }
 
-fn cr_sha2_live(ctx,block) {
-    return cr_span(ctx,cr_sha2_size(block)) && load64(ctx)==(0x5348413200000000|block);
+fn cr_sha2_live_digest(ctx,d) {
+    return cr_span(ctx,cr_sha2_size(cr_sha2_block(d))) && load64(ctx)==cr_sha2_tag(d);
 }
+fn cr_sha2_live(ctx,block) {return cr_sha2_live_digest(ctx,block>>1);}
 
 fn cr_sha2_take(block,used,n) {
     if n<block-used {return n;}
     return block-used;
 }
 
-fn cr_sha2_update(ctx,p,n,block) {
-    if !cr_sha2_live(ctx,block) || !cr_span(p,n) || cr_overlap(ctx,cr_sha2_size(block),p,n) {return 0;}
+fn cr_sha2_append(ctx,p,n,d) {
+    let block=cr_sha2_block(d);
+    if !cr_sha2_live_digest(ctx,d) || !cr_span(p,n) || cr_overlap(ctx,cr_sha2_size(block),p,n) {return 0;}
     let lo=load64(ctx+8);
     let hi=load64(ctx+16);
     if !cr_sha2_fits(block,hi,lo,n) {return 0;}
@@ -237,8 +261,10 @@ fn cr_sha2_update(ctx,p,n,block) {
     return 1;
 }
 
-fn crypto_sha256_update(ctx,p,n) {return cr_sha2_update(ctx,p,n,64);}
-fn crypto_sha512_update(ctx,p,n) {return cr_sha2_update(ctx,p,n,128);}
+fn cr_sha2_update(ctx,p,n,block) {return cr_sha2_append(ctx,p,n,block>>1);}
+fn crypto_sha256_update(ctx,p,n) {return cr_sha2_append(ctx,p,n,32);}
+fn crypto_sha384_update(ctx,p,n) {return cr_sha2_append(ctx,p,n,48);}
+fn crypto_sha512_update(ctx,p,n) {return cr_sha2_append(ctx,p,n,64);}
 
 // One marker byte precedes the zero padding and the big-endian bit length.
 fn cr_sha2_extra_block(block,used) {return used>=block-(block>>3);}
@@ -249,10 +275,32 @@ fn cr_sha2_length(end,block,hi,lo) {
     return 0;
 }
 
-fn cr_sha2_final(ctx,out,block) {
+fn cr_sha2_wide_pair(state,out) {
+    cr_store64be(out,load64(state));
+    cr_store64be(out+8,load64(state+8));
+    return 0;
+}
+fn cr_sha2_emit(state,out,d) {
+    if d==32 {
+        let i=0;
+        while i<8 {
+            cr_store32be(out+i*4,load64(state+i*8));
+            i=i+1;
+        }
+        return 32;
+    }
+    cr_sha2_wide_pair(state,out);
+    cr_sha2_wide_pair(state+16,out+16);
+    cr_sha2_wide_pair(state+32,out+32);
+    if d==48 {return 48;}
+    cr_sha2_wide_pair(state+48,out+48);
+    return 64;
+}
+
+fn cr_sha2_finish(ctx,out,digest) {
+    let block=cr_sha2_block(digest);
     let size=cr_sha2_size(block);
-    let digest=block>>1;
-    if !cr_sha2_live(ctx,block) || !cr_span(out,digest) || cr_overlap(ctx,size,out,digest) {return 0;}
+    if !cr_sha2_live_digest(ctx,digest) || !cr_span(out,digest) || cr_overlap(ctx,size,out,digest) {return 0;}
     let lo=load64(ctx+8);
     let hi=load64(ctx+16);
     if !cr_sha2_fits(block,hi,lo,0) {return 0;}
@@ -266,29 +314,28 @@ fn cr_sha2_final(ctx,out,block) {
     }
     cr_sha2_length(buf+block,block,hi,lo);
     cr_sha2_compress(ctx,buf,block);
-    let i=0;
-    while i<8 {
-        let value=load64(ctx+24+i*8);
-        if block==64 {cr_store32be(out+i*4,value);}
-        else {cr_store64be(out+i*8,value);}
-        i=i+1;
-    }
+    cr_sha2_emit(ctx+24,out,digest);
     crypto_wipe(ctx,size);
     return 1;
 }
 
-fn crypto_sha256_final(ctx,out) {return cr_sha2_final(ctx,out,64);}
-fn crypto_sha512_final(ctx,out) {return cr_sha2_final(ctx,out,128);}
+fn cr_sha2_final(ctx,out,block) {return cr_sha2_finish(ctx,out,block>>1);}
+fn crypto_sha256_final(ctx,out) {return cr_sha2_finish(ctx,out,32);}
+fn crypto_sha384_final(ctx,out) {return cr_sha2_finish(ctx,out,48);}
+fn crypto_sha512_final(ctx,out) {return cr_sha2_finish(ctx,out,64);}
 
-fn cr_sha2_hash(data,n,out,block) {
-    if !cr_span(data,n) || !cr_span(out,block>>1) || !cr_sha2_fits(block,0,0,n) {return 0;}
+fn cr_sha2_digest(data,n,out,d) {
+    let block=cr_sha2_block(d);
+    if !cr_span(data,n) || !cr_span(out,d) || !cr_sha2_fits(block,0,0,n) {return 0;}
     let size=cr_sha2_size(block);
     let ctx=cr_alloc(size);
     if !ctx {return 0;}
-    let ok=cr_sha2_init(ctx,block) && cr_sha2_update(ctx,data,n,block) && cr_sha2_final(ctx,out,block);
+    let ok=cr_sha2_start(ctx,d) && cr_sha2_append(ctx,data,n,d) && cr_sha2_finish(ctx,out,d);
     cr_free(ctx,size);
     return ok;
 }
 
-fn crypto_sha256(data,n,out) {return cr_sha2_hash(data,n,out,64);}
-fn crypto_sha512(data,n,out) {return cr_sha2_hash(data,n,out,128);}
+fn cr_sha2_hash(data,n,out,block) {return cr_sha2_digest(data,n,out,block>>1);}
+fn crypto_sha256(data,n,out) {return cr_sha2_digest(data,n,out,32);}
+fn crypto_sha384(data,n,out) {return cr_sha2_digest(data,n,out,48);}
+fn crypto_sha512(data,n,out) {return cr_sha2_digest(data,n,out,64);}

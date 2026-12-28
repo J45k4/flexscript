@@ -1,8 +1,23 @@
-import "../lib/http.flex";
+// A verified HTTPS GET with the system trust store. No implicit redirects.
+import "https";
+
 fn main(argc,argv) {
-    if argc!=2 {let usage="Usage: https-get https://host/path\n";syscall(1,2,usage,net_length(usage),0,0,0);return 1;}
-    if !https_get(load64(argv+8),1048576,30000) {
-        if net_message {syscall(1,2,net_message,net_length(net_message),0,0,0);}return 1;
+    if argc!=2 {
+        let text="Usage: https-get https://host/path\n";
+        syscall(1,2,text,hc_length(text),0,0,0);return 2;
     }
-    let sent=0;while sent<http_size {let n=syscall(1,1,http_output+sent,http_size-sent,0,0,0);if n<=0 {return 1;}sent=sent+n;}return 0;
+    let response=https_get_url(load64(argv+8));
+    if !response {
+        let text="HTTPS request failed\n";
+        syscall(1,2,text,hc_length(text),0,0,0);return 1;
+    }
+    let code=https_status(response);
+    let at=0;
+    while at<https_size(response) {
+        let n=syscall(1,1,https_data(response)+at,https_size(response)-at,0,0,0);
+        if n>0 {at=at+n;}
+        else if n!= -4 {https_response_free(response);return 1;}
+    }
+    https_response_free(response);
+    return code<200 || code>=300;
 }

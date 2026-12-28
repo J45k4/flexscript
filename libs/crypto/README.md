@@ -3,6 +3,9 @@
 `import "crypto";` loads the [portable implementation](../crypto.flex),
 including a [TLS 1.3 client and server](tls13.md) and a bounded
 [X.509 verifier](x509.md). Individual modules can be imported separately.
+For TLS 1.2 and 1.3 client negotiation and Linux CA discovery, use
+[`import "tls";`](../tls/README.md). For HTTP/1.1 and HTTP/2 over that
+connection, see [`import "https";`](../https/README.md).
 The library targets native Linux x86-64. The algorithms use ordinary
 Flexscript, with Linux system calls for memory and entropy. Applications
 need no external crypto library, subprocess or runtime data files.
@@ -90,7 +93,7 @@ sizes. Both decoders validate before writing and permit exact in-place use.
 
 | Function family | Output bytes | Source |
 | --- | --- | --- |
-| `crypto_sha256(data,n,out)`, `crypto_sha512(data,n,out)` | 32, 64 | [FIPS 180-4](sha2.flex) |
+| `crypto_sha256(data,n,out)`, `crypto_sha384(data,n,out)`, `crypto_sha512(data,n,out)` | 32, 48, 64 | [FIPS 180-4](sha2.flex) |
 | `crypto_sha3_224`, `crypto_sha3_256`, `crypto_sha3_384`, `crypto_sha3_512` with `(data,n,out)` | 28, 32, 48, 64 | [FIPS 202](sha3.flex) |
 | `crypto_shake128(data,n,out,outlen)`, `crypto_shake256(data,n,out,outlen)` | `outlen` | [SHAKE](sha3.flex) |
 | `crypto_blake2b(data,n,out,outlen)` | 1–64, chosen at initialization | [RFC 7693](blake2b.flex) |
@@ -131,8 +134,8 @@ implementation processes 1–64 lanes sequentially, with 1–16 passes,
 output bytes. This API returns raw bytes, with costs and salt managed by the
 caller. Argon2id uses data-dependent memory access after its initial slices.
 
-The following [KDF functions](kdf.flex) also have `_sha512` forms.
-`d` is 32 for SHA-256 and 64 for SHA-512. Bound costs before accepting
+The following [KDF functions](kdf.flex) also have `_sha384` and `_sha512` forms.
+`d` is 32 for SHA-256, 48 for SHA-384 and 64 for SHA-512. Bound costs before accepting
 parameters from untrusted input.
 
 | Call | Output and limits |
@@ -190,6 +193,9 @@ The default import and TLS use the portable path.
 | [`crypto_ed25519_sign(seed,msg,n,out)`, `crypto_ed25519_verify(pub,msg,n,sig)`](curve25519.flex) | Pure RFC 8032 Ed25519 over message bytes. 64-byte signature. Both A and R must be canonical, nonidentity prime-order points, and S must be canonical. |
 | [`crypto_p256_public(secret,out)`, `crypto_p256_validate(pub)`, `crypto_p256(secret,peer,out)`](p256.flex) | 32-byte big-endian scalar in 1 through order−1. Validated public keys are 64 bytes, x then y, without a prefix. ECDH yields a 32-byte x-coordinate. |
 | [`crypto_p256_sign(secret,digest,out)`, `crypto_p256_verify(pub,digest,sig)`](p256.flex) | A 32-byte SHA-256 digest and 64-byte big-endian r followed by s. RFC 6979 signing selects the first valid of four candidates or fails. Verification accepts either high or low s. |
+| [`crypto_p384_validate(pub)`, `crypto_p384_verify(pub,digest,sig)`](p384.md) | 96-byte public key, 48-byte digest and 96-byte signature. Integers are unsigned big-endian. |
+| [`crypto_p521_validate(pub)`, `crypto_p521_verify(pub,digest,sig)`](p521.md) | 132-byte public key, 64-byte digest and 132-byte signature. Each integer occupies 66 bytes. |
+| [`crypto_rsa_public_valid(m,mn,e)`, `crypto_rsa_verify(m,mn,e,scheme,msg,n,sig,sn)`](rsa.md) | Unsigned big-endian 2048–8192-bit modulus and matching signature width. PSS and PKCS #1 v1.5 verification hash the message with the selected SHA-2 algorithm. |
 
 Generate fresh secret inputs with `crypto_random` and check public-key
 derivation for success. For P-256 resample out-of-range scalars. Apply the
@@ -218,3 +224,6 @@ The [ML-KEM guide](mlkem.md) covers the optional NIST vector files.
 `PROOFS=0` skips the solver for a fast test pass.
 The tests use disposable keys and require no network connection or trust-store
 changes.
+
+The [HTTPS proof and test suite](../https/proofs/README.md) covers the
+additional SHA-384, P-384, P-521 and RSA verification code.

@@ -12,5 +12,8 @@ import "crypto/aes.flex";
 import "crypto/curve25519.flex";
 import "crypto/mlkem.flex";
 import "crypto/p256.flex";
+import "crypto/p384.flex";
+import "crypto/p521.flex";
+import "crypto/rsa.flex";
 import "crypto/x509.flex";
 import "crypto/tls13.flex";

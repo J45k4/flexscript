@@ -1,8 +1,37 @@
+import "../../lib/tls.flex";
 import "url.flex";
+
+global http_client_message=0;
 global hc_tls_ca=0;
 global hc_tls_param=0;
 global hc_tls_ip=0;
 global hc_tls_clear=0;
+
+fn hc_drop_io(r) {
+    if load64(r+16) {ffi_call(tls_free,load64(r+16),0,0,0,0,0);store64(r+16,0);}
+    if load64(r+24) {ffi_call(tls_ctx_free,load64(r+24),0,0,0,0,0);store64(r+24,0);}
+    if load64(r+8)>=0 {tcp_close(load64(r+8));store64(r+8,-1);}
+    if load64(r+336)>=0 {tcp_close(load64(r+336));store64(r+336,-1);}
+    if load64(r+328)>0 {
+        syscall(62,load64(r+328),9,0,0,0,0);
+        let result=syscall(61,load64(r+328),0,0,0,0,0);
+        while result==-4 {result=syscall(61,load64(r+328),0,0,0,0,0);}
+        store64(r+328,0);
+    }return 0;
+}
+fn hc_fail(r,message) {
+    store64(r+40,message);store64(r,7);hc_drop_io(r);return -1;
+}
+fn hc_done(r) {store64(r,6);hc_drop_io(r);return 1;}
+fn hc_ready(r,fd,events) {
+    if !events {return 1;}let p=load64(r+400);
+    store64(p,(fd&0xffffffff)|(events<<32));
+    return syscall(7,p,1,0,0,0,0)>0;
+}
+fn hc_now(r) {
+    let p=load64(r+400)+72;if syscall(228,1,p,0,0,0,0)<0 {return -1;}
+    return load64(p)*1000+load64(p+8)/1000000;
+}
 
 // The system resolver runs in a short-lived, owned helper process. Polling a
 // request never blocks in getaddrinfo, and cancel/timeout reaps the helper.

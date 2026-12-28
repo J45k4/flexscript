@@ -60,6 +60,15 @@ fn suite(compiler) {
     // Resolve the public crypto import entirely from the installed bundle.
     h_save(source,h_read(h_join(share,"libs/crypto/examples/seal.flex")));
     tl_compile(sdk,source,t_binary,0);
+    // Both clients must resolve their imports from the installed prefix
+    // when the application is copied away from its source directory.
+    h_save(source,h_read(h_join(share,"examples/tls-connect.flex")));
+    h_compile(sdk,source,t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
+    h_save(source,h_read(h_join(share,"examples/https-get.flex")));
+    h_compile(sdk,source,t_binary);h_elf(t_binary,1);t_checks=t_checks+1;
+    h_compile(sdk,h_join(share,"tools/flexhttps.flex"),t_binary);h_elf(t_binary,1);
+    h_check(h_run(h_args(t_binary,"--help",0,0,0,0)),0,0);t_checks=t_checks+1;
+    t_assert(h_exists(h_join(share,"libs/https/proofs/all.flex")) && h_exists(h_join(share,"tests/https/run.sh")),"bundled HTTPS verification suite");
     // Load the complete SSH package without a socket or credentials.
     h_save(source,"import \"ssh\"; fn main(){return ssh_authenticated(0) || ssh_verify_key(0,0);}");
     tl_compile(sdk,source,t_binary,0);

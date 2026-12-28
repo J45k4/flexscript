@@ -14,38 +14,6 @@ fn http_client_free(r) {
     if load64(r+200)>0 {syscall(11,load64(r+200),1048576,0,0,0,0);}
     syscall(11,r,512,0,0,0,0);return 0;
 }
-fn hc_request_headers(r,headers) {
-    let n=net_length(headers);if n>65536 {return 0;}
-    let at=0;let owned=hc_alloc(r,n+3);if !owned {return 0;}let used=0;
-    while at<n {
-        let start=at;while at<n && hc_token(load8(headers+at)) {at=at+1;}
-        if at==start || load8(headers+at)!=58 {return 0;}
-        let name=hc_string(r,headers+start,at-start);if !name {return 0;}
-        // The library owns connection and message framing. Reject overrides.
-        if hc_equal(name,"host") || hc_equal(name,"content-length") || hc_equal(name,"transfer-encoding")
-            || hc_equal(name,"connection") || hc_equal(name,"accept-encoding") || hc_equal(name,"expect")
-            || hc_equal(name,"upgrade") || hc_equal(name,"proxy-connection") {return 0;}
-        if hc_equal(name,"authorization") || hc_equal(name,"proxy-authorization") || hc_equal(name,"cookie") {store64(r+424,1);}
-        at=at+1;while at<n && load8(headers+at)!=13 {
-            let c=load8(headers+at);if (c<32 && c!=9) || c==127 {return 0;}at=at+1;
-        }
-        let count=at-start;net_copy(owned+used,headers+start,count);used=used+count;
-        store8(owned+used,13);store8(owned+used+1,10);used=used+2;
-        if at<n {if at+1>=n || load8(headers+at+1)!=10 {return 0;}at=at+2;}
-    }store8(owned+used,0);store64(r+152,owned);return 1;
-}
-fn hc_wire(r) {
-    let line=hc_join(r,load64(r+144)," ",load64(r+120));if !line {return 0;}
-    line=hc_join(r,line," HTTP/1.1\r\nHost: ",load64(r+112));if !line {return 0;}
-    line=hc_join(r,line,"\r\nConnection: close\r\nAccept-Encoding: identity\r\n",load64(r+152));if !line {return 0;}
-    if load64(r+432) {
-        let number=hc_number(r,load64(r+168));if !number {return 0;}
-        line=hc_join(r,line,"Content-Length: ",number);if !line {return 0;}
-        line=hc_join(r,line,"\r\n","");if !line {return 0;}
-    }
-    line=hc_join(r,line,"\r\n","");if !line {return 0;}
-    store64(r+216,line);store64(r+224,net_length(line));return 1;
-}
 fn http_client_start(method,url,headers,body,size,options) {
     http_client_message="Invalid HTTP client request or options";
     if !method || !url || !options || size<0 || size>67108864 || (size && !body) {return 0;}

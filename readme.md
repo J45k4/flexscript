@@ -12,6 +12,14 @@ also supports static PIEs and stack guards. On either Linux target, opt into
 [checked native execution](docs/native-safety.md) for per-object memory checks,
 protected returns, restricted callbacks and explicit descriptor permissions.
 
+Use [`import "tls";`](libs/tls/README.md) to connect to a TLS 1.2 or 1.3
+server, or [`import "https";`](libs/https/README.md) to send HTTP/1.1 and
+HTTP/2 requests. On Linux x86-64 the clients handle DNS and certificate
+verification in Flexscript and run without shared libraries. Try
+[flexhttps](docs/networking.md#native-tls-and-https-clients) or the
+[GET example](examples/https-get.flex). The clients are experimental.
+See the [proof coverage and interoperability tests](libs/https/proofs/README.md).
+
 Build [flexssh](libs/ssh/README.md#start-with-flexssh) from this checkout for
 Linux x86-64 or [ARM64](libs/ssh/arm64.md). The experimental [SSH-2 client](libs/ssh/cli.md)
 supports [hybrid key exchange](libs/ssh/hybrid.md), OpenSSH certificates,

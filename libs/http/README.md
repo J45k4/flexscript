@@ -1,5 +1,9 @@
 # Native HTTP client
 
+For HTTPS without a system TLS library, use [`import "https";`](../https/README.md).
+It shares this HTTP/1.x codec and can negotiate [HTTP/2](../http2/README.md)
+over the [native TLS client](../tls/README.md).
+
 For incoming requests, import `"http/server.flex"`. The [loopback server guide](../../docs/web-services.md#http-and-monolith) covers framing, receive limits and the connection lifecycle.
 
 `import "http";` (or `import "libs/http.flex";` from the repository root) provides

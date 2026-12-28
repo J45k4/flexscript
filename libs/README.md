@@ -26,6 +26,11 @@ low-level adapters in `lib/` remain available and can be imported directly.
   Flexscript SHA-1, zlib/DEFLATE, packfiles, index, Myers diff, 3-way merge,
   and SSH, Smart HTTP(S) and local transports. The [static Git client](git/ssh.md)
   supports SSH and local repositories.
+- [`tls`](tls/README.md) connects to TLS 1.2 and 1.3 servers with native
+  certificate verification, system CA discovery, SNI and ALPN.
+- [`https`](https/README.md) and [`http2`](http2/README.md) provide
+  HTTPS requests and multiplexed HTTP/2 sessions entirely in Flexscript.
+  The [flexhttps CLI](../tools/flexhttps.flex) uses the same libraries.
 - [`http`](http/README.md) provides native HTTP/HTTPS requests, incremental
   streaming, deadlines and cancellation with verified OpenSSL TLS.
   [`http/server.flex`](../docs/web-services.md#http-and-monolith) accepts

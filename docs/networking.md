@@ -1,8 +1,39 @@
 # TCP, HTTP and HTTPS
 
-The `lib/net.flex` and `lib/tls.flex` adapters use raw Linux system calls
-for TCP, the system's `getaddrinfo` for name resolution and OpenSSL 3 for
-TLS. The latter two use the general FFI interface.
+## Native TLS and HTTPS clients
+
+On Linux x86-64, [`import "tls";`](../libs/tls/README.md) connects to TLS
+1.2 and 1.3 servers. [`import "https";`](../libs/https/README.md) performs
+verified requests with HTTP/1.1 or [HTTP/2](../libs/http2/README.md).
+The programs use Flexscript for DNS, cryptography, certificate validation
+and HTTP. They run without a dynamic loader, libc, OpenSSL or a helper
+program. They need a reliable clock and trusted CA certificates, supplied
+by the application or found in the [Linux trust store](../libs/tls/trust.md).
+
+Use a current native compiler built from this tree. If your installed
+`flexscript` is an older bootstrap binary, set `FLEXSCRIPT` to the path
+of the freshly built compiler. Build the [TLS connection example](../examples/tls-connect.flex),
+[HTTPS GET example](../examples/https-get.flex) and
+[command-line client](../tools/flexhttps.flex) from the checkout.
+
+```sh
+export FLEXSCRIPT_LIB="$PWD/libs"
+compiler=${FLEXSCRIPT:-flexscript}
+mkdir -p build
+"$compiler" examples/tls-connect.flex -o build/tls-connect
+"$compiler" examples/https-get.flex -o build/https-get
+"$compiler" tools/flexhttps.flex -o build/flexhttps
+build/tls-connect example.com 443
+build/https-get https://example.com/
+build/flexhttps --verbose --head https://example.com/
+```
+
+These clients are experimental. Read the [supported certificate profile](../libs/tls/verify.md)
+and [proof scope and test commands](../libs/https/proofs/README.md).
+The [incremental HTTP/1.1 API](../libs/http/README.md) and the compiler's
+download path retain their existing system integrations.
+
+## TCP and SSH
 
 The [native SSH-2 library](../libs/ssh/README.md) and [flexssh client](../libs/ssh/cli.md)
 use a separate [TCP and DNS implementation](../libs/ssh/net.md) and
@@ -12,6 +43,9 @@ ML-KEM-768 with X25519, [host verification](../libs/ssh/hosts.md) for
 OpenSSH CA and revocation policy, and [routing](../libs/ssh/channels.md#jump-hosts)
 for multi-hop connections. [Git SSH remotes](../libs/git/ssh.md) use the
 same transport, with a separate host check at each hop.
+
+The `lib/net.flex` adapter uses raw Linux system calls for TCP and the
+system's `getaddrinfo` through the general FFI interface.
 
 ```flex
 import "lib/net.flex";
@@ -51,7 +85,7 @@ Resolution tries available IPv4 and IPv6 addresses. Reads may be partial; writes
 handle partial sends, interruption and backpressure. `net_message` contains a
 static error string after a failure.
 
-## TLS
+## OpenSSL adapter
 
 Import `lib/tls.flex`. `tls_connect(host, service, timeout_ms)` returns a session
 or zero. `tls_read(session, buffer, capacity)` returns a byte count, zero after a
@@ -64,7 +98,7 @@ the server's certificate chain and hostname, sends SNI, and requires TLS 1.2 or
 newer. The default OpenSSL trust store is used, including OpenSSL's
 `SSL_CERT_FILE` and `SSL_CERT_DIR` configuration. There is no insecure mode.
 
-## HTTP and HTTPS downloads
+## Compiler HTTP and HTTPS downloads
 
 Import `lib/http.flex`. `https_get(url, max_bytes, timeout_ms)` returns 1 or 0.
 `http_get(url, max_bytes, timeout_ms)` accepts both HTTP and HTTPS. Plain HTTP
@@ -86,11 +120,10 @@ DNS names or IPv4 URL hosts, and identity content encoding. IPv6 URL literals,
 proxy configuration, HTTP/2, compression, interim responses and arbitrary relative
 redirects are not implemented.
 
-Build `build/tools` once using the [Flexscript tooling instructions](bootstrapping.md).
+The compiler downloader tests run from a full source checkout. Build
+`build/tools` once using the instructions in `docs/bootstrapping.md`.
 
 ```sh
-./build/flex examples/https-get.flex -o build/https-get
-./build/https-get https://api.github.com/repos/J45k4/flexscript/releases/latest
 build/tools/test-network build/flex
 ```
 

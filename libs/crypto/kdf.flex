@@ -5,37 +5,23 @@
 // 0 on failure. Invalid arguments leave output untouched. A hash failure
 // partway through a derivation wipes the prefix already written.
 //
-// d is the digest length (32 or 64), 2*d the SHA block length. One call
+// d is the digest length (32, 48 or 64) in bytes. One call
 // owns at most one temporary allocation. cr_free wipes the whole allocation
 // on every exit. The caller retains responsibility for keys and results.
 
 import "sha2.flex";
 
-fn cr_kdf_ctx_size(d) {
-    if d==32 {return crypto_sha256_size();}
-    return crypto_sha512_size();
-}
+fn cr_kdf_ctx_size(d) {return cr_sha2_size(cr_sha2_block(d));}
+fn cr_kdf_init(d,ctx) {return cr_sha2_start(ctx,d);}
+fn cr_kdf_update(d,ctx,p,n) {return cr_sha2_append(ctx,p,n,d);}
+fn cr_kdf_final(d,ctx,out) {return cr_sha2_finish(ctx,out,d);}
 
-fn cr_kdf_init(d,ctx) {
-    if d==32 {return crypto_sha256_init(ctx);}
-    return crypto_sha512_init(ctx);
-}
-
-fn cr_kdf_update(d,ctx,p,n) {
-    if d==32 {return crypto_sha256_update(ctx,p,n);}
-    return crypto_sha512_update(ctx,p,n);
-}
-
-fn cr_kdf_final(d,ctx,out) {
-    if d==32 {return crypto_sha256_final(ctx,out);}
-    return crypto_sha512_final(ctx,out);
-}
-
-// Saved inner and outer SHA contexts, working context, then three digests
-// and a four-byte counter. Key setup borrows the first two digest slots as
-// one full pad. Afterwards they hold the inner digest and the current T or U.
-// The third slot holds the extracted PRK or the PBKDF2 XOR accumulator.
-fn cr_kdf_size(d) {return 3*cr_kdf_ctx_size(d)+3*d+4;}
+// Saved inner and outer SHA contexts, working context, one full key pad,
+// PRK (or PBKDF2 accumulator) and a four-byte counter. Only after key
+// setup can the inner digest and T or U reuse the first 2*d pad bytes.
+// In particular the 128-byte SHA-384 pad must never overwrite the PRK.
+fn cr_kdf_prk_offset(d) {return 3*cr_kdf_ctx_size(d)+cr_sha2_block(d);}
+fn cr_kdf_size(d) {return cr_kdf_prk_offset(d)+d+4;}
 
 // extra counts the other fragments of the longest inner hash. SHA-256
 // permits at most 2^61-1 message bytes, including the complete inner pad.
@@ -55,12 +41,13 @@ fn cr_hmac_pad_word(p,outer) {
 }
 
 fn cr_hmac_pad_state(d,ctx,pad,outer) {
+    let block=cr_sha2_block(d);
     let i=0;
-    while i<2*d {
+    while i<block {
         cr_hmac_pad_word(pad+i,outer);
         i=i+8;
     }
-    return cr_kdf_init(d,ctx) && cr_kdf_update(d,ctx,pad,2*d);
+    return cr_kdf_init(d,ctx) && cr_kdf_update(d,ctx,pad,block);
 }
 
 // Precompute both keyed states once per key, including for long passwords.
@@ -68,14 +55,15 @@ fn cr_hmac_seed(w,d,key,kn) {
     let s=cr_kdf_ctx_size(d);
     let work=w+2*s;
     let pad=w+3*s;
-    cr_fill(pad,0,2*d);
-    if kn>2*d {
+    let block=cr_sha2_block(d);
+    cr_fill(pad,0,block);
+    if kn>block {
         if !cr_kdf_init(d,work) || !cr_kdf_update(d,work,key,kn) || !cr_kdf_final(d,work,pad) {return 0;}
     } else {
         cr_copy(pad,key,kn);
     }
     let ok=cr_hmac_pad_state(d,w,pad,0) && cr_hmac_pad_state(d,w+s,pad,1);
-    crypto_wipe(pad,2*d);
+    crypto_wipe(pad,block);
     return ok;
 }
 
@@ -104,19 +92,22 @@ fn cr_hmac(d,key,kn,msg,n,out) {
     return ok;
 }
 
-// Full-length tags, 32 bytes for SHA-256 and 64 for SHA-512.
+// Full-length tags.
 fn crypto_hmac_sha256(key,kn,msg,n,out) {return cr_hmac(32,key,kn,msg,n,out);}
+fn crypto_hmac_sha384(key,kn,msg,n,out) {return cr_hmac(48,key,kn,msg,n,out);}
 fn crypto_hmac_sha512(key,kn,msg,n,out) {return cr_hmac(64,key,kn,msg,n,out);}
 
 // Extract writes one full digest. An omitted salt (0,0) gives exactly the
 // same HMAC block as the RFC default of d zero bytes after key padding.
 fn crypto_hkdf_extract_sha256(salt,sn,ikm,inlen,out) {return cr_hmac(32,salt,sn,ikm,inlen,out);}
+fn crypto_hkdf_extract_sha384(salt,sn,ikm,inlen,out) {return cr_hmac(48,salt,sn,ikm,inlen,out);}
 fn crypto_hkdf_extract_sha512(salt,sn,ikm,inlen,out) {return cr_hmac(64,salt,sn,ikm,inlen,out);}
 
 // Each output block begins at a nonnegative multiple of d and is numbered
-// from one. The only two digest sizes are powers of two.
+// from one.
 fn cr_kdf_index(d,offset) {
     if d==32 {return (offset>>5)+1;}
+    if d==48 {return (offset/48)+1;}
     return (offset>>6)+1;
 }
 fn cr_kdf_take(d,remaining) {
@@ -138,7 +129,7 @@ fn cr_hkdf_inputs(d,prk,pn,info,infolen,out,outlen) {
 fn cr_hkdf_blocks(w,d,prk,pn,info,infolen,out,outlen) {
     if !cr_hmac_seed(w,d,prk,pn) {return 0;}
     let t=w+3*cr_kdf_ctx_size(d)+d;
-    let counter=t+2*d;
+    let counter=w+cr_kdf_prk_offset(d)+d;
     let previous=0;
     let offset=0;
     while offset<outlen {
@@ -171,6 +162,9 @@ fn cr_hkdf_expand(d,prk,pn,info,infolen,out,outlen) {
 fn crypto_hkdf_expand_sha256(prk,pn,info,infolen,out,outlen) {
     return cr_hkdf_expand(32,prk,pn,info,infolen,out,outlen);
 }
+fn crypto_hkdf_expand_sha384(prk,pn,info,infolen,out,outlen) {
+    return cr_hkdf_expand(48,prk,pn,info,infolen,out,outlen);
+}
 fn crypto_hkdf_expand_sha512(prk,pn,info,infolen,out,outlen) {
     return cr_hkdf_expand(64,prk,pn,info,infolen,out,outlen);
 }
@@ -183,7 +177,7 @@ fn cr_hkdf(d,salt,sn,ikm,inlen,info,infolen,out,outlen) {
     let size=cr_kdf_size(d);
     let w=cr_alloc(size);
     if !w {return 0;}
-    let prk=w+3*cr_kdf_ctx_size(d)+2*d;
+    let prk=w+cr_kdf_prk_offset(d);
     let ok=cr_hmac_seed(w,d,salt,sn) && cr_hmac_run(w,d,ikm,inlen,0,0,0,0,prk)
         && cr_hkdf_blocks(w,d,prk,d,info,infolen,out,outlen);
     cr_free(w,size);
@@ -192,6 +186,9 @@ fn cr_hkdf(d,salt,sn,ikm,inlen,info,infolen,out,outlen) {
 
 fn crypto_hkdf_sha256(salt,sn,ikm,inlen,info,infolen,out,outlen) {
     return cr_hkdf(32,salt,sn,ikm,inlen,info,infolen,out,outlen);
+}
+fn crypto_hkdf_sha384(salt,sn,ikm,inlen,info,infolen,out,outlen) {
+    return cr_hkdf(48,salt,sn,ikm,inlen,info,infolen,out,outlen);
 }
 fn crypto_hkdf_sha512(salt,sn,ikm,inlen,info,infolen,out,outlen) {
     return cr_hkdf(64,salt,sn,ikm,inlen,info,infolen,out,outlen);
@@ -215,7 +212,7 @@ fn cr_pbkdf2_xor32(t,u) {
 // RFC 8018 F(P,S,c,i). Return a borrowed T in the workspace or 0.
 fn cr_pbkdf2_block(w,d,salt,sn,iterations,offset) {
     let u=w+3*cr_kdf_ctx_size(d)+d;
-    let t=u+d;
+    let t=w+cr_kdf_prk_offset(d);
     let counter=t+d;
     cr_pbkdf2_counter(counter,d,offset);
     if !cr_hmac_run(w,d,salt,sn,counter,4,0,0,u) {return 0;}
@@ -224,6 +221,10 @@ fn cr_pbkdf2_block(w,d,salt,sn,iterations,offset) {
     while j<iterations {
         if !cr_hmac_run(w,d,u,d,0,0,0,0,u) {return 0;}
         cr_pbkdf2_xor32(t,u);
+        if d==48 {
+            store64(t+32,load64(t+32)^load64(u+32));
+            store64(t+40,load64(t+40)^load64(u+40));
+        }
         if d==64 {cr_pbkdf2_xor32(t+32,u+32);}
         j=j+1;
     }
@@ -257,6 +258,9 @@ fn cr_pbkdf2(d,password,pn,salt,sn,iterations,out,outlen) {
 // Callers should apply their own work limit to untrusted iteration counts.
 fn crypto_pbkdf2_sha256(password,pn,salt,sn,iterations,out,outlen) {
     return cr_pbkdf2(32,password,pn,salt,sn,iterations,out,outlen);
+}
+fn crypto_pbkdf2_sha384(password,pn,salt,sn,iterations,out,outlen) {
+    return cr_pbkdf2(48,password,pn,salt,sn,iterations,out,outlen);
 }
 fn crypto_pbkdf2_sha512(password,pn,salt,sn,iterations,out,outlen) {
     return cr_pbkdf2(64,password,pn,salt,sn,iterations,out,outlen);
