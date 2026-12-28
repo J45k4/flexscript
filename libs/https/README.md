@@ -1,5 +1,11 @@
 # HTTPS in Flexscript
 
+To serve HTTPS, see the [native server guide](server.md) and
+[runnable example](../../examples/https-server.flex). Use
+`import "https/server.flex";` for the concurrent listener.
+
+## Client
+
 `import "https";` provides synchronous requests and persistent HTTP/2
 sessions. The [TLS client](../tls/README.md) authenticates every server
 against a trusted CA and the requested hostname or IP address. Flexscript

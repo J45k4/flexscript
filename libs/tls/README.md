@@ -1,4 +1,11 @@
-# Native TLS client
+# Native TLS
+
+For incoming connections, use [`import "tls/server.flex";`](server.md)
+or the [HTTPS listener](../https/server.md). The server guide covers
+[signing identities](identity.md), SNI routing, ALPN, [mutual TLS](mtls.md)
+and resumption. The client API below has a separate entry point.
+
+## Client
 
 `import "tls";` connects to a server using TLS 1.2 or TLS 1.3. The
 [stream API](stream.flex) uses the [native Linux TCP and DNS layer](../ssh/net.md)

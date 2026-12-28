@@ -1,4 +1,4 @@
-// Native server authentication against a caller-supplied CA store.
+// Native server and client authentication against a caller-supplied CA store.
 // The verifier performs no I/O and retains no references after return.
 import "trust.flex";
 import "verify-cert.flex";
@@ -80,7 +80,7 @@ fn tv_reach(issuer,child,self_issued) {
 // of entering a particular issuer is always the same (zero or one), so
 // the first verified route to it also has the smallest pathLen charge.
 // Only an edge to a separately loaded trust anchor can complete the walk.
-fn tv_walk(records,count,trust,now) {
+fn tv_walk(records,count,trust,now,client) {
     let anchor=records+1312*count;
     let cache=anchor+1312+24;
     store64(cache,0);
@@ -90,7 +90,7 @@ fn tv_walk(records,count,trust,now) {
         while i<tls_trust_count(trust) {
             let p=tls_trust_data(trust,i);
             let n=tls_trust_size(trust,i);
-            if tv_parse(p,n,anchor,2,0,child+72,now) && tv_candidate(child,anchor) {
+            if tv_parse(p,n,anchor,2,0,child+72,now,client) && tv_candidate(child,anchor) {
                 let result=tv_signed(child,anchor,cache);
                 if result {return result==1;}
             }
@@ -114,18 +114,25 @@ fn tv_walk(records,count,trust,now) {
     return 0;
 }
 
-fn tv_path(chain,count,trust,host,hn,now,records) {
-    let ref=records+1312*(count+1);
-    if !tv_reference(host,hn,ref) || !tv_parse(load64(chain),load64(chain+8),records,0,ref,0,now) {return 0;}
+fn tv_path(chain,count,trust,host,hn,now,records,client) {
+    let ref=0;
+    if !client {
+        ref=records+1312*(count+1);
+        if !tv_reference(host,hn,ref) {return 0;}
+    }
+    if !tv_parse(load64(chain),load64(chain+8),records,0,ref,0,now,client) {return 0;}
     let i=1;
     while i<count {
         let cert=records+1312*i;
         let slot=chain+16*i;
-        let valid=tv_parse(load64(slot),load64(slot+8),cert,1,0,0,now);
+        let valid=tv_parse(load64(slot),load64(slot+8),cert,1,0,0,now,client);
+        // The client profile requires every supplied issuer to be a
+        // well-formed CA usable for client authentication.
+        if client && !valid {return 0;}
         store64(cert,17-valid);
         i=i+1;
     }
-    return tv_walk(records,count,trust,now);
+    return tv_walk(records,count,trust,now,client);
 }
 
 fn tv_input(p,n,keyout) {
@@ -138,18 +145,21 @@ fn tv_workspace(count) {
     return 1312*(count+1)+24+8+64*32;
 }
 
-// 1..16 leaf-first DER (pointer, length) word pairs. The first entry
-// must authenticate host at Unix time now. The others are issuer options.
-// On success publish only the owned leaf key. All failure paths return
-// zero without modifying the caller's disjoint 1088-byte output.
-fn tls_verify_chain(chain,count,trust,host,hn,now,keyout) {
+fn tv_store_size(trust) {
+    if !cr_span(trust,16) || tls_trust_count(trust)<1 || tls_trust_count(trust)>tt_max_count() {return 0;}
+    let size=tt_bytes(load64(trust+8));
+    if !cr_span(trust,size) {return 0;}
+    return size;
+}
+
+// The purpose is selected by the public entry point, never by the peer.
+fn tv_verify_chain(chain,count,trust,host,hn,now,keyout,client) {
     let size=tv_workspace(count);
     if !size || !cr_span(chain,count*16) || !cr_span(host,hn) ||
-       !cr_span(keyout,1088) || !cr_span(trust,16) || tls_trust_count(trust)<1 ||
-       tls_trust_count(trust)>tt_max_count() || cr_overlap(chain,count*16,keyout,1088) ||
+       !cr_span(keyout,1088) || cr_overlap(chain,count*16,keyout,1088) ||
        cr_overlap(host,hn,keyout,1088) {return 0;}
-    let store_size=tt_bytes(load64(trust+8));
-    if !store_size || !cr_span(trust,store_size) || cr_overlap(trust,store_size,keyout,1088) {return 0;}
+    let store_size=tv_store_size(trust);
+    if !store_size || cr_overlap(trust,store_size,keyout,1088) {return 0;}
     let i=0;
     while i<count {
         if !tv_input(load64(chain+i*16),load64(chain+i*16+8),keyout) {return 0;}
@@ -157,8 +167,16 @@ fn tls_verify_chain(chain,count,trust,host,hn,now,keyout) {
     }
     let records=cr_alloc(size);
     if !records {return 0;}
-    let ok=tv_path(chain,count,trust,host,hn,now,records);
+    let ok=tv_path(chain,count,trust,host,hn,now,records,client);
     if ok {cr_copy(keyout,records+224,1088);}
     cr_free(records,size);
     return ok;
+}
+
+// 1..16 leaf-first DER (pointer, length) word pairs. The first entry
+// must authenticate host at Unix time now. The others are issuer options.
+// On success publish only the owned leaf key. All failure paths return
+// zero without modifying the caller's disjoint 1088-byte output.
+fn tls_verify_chain(chain,count,trust,host,hn,now,keyout) {
+    return tv_verify_chain(chain,count,trust,host,hn,now,keyout,0);
 }

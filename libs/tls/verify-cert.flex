@@ -42,7 +42,7 @@ fn tv_validity(p,end,now,anchor) {
     return x509_in_window(before,after,now);
 }
 
-fn tv_tbs(tbs,alg,sig,cert,role,ref,expected,now) {
+fn tv_tbs(tbs,alg,sig,cert,role,ref,expected,now,client) {
     let p=x509_body(tbs);
     // [0] EXPLICIT v3, then the serial and the inner AlgorithmIdentifier.
     if alg-p<5 || load8(p)!=160 || cr_load32be(p+1)!=0x03020102 {return 0;}
@@ -69,12 +69,12 @@ fn tv_tbs(tbs,alg,sig,cert,role,ref,expected,now) {
     x509_range(cert+32,spki,ext);
     crypto_wipe(cert+224,1088);
     if !tv_public_key(x509_body(spki),ext,cert+224) {return 0;}
-    return tv_extensions(ext,alg,cert,role,ref,x509_body(subject)==spki);
+    return tv_extensions(ext,alg,cert,role,ref,x509_body(subject)==spki,client);
 }
 
 // Role 2 is reserved for certificates obtained from the supplied CA store.
 // Such a certificate's own signature does not establish a trust link.
-fn tv_parse(p,n,cert,role,ref,expected,now) {
+fn tv_parse(p,n,cert,role,ref,expected,now,client) {
     let end=p+n;
     if x509_end(p,end,48)!=end {return 0;}
     let tbs=x509_body(p);
@@ -95,5 +95,5 @@ fn tv_parse(p,n,cert,role,ref,expected,now) {
     store64(cert+136,scheme);
     x509_range(cert+104,tbs,alg);
     x509_range(cert+120,b+1,end);
-    return tv_tbs(tbs,alg,sig,cert,role,ref,expected,now);
+    return tv_tbs(tbs,alg,sig,cert,role,ref,expected,now,client);
 }

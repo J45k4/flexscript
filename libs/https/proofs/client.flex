@@ -55,7 +55,13 @@ ensures !result || (result==old(load64(r+200))+old(load64(r+208)) && n>=1);
 ensures !result || (old(load64(r+208))>=0 && load64(r+208)==old(load64(r+208))+n);
 ensures !result || (load64(r+208)>=1 && load64(r+208)<=1048576);
 ensures result || load64(r+208)==old(load64(r+208));
-fn nh_prove_reserve(r,n) {return hc_alloc(r,n);}
+fn nh_prove_reserve(r,n) {
+    let end=nh_prove_arena_end(load64(r+208),n);
+    let p=hc_alloc(r,n);
+    assert (p!=0)==(end>=0);
+    assert !p || load64(r+208)==end;
+    return p;
+}
 
 // Header rows use four 8-byte words. The last of 256 slots remains
 // available for the identity encoding requested by both HTTP versions.

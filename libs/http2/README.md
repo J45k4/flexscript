@@ -5,6 +5,9 @@ for requests and shared connections with certificate verification, ALPN and
 deadlines. Use `import "http2";` for a caller-driven byte stream after
 an authenticated connection has selected `h2`.
 
+* The [HTTP/2 server guide](server.md) covers `import "http2/server.flex";`,
+  request handling, response scheduling and stream lifetimes. The
+  [HTTPS listener](../https/server.md) drives this API over native TLS.
 * The [HTTP/2 client guide](client.md) covers the preface and settings,
   multiplexing, flow control, cancellation, backpressure, GOAWAY,
   result ownership and limits.

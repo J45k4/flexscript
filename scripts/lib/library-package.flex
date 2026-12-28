@@ -10,6 +10,7 @@ fn lp_bundle(dist,version) {
     h_add(args,"examples/online");h_add(args,"scripts/play-online.flex");
     h_add(args,"scripts/build-ssh-arm64.flex");h_add(args,"tests/ssh/arm64-proof.flex");
     h_add(args,"examples/tls-connect.flex");h_add(args,"examples/https-get.flex");h_add(args,"tools/flexhttps.flex");
+    h_add(args,"examples/https-server.flex");h_add(args,"tests/https-server");
     h_add(args,"docs/networking.md");h_add(args,"tests/https");h_add(args,"tests/crypto");
     h_add(args,"examples/http-client.flex");
     h_add(args,"examples/relay");h_add(args,"docs/game-multiplayer.md");

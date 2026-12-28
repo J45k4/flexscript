@@ -33,6 +33,32 @@ and [proof scope and test commands](../libs/https/proofs/README.md).
 The [incremental HTTP/1.1 API](../libs/http/README.md) and the compiler's
 download path retain their existing system integrations.
 
+## Native HTTPS server
+
+[`import "https/server.flex";`](../libs/https/server.md) serves HTTP/1.1
+and multiplexed HTTP/2 on Linux x86-64. The listener polls up to 64 peers
+on one thread. It uses native [TLS 1.2 and 1.3](../libs/tls/server.md)
+and supports SNI certificate selection and ALPN. A configuration can
+require client certificates or enable session resumption. Both features
+are off by default and cannot be enabled together.
+
+Build the [example](../examples/https-server.flex) with a current compiler
+and supply a leaf-first certificate chain and its matching unencrypted
+[private key](../libs/tls/identity.md). By default it binds IPv4 loopback.
+
+```sh
+export FLEXSCRIPT_LIB="$PWD/libs"
+mkdir -p build
+"${FLEXSCRIPT:-flexscript}" examples/https-server.flex -o build/https-server-example
+build/https-server-example chain.pem key.pem --port 8443
+```
+
+In another terminal, try `build/flexhttps --ca ca.pem https://localhost:8443/`
+with the issuing CA and a certificate valid for localhost. The
+[server guide](../libs/https/server.md) covers application integration,
+deadlines and memory bounds. Review the [verification scope](../libs/https/proofs/README.md)
+before using this experimental implementation with sensitive traffic.
+
 ## TCP and SSH
 
 The [native SSH-2 library](../libs/ssh/README.md) and [flexssh client](../libs/ssh/cli.md)

@@ -39,7 +39,7 @@ fn tv_extension_allowed(id,critical) {
 }
 
 // Validate the full SAN list, including entries after a match. DNS and IP
-// identities cannot cross-match. A null reference denotes a CA certificate.
+// identities cannot cross-match. CAs and clients have no DNS/IP reference.
 fn tv_san(p,end,ref,critical) {
     if x509_end(p,end,48)!=end {return 0;}
     p=x509_body(p);
@@ -69,14 +69,40 @@ fn tv_san(p,end,ref,critical) {
     return matched;
 }
 
+// EKU, if present, must explicitly permit the selected purpose at every
+// depth. Validate the whole sequence, including OIDs after id-kp-clientAuth.
+fn tv_client_oid(p,n) {
+    return n==8 && cr_load64be(p)==0x2b06010505070302;
+}
+fn tv_eku(p,end,client) {
+    if !client {return x509_eku(p,end);}
+    if x509_end(p,end,48)!=end {return 0;}
+    p=x509_body(p);
+    let found=0;
+    while p<end {
+        let q=x509_end(p,end,6);
+        if !q {return 0;}
+        let b=x509_body(p);
+        if !x509_oid(b,q) {return 0;}
+        if tv_client_oid(b,q-b) {found=1;}
+        p=q;
+    }
+    return found;
+}
+
+fn tv_leaf_names(client,empty_subject,san) {
+    return san || (client && !empty_subject);
+}
+
 // Roles are 0 for the end entity, 1 for peer CAs and 2 only for anchors
 // read from the trust store. Keep basicConstraints for the pathLen check
 // once the number of non-self-issued CAs below this node is known.
-fn tv_extensions(p,end,cert,role,ref,empty_subject) {
+fn tv_extensions(p,end,cert,role,ref,empty_subject,client) {
     if x509_end(p,end,163)!=end {return 0;}
     p=x509_body(p);
     if x509_end(p,end,48)!=end {return 0;}
     p=x509_body(p);
+    if p==end {return 0;}
     let first=p;
     let count=0;
     let ca=role!=0;
@@ -105,7 +131,7 @@ fn tv_extensions(p,end,cert,role,ref,empty_subject) {
         }else if id==15 {
             if !x509_usage(v,q,ca,load64(cert+224)) {return 0;}
         }else if id==37 {
-            if !x509_eku(v,q) {return 0;}
+            if !tv_eku(v,q,client) {return 0;}
         }else if id==17 {
             if (empty_subject && !critical) || !tv_san(v,q,ref,critical) {return 0;}
             san=1;
@@ -118,5 +144,5 @@ fn tv_extensions(p,end,cert,role,ref,empty_subject) {
         p=q;
     }
     if ca {return load64(cert+8)!=0;}
-    return san;
+    return tv_leaf_names(client,empty_subject,san);
 }

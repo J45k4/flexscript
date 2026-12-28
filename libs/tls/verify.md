@@ -6,6 +6,12 @@ and [extension](../crypto/x509-extensions.flex) readers and the numeric
 address codecs in [dns.flex](../ssh/dns.flex). The original
 [single-anchor crypto API](../crypto/x509.md) remains available.
 
+For the other direction, a [TLS server](server.md) uses
+[`tls_verify_client_chain`](mtls.md) with a separately configured client
+CA store. That entry point checks clientAuth purpose and leaves account
+authorization to the application. The hostname and serverAuth requirements
+below apply to `tls_verify_chain`.
+
 ## Calling convention
 
 `tls_verify_chain(chain,count,trust,host,hn,now,keyout)` returns 1 for an

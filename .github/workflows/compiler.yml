@@ -194,7 +194,7 @@ jobs:
       - name: Test native crypto, TLS interoperability and checked contracts
         run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/crypto/run.sh
 
-      - name: Test native TLS and HTTPS clients and verify their contracts
+      - name: Test native TLS and HTTPS clients and servers and verify their contracts
         run: CLEAN_ROOM=1 FLEXSCRIPT=build/stage2 tests/https/run.sh
 
       - name: Test native SSH peers and verify SSH contracts

@@ -31,6 +31,9 @@ low-level adapters in `lib/` remain available and can be imported directly.
 - [`https`](https/README.md) and [`http2`](http2/README.md) provide
   HTTPS requests and multiplexed HTTP/2 sessions entirely in Flexscript.
   The [flexhttps CLI](../tools/flexhttps.flex) uses the same libraries.
+- The [native HTTPS listener](https/server.md) serves HTTP/1.1 and HTTP/2
+  over [TLS 1.2 and 1.3](tls/server.md). It supports SNI, ALPN, client
+  certificates, session resumption and bounded concurrent connections.
 - [`http`](http/README.md) provides native HTTP/HTTPS requests, incremental
   streaming, deadlines and cancellation with verified OpenSSL TLS.
   [`http/server.flex`](../docs/web-services.md#http-and-monolith) accepts

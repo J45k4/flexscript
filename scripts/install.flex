@@ -28,12 +28,15 @@ fn main(argc,argv) {
     install_copy("examples/online",h_join(share,"examples/online"));
     install_copy("examples/tls-connect.flex",h_join(share,"examples/tls-connect.flex"));
     install_copy("examples/https-get.flex",h_join(share,"examples/https-get.flex"));
+    install_copy("examples/https-server.flex",h_join(share,"examples/https-server.flex"));
     install_copy("examples/http-client.flex",h_join(share,"examples/http-client.flex"));
     h_mkdir(h_join(share,"tools"));
     install_copy("tools/flexhttps.flex",h_join(share,"tools/flexhttps.flex"));
     install_copy("tests/https",h_join(share,"tests/https"));
+    install_copy("tests/https-server",h_join(share,"tests/https-server"));
     install_copy("tests/crypto",h_join(share,"tests/crypto"));
     h_assert(syscall(90,h_join(share,"tests/https/run.sh"),493,0,0,0,0)==0,"cannot make HTTPS tests executable");
+    h_assert(syscall(90,h_join(share,"tests/https-server/run.sh"),493,0,0,0,0)==0,"cannot make HTTPS server tests executable");
     h_assert(syscall(90,h_join(share,"tests/crypto/run.sh"),493,0,0,0,0)==0,"cannot make crypto tests executable");
     install_copy("examples/relay",h_join(share,"examples/relay"));
     install_copy("examples/render",h_join(share,"examples/render"));

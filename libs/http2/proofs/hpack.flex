@@ -14,14 +14,18 @@ ensures (load8(4096)&(255-mask))==tag;
 fn hpk_prove_integer(x,mask,tag) {
     let n=hpk_write_int(4096,6,tag,mask,x);
     assert n>=1 && n<=6;
+    assert (n==1)==(x<mask);
+    assert n==1 || (load8(4096)&mask)==mask;
+    // The decoder packs the value and the consumed width together.
+    // Check both parts on each encoding path, including the 31-bit cap.
     let value=hpk_read_int(4096,n,mask);
+    assert n!=1 || value==x*8+1;
+    assert n!=2 || value==x*8+2;
+    assert n!=3 || value==x*8+3;
+    assert n!=4 || value==x*8+4;
+    assert n!=5 || value==x*8+5;
+    assert n!=6 || value==x*8+6;
     assert (value&7)==n;
-    assert n!=1 || (value>>3)==x;
-    assert n!=2 || (value>>3)==x;
-    assert n!=3 || (value>>3)==x;
-    assert n!=4 || (value>>3)==x;
-    assert n!=5 || (value>>3)==x;
-    assert n!=6 || (value>>3)==x;
     return value>>3;
 }
 

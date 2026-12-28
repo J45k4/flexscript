@@ -10,6 +10,7 @@ compiler=$(realpath "$(command -v "$compiler")")
 export FLEXSCRIPT_LIB="$PWD/libs" PYTHONDONTWRITEBYTECODE=1 LC_ALL=C
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+source tests/https-server/peers.sh
 
 # Native Linux static PIE, no interpreter or dynamic loader, no writable
 # executable mapping, and an explicitly non-executable stack.
@@ -51,8 +52,9 @@ check_isolated() {
 }
 
 if grep -nE '\bffi_[a-z0-9_]+\(' libs/{tls,http2,https}.flex libs/{tls,http2,https,crypto}/*.flex \
-    libs/http/{model,url,wire,response}.flex libs/ssh/{net,dns,hostkey-rsa}.flex \
-    libs/fido/rs256.flex tools/flexhttps.flex; then
+    libs/http/{model,url,wire,response,request,server-policy,io}.flex libs/ui/support.flex \
+    libs/ssh/{net,dns,wire,hostkey,hostkey-cert,hostkey-rsa,identity-rsa}.flex \
+    libs/fido/rs256.flex tools/flexhttps.flex examples/https-server.flex; then
     echo 'Unexpected foreign call in native HTTPS' >&2
     exit 1
 fi
@@ -61,6 +63,9 @@ for mode in direct ir; do
     count=0
     for source in libs/{tls,http2,https}/tests/*.flex; do
         name=${source#libs/}; name=${name/\/tests\//-}; name=${name%.flex}
+        if [[ ${HTTPS_SERVER_ONLY:-0} == 1 ]]; then
+            case "$name" in tls-identity|tls-mtls|tls-server*|http2-server*|https-server*) ;; *) continue ;; esac
+        fi
         exe="$tmp/$name-$mode"
         printf 'Testing %s (%s)\n' "$source" "$mode"
         "$compiler" --native-pipeline "$mode" "$source" -o "$exe"
@@ -79,11 +84,15 @@ for mode in direct ir; do
         count=$((count+1))
     done
     printf 'Passed %s offline test programs (%s, CHECKED=%s)\n' "$count" "$mode" "${CHECKED:-1}"
-    for source in tools/flexhttps.flex examples/{https-get,tls-connect}.flex; do
+    clients=(tools/flexhttps.flex)
+    if [[ ${HTTPS_SERVER_ONLY:-0} != 1 ]]; then clients+=(examples/{https-get,tls-connect}.flex); fi
+    for source in "${clients[@]}"; do
         name=${source##*/}; exe="$tmp/${name%.flex}-$mode"
         "$compiler" --native-pipeline "$mode" "$source" -o "$exe"
         check_elf "$exe"
     done
+    server_build "$mode"
+    if [[ ${HTTPS_SERVER_ONLY:-0} == 1 ]]; then continue; fi
     PATH='' "$tmp/flexhttps-$mode" --help >"$tmp/help"
     grep -q '^Usage: flexhttps ' "$tmp/help"
     if PATH='' "$tmp/flexhttps-$mode" --http1 --http2 https://localhost/ >"$tmp/out" 2>"$tmp/err"; then
@@ -116,7 +125,8 @@ for mode in direct ir; do
         done
     fi
 done
-if [[ ${INTEROP:-0} == 1 ]]; then
+if [[ ${INTEROP:-0} == 1 ]]; then server_interop; fi
+if [[ ${INTEROP:-0} == 1 && ${HTTPS_SERVER_ONLY:-0} != 1 ]]; then
     python3 tests/https/trust.py "$compiler"
     python3 tests/https/rsa.py "$compiler"
     python3 tests/https/p384.py "$compiler"
