@@ -594,6 +594,16 @@ fn cad_project_set_revolve_angle(project,id,value) {
     return pc_set_feature_number(project,node,"angle",value);
 }
 
+// A caller can keep a validated mesh across inspections. Each operation
+// starts a fresh evaluation, so restore the owning assembly's limits before
+// checking the cached triangles and their float32 representation for STL.
+fn cad_project_export_stls(project,mesh) {
+    cg_begin();
+    let item=cad_project_item(project);
+    if m_eq(j_string(item,"type"),"assembly") {pc_assembly_budget(j_get(item,"data"));}
+    return cad_project_stls(mesh);
+}
+
 // cg_stl validates topology and float32 quantization for every body. Its
 // facets are contiguous in part order. Split that stream for PuppyCAD's
 // one-file-per-body export while retaining the same quantized vertex data.

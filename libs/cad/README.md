@@ -42,6 +42,112 @@ FLEXSCRIPT_LIB="$PWD/libs" flexscript libs/cad/tests/geometry.flex -o /tmp/flexs
 /tmp/flexscript-cad-test
 ```
 
+## Manufacturing from a Flexscript model
+
+Build the design with [author.flex](author.flex) or pass an existing v4
+project tree. The following modules work directly on that tree. They do
+not launch PuppyCAD or require a drawing on disk. They are separate
+imports so a geometry-only application can leave out the viewer, slicer
+and exchange writers.
+
+[The manufacturing test](tests/project-manufacturing.flex) builds an
+assembly from scratch. This is the core of a check and export pass.
+
+```flex
+import "cad/inspection.flex";
+
+fn component_files(doc) {
+    let mesh=cad_project_mesh(doc);
+    m_assert(mesh && !j_get(mesh,"error"),"Geometry evaluation failed");
+    let report=cad_inspect_project(doc,mesh,0,0);
+    m_assert(report,cg_error);
+    m_assert(!j_integer(j_get(report,"mrc"),"errorCount"),"Check assembly rules");
+    let pairs=cad_measure_project_mesh(doc,mesh);
+    m_assert(pairs,cg_error);
+    m_assert(!j_integer(pairs,"overlapCount"),"Check intersecting components");
+    return cad_project_export_stls(doc,mesh);
+}
+```
+
+This example expects an assembly. Each body in the result has a pointer
+and byte count in the same format as `cg_stl`. Keep the tree, evaluated
+mesh and results in the same arena until the caller finishes with them.
+Re-evaluate after edits. `cad_project_export_stls(doc,mesh)` restores the
+assembly's polygon limits after checks that reset the geometry budget.
+STEP and 3MF writers remain available in `cad/step.flex` and
+`cad/threemf.flex`.
+
+### Assembly checks and requirements
+
+Import [inspection.flex](inspection.flex) for native mechanical checks.
+Supply the mesh evaluated from the same project and selection.
+
+- `cad_inspect_project(doc,mesh,sweep,samples)` reports bounds, object names,
+  materials, mechanical data and an `mrc` object. Use `0,0` for static
+  checks. Use `1,21` for a 21-sample motion check. The supported sample
+  range is 2 through 4,096. Inspect `errorCount`, `collisionCount`, `issues`
+  and, for moving joints, `sweepComplete`. A successful query can report
+  failed checks. A standalone part has no assembly and reports
+  `no_assembly`.
+- `cad_measure_project_mesh(doc,mesh)` independently checks solid pairs
+  and reports `objectCount`, `overlapCount`, `threadContactCount`,
+  `otherOverlapCount` and up to 64 sample pairs. The counts cover all pairs.
+- `cad_validate_requirements(spec)` validates a version 1 document with
+  an assembly name or ID and a nonempty `rules` array.
+  `cad_check_requirements(doc,spec)` returns per-rule evidence. Check
+  `ok` for a valid request and `passed` for the outcome. Supported rules
+  are `present`, `rotation`, `electricSlide`, `mechanical` and `bomUsage`.
+  Unknown rules fail validation.
+
+### FDM layer preview
+
+Import [slicer.flex](slicer.flex). Start with `cad_slice_profile(0)` for a
+generic FDM printer or `cad_slice_profile(1)` for the K1 Max. Profile
+lengths use integer micrometres. Set `axis` to 0 through 5 for Z, −Z, Y,
+−Y, X or −X respectively. Call
+`cad_slice_preview(doc,part,settings,layer,svg_out)`. An empty part name
+uses the current selection. A part ID or unique name selects a single
+part in its local frame. Layer numbers start at 1 and zero selects the
+middle layer. Pass zero for `svg_out` or an eight-byte slot that receives
+the SVG string pointer. The slot is cleared on failure.
+
+The report includes the layer count, selected contours, holes, path
+lengths, warnings and machine limits. Set `allLayers` to 1 in the profile
+to include a `build` summary for an unblocked model. This scans all layers
+in bounded batches and estimates filament for rectangular extrusion paths
+without purges or brims. A blocked model returns a report
+with `ok` false. Invalid input returns zero with `cg_error` set.
+For indexed meshes, `cad_slice_plan` accepts the result of
+`cad_read_indexed` and a profile. `cad_slice_sections` batches parallel
+planes and `cad_slice_contours` extracts a single layer before offsets and
+infill. These operations produce simulation data. Final G-code still
+comes from a printer-specific slicer.
+
+### Studio preview and optional exchange files
+
+Import [preview.flex](preview.flex) for headless OpenGL rendering. Open
+a context with `cad_preview_open(doc,width,height,0)` and reuse it across
+frames. For a catalogue, create a single `cad_preview_create(width,height,0)`
+context before the per-model allocation mark. Use `cad_preview_load(ctx,doc)`
+to replace the GPU mesh and reset the camera for each design. This avoids
+reinitializing EGL and recompiling shaders between projects.
+Call `cad_preview_camera(ctx,yaw_mdeg,pitch_mdeg,zoom,ortho)`
+and `cad_preview_png(ctx,path)`. Angles are millidegrees, zoom is a
+percentage and a nonzero `ortho` selects orthographic projection.
+The native renderer uses EGL for headless output. For a window, import
+[preview-controls.flex](preview-controls.flex), pass a title to
+`cad_preview_open`, call `cad_preview_home(ctx)` and then
+`cad_preview_run(ctx)`. Close the context with `cad_preview_close(ctx)`
+before releasing the arena. The application owns the GUI lifetime and
+calls `gui_quit()` when finished with all windows.
+
+Import [pcad.flex](pcad.flex) only when an editor or downstream consumer
+needs a drawing. `cad_project_pcad(doc)` encodes a binary v1 container
+and `cad_project_ir(doc)` emits its editable text representation. Both
+return a byte descriptor. Use `j_encode(doc)` to save a JSON copy for
+`cad_project_open`. The binary writer, inspection, slicing and studio
+preview were extracted from PuppyCAD's Flexscript implementation.
+
 ## PuppyCAD projects
 
 Import `cad/project.flex` to open and evaluate a v4 project. Pass the complete

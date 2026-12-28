@@ -242,18 +242,7 @@ fn pc_instance_row(instance) {
     store64(row,j_string(instance,"id"));store64(row+8,instance);store64(row+16,pc_pose_frame(transform,"translation"));
     store64(row+72,load64(row+16));store64(row+24,0);store64(row+32,0);store64(row+40,pc_pose_vector(j_get(transform,"scale"),1000000));return row;
 }
-fn pc_assembly_poses(data) {
-    if j_get(data,"mates") && j_kind(j_get(data,"mates"))!=3 {return cg_fail("Expected an array of assembly mates");}
-    if j_get(data,"connectors") && j_kind(j_get(data,"connectors"))!=3 {return cg_fail("Expected an array of assembly connectors");}
-    if j_get(data,"actuators") && j_kind(j_get(data,"actuators"))!=3 {return cg_fail("Expected an array of assembly actuators");}
-    let instance=pc_first(j_get(data,"instances"));let rows=cg_array();
-    if !instance {return cg_fail("Assembly has no instances");}
-    let instance_ids=pc_pose_index(cg_j_count(j_get(data,"instances")));
-    while instance && !cg_error {
-        let id=j_string(instance,"id");if !m_len(id) || pc_pose_find(instance_ids,rows,id) {return cg_fail("Duplicate or empty assembly instance ID");}
-        cg_push(rows,pc_instance_row(instance));instance=load64(instance+24);
-    }
-    let world=pc_instance_row(0);store64(world+24,load64(world+16));
+fn pc_assembly_budget(data) {
     // Bound a detailed assembly separately from any one part. The existing
     // vertex, polygon and elapsed-time limits still apply to this evaluation.
     let mb=j_string(data,"meshBudget");
@@ -270,6 +259,21 @@ fn pc_assembly_poses(data) {
         cg_deadline=m_now()+30000;
     }
     if pc_circle_smooth_render && cg_vertex_limit<65536 {cg_vertex_limit=65536;}
+    return 0;
+}
+fn pc_assembly_poses(data) {
+    if j_get(data,"mates") && j_kind(j_get(data,"mates"))!=3 {return cg_fail("Expected an array of assembly mates");}
+    if j_get(data,"connectors") && j_kind(j_get(data,"connectors"))!=3 {return cg_fail("Expected an array of assembly connectors");}
+    if j_get(data,"actuators") && j_kind(j_get(data,"actuators"))!=3 {return cg_fail("Expected an array of assembly actuators");}
+    let instance=pc_first(j_get(data,"instances"));let rows=cg_array();
+    if !instance {return cg_fail("Assembly has no instances");}
+    let instance_ids=pc_pose_index(cg_j_count(j_get(data,"instances")));
+    while instance && !cg_error {
+        let id=j_string(instance,"id");if !m_len(id) || pc_pose_find(instance_ids,rows,id) {return cg_fail("Duplicate or empty assembly instance ID");}
+        cg_push(rows,pc_instance_row(instance));instance=load64(instance+24);
+    }
+    let world=pc_instance_row(0);store64(world+24,load64(world+16));
+    pc_assembly_budget(data);
     if !pc_solve_instances(data,rows,world) {return 0;}
     return rows;
 }
