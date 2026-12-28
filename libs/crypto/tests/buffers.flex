@@ -1,6 +1,6 @@
 // The last byte of each advertised input and output immediately precedes
-// a Linux PROT_NONE page. This also covers zero-length inputs and unaligned
-// final blocks. All keys and nonces are synthetic, local test data.
+// a Linux PROT_NONE page or the end of a checked object. This also covers
+// zero-length inputs and unaligned final blocks. All test data is synthetic.
 import "crypto";
 import "crypto/aes-x86.flex";
 
@@ -76,7 +76,18 @@ fn buffer_keys(msg,output,key,pub,sig,salt) {
     return 0;
 }
 
-fn main() {
+fn buffer_input(input) {
+    let i=0;
+    while i<171 {store8(input-171+i,37*i+9);i=i+1;}
+    return 0;
+}
+fn buffer_cases(input,output,key,a,b,c) {
+    let ret=buffer_hashes(input,output,a);
+    if !ret {ret=buffer_records(input,output,key,a-12,b-16,c);}
+    if !ret {ret=buffer_keys(input,output,key,a,b,c);}
+    return ret;
+}
+fn buffer_pages() {
     let base=cr_alloc(49152);
     if !base {return 30;}
     let i=0;
@@ -92,13 +103,36 @@ fn main() {
     let a=input+24576;
     let b=input+32768;
     let c=input+40960;
-    i=0;
-    while i<171 {store8(input-171+i,37*i+9);i=i+1;}
+    buffer_input(input);
     if syscall(10,base,4096,1,0,0,0)!=0 {return 32;}
-    let ret=buffer_hashes(input,output,a);
-    if !ret {ret=buffer_records(input,output,key,a-12,b-16,c);}
-    if !ret {ret=buffer_keys(input,output,key,a,b,c);}
+    let ret=buffer_cases(input,output,key,a,b,c);
     if syscall(10,base,49152,3,0,0,0)!=0 {return 33;}
     cr_free(base,49152);
     return ret;
+}
+
+// Checked programs cannot call mprotect. Give the six buffers separate
+// exact bounds, then check that the source bytes have been preserved.
+fn buffer_objects() {
+    let size=crypto_blake3_size();
+    let src=cr_alloc(171);let dst=cr_alloc(342);let key=cr_alloc(32);
+    let ctx=cr_alloc(size);let sig=cr_alloc(64);let aad=cr_alloc(129);
+    if !src || !dst || !key || !ctx || !sig || !aad {return 30;}
+    buffer_input(src+171);
+    cr_fill(dst,2,342);cr_fill(key,3,32);cr_fill(ctx,4,size);
+    cr_fill(sig,5,64);cr_fill(aad,6,129);
+    let ret=buffer_cases(src+171,dst+342,key,ctx+size,sig+64,aad+129);
+    buffer_input(dst+171);
+    if !crypto_equal(src,dst,171) {ret=32;}
+    cr_free(src,171);cr_free(dst,342);cr_free(key,32);
+    cr_free(ctx,size);cr_free(sig,64);cr_free(aad,129);
+    return ret;
+}
+fn main(argc,argv) {
+    if argc==1 {return buffer_pages();}
+    if argc!=2 {return 34;}
+    let arg=load64(argv+8);let i=0;
+    while load8(arg+i) {i=i+1;}
+    if i!=17 || !crypto_equal(arg,"--checked-objects",17) {return 34;}
+    return buffer_objects();
 }

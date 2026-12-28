@@ -7,7 +7,10 @@ rejects the new executable layout.
 
 The [native Linux x86-64 compiler](docs/native-elf.md) emits position-independent
 executables with separate code and data pages, a non-executable stack,
-stack guards and full RELRO for dynamic programs.
+stack guards and full RELRO for dynamic programs. [Linux ARM64](docs/arm64.md)
+also supports static PIEs and stack guards. On either Linux target, opt into
+[checked native execution](docs/native-safety.md) for per-object memory checks,
+protected returns, restricted callbacks and explicit descriptor permissions.
 
 The [native RDNA4 renderer](libs/render/path/README.md) runs ordinary
 Flexscript scenes in a game or as a path-traced film. Start with

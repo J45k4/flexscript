@@ -1,4 +1,4 @@
-import "lib/harness.flex";
+import "lib/native-harness.flex";
 // ELF headers contain NULs. Search every file byte, including the data segment.
 fn ns_contains(data,size,needle) {
     let n=h_len(needle);let at=0;
@@ -9,12 +9,14 @@ fn ns_contains(data,size,needle) {
     return 0;
 }
 fn ns_reject(body,message) {
-    t_program(body);let before=h_sha(t_binary);let p=h_run(h_args(t_compiler,t_fixture,"-o",t_binary,0,0));h_check(p,1,0);
+    t_program(body);let before=h_read(t_binary);let size=h_file_size;
+    let p=h_run(h_args(t_compiler,t_fixture,"-o",t_binary,0,0));h_check(p,1,0);
     t_assert(h_has(h_err(p),message) && t_location(h_err(p)),"unreachable code still receives located diagnostics");
-    t_assert(h_equal(before,h_sha(t_binary)),"failed validation preserves output");return 0;
+    let after=h_read(t_binary);
+    t_assert(size==h_file_size && h_bytes(before,after,size),"failed validation preserves output");return 0;
 }
 fn suite(compiler) {
-    t_init(compiler);let all=h_join(t_work,"all");let marker=h_cat("UNREACHABLE_PAYLOAD_",h_repeat("abcdef0123456789",1024));
+    tn_init(compiler);let all=h_join(t_work,"all");let marker=h_cat("UNREACHABLE_PAYLOAD_",h_repeat("abcdef0123456789",1024));
     t_program(h_cat3("global state=0;fn unused(){return ffi_open(\"",marker,"\");}fn dead_a(){return dead_b();}fn dead_b(){return dead_a();}fn leaf(n){if n{return leaf(n-1)+1;}return 40;}fn main(){state=2;return leaf(0)+state;}"));
     t_compile();h_ok(h_args(t_compiler,"--native-link","all",t_fixture,"-o",all));
     h_check(h_run(h_args(t_binary,0,0,0,0,0)),42,"");h_check(h_run(h_args(all,0,0,0,0,0)),42,"");
@@ -36,6 +38,6 @@ fn suite(compiler) {
     t_native("fn clobber(a,b,c,d,e,f,g,h){return a+b+c+d+e+f+g+h;}fn recurse(n){let a=n+1;let b=n+2;let c=n+3;let d=n+4;let e=n+5;let f=n+6;let g=n+7;let h=n+8;if n {let nested=recurse(n-1);clobber(8,7,6,5,4,3,2,1);return a+b+c+d+e+f+g+h+nested;}return a+b+c+d+e+f+g+h;}fn main(){return recurse(4);}",4,"");
     let p=h_run(h_args(t_compiler,"--native-link","bad",t_fixture,"-o",all));h_check(p,1,0);t_assert(h_has(h_err(p),"expected reachable or all"),"invalid native link mode");
     let args=h_args(t_compiler,"--target","wasm32","--native-link","all",t_fixture);h_add(args,"-o");h_add(args,all);p=h_run(args);h_check(p,1,0);t_assert(h_has(h_err(p),"native link mode requires"),"link mode cannot silently affect another target");
-    return t_done();
+    return tn_done();
 }
 fn main(argc,argv) {return t_entry(argc,argv);}

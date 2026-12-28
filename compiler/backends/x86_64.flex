@@ -2,16 +2,19 @@
 // Entry dispatch also selects the shared word-IR and freestanding paths.
 import "native-image.flex";
 import "../native-guard.flex";
+import "../native-safety.flex";
 
 fn initialize_output() {
     if vm_mode {return 0;}
     if baremetal_target {return baremetal_initialize();}
     nx_begin();nx_start();
+    if nm_checked {nm_start();}
     // Establish round-to-nearest, gradual underflow and masked FP exceptions.
     emit(104);emit32(8064);emit(15);emit(174);emit(20);emit(36);emit(72);emit(131);emit(196);emit(8);
     emit(233);nx_dispatch=output_size;emit32(0); // dynamic startup replaces fall-through
     emit(72); emit(139); emit(4); emit(36); emit(80);
-    emit(72); emit(141); emit(68); emit(36); emit(16); emit(80);
+    if nm_checked {emit(255);emit(53);nx_ref(nm_argv);}
+    else {emit(72); emit(141); emit(68); emit(36); emit(16); emit(80);}
     emit(232); native_main_call=output_size; emit32(0);
     emit(72); emit(131); emit(196); emit(16);
     word_io_exit();
@@ -28,9 +31,11 @@ fn resolve() {
     let entry = functions + main_index * 32;
     let count = load64(entry + 24);
     if count != 0 && count != 2 { fail("main must take zero or two parameters"); }
+    if nm_checked && vm_mode {nm_check_imports();}
     if vm_mode {vm_resolve();return 0;}
     if baremetal_target && count != 0 {fail("bare-metal main must take zero parameters");}
     patch32(native_main_call, load64(entry + 16) - native_main_call - 4);
+    if nm_checked {nm_callbacks();nm_finish_literals();}
     let i = 0;
     while i < call_count {
         let site = calls + i * 32;
@@ -47,7 +52,7 @@ fn resolve() {
             target=load64(function+16);
         }
         let at = load64(site + 16);
-        if at>=0 {patch32(at, target - at - 4);}
+        if at>=0 && (!nm_checked || at!=nm_callback_site()) {patch32(at, target - at - 4);}
         i = i + 1;
     }
     if ffi_dynamic { ffi_finish(load64(entry+16)); }
@@ -74,9 +79,11 @@ fn ffi_resolve(name,size,count) {
     else if equal(name,size,"ffi_call_u32",12) {kind=4;}
     if kind<0 {return 0;}
     if baremetal_target && kind<2 {return 0;}
+    if nm_checked && kind<2 {fail("dynamic FFI is unavailable with checked native safety");}
     if count!=arity {locate_name(name);fail("wrong FFI argument count");}
     let cached=load64(ffi_entries+kind*8); if cached {return cached;}
     let at=output_size;store64(ffi_entries+kind*8,at);
+    if nm_checked {nm_adapter(kind);return at;}
     nx_prologue();
     if kind==0 {ffi_argument(7,16);emit(190);emit32(2);ffi_dynamic=1;}
     else if kind==1 {ffi_argument(7,24);ffi_argument(6,16);ffi_dynamic=1;}

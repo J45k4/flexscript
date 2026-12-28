@@ -432,7 +432,25 @@ fn bm_heap_corruption() {
     model=pbm_replay(memory,assignment,200000000);bm_check(model,"restored abstract model failed completion");pbm_release(model);
     syscall(11,search,104+(load64(formula)+1)*16+load64(search+48)*32,0,0,0,0);syscall(11,formula,64+load64(formula+24)*16+load64(formula+32)*8,0,0,0,0);bm_close(memory);return 0;
 }
+// A failed byte computation must stop the proof even if the operation
+// still has more addresses to compare. Exercise both callers that compute
+// a new address immediately before looking through its metadata.
+fn bm_address_limits() {
+    let c=pw_context(64,4096,1024);let memory=pb_context(c,16,8,1,4);
+    let p=pw_constant(c,8);let out=h_take(16);
+    bm_check(pb_store(memory,load64(memory+176),p,p,1,1,out),"bounded store setup");
+    let after=load64(out);let path=pw_gate(c,0,0,0,0);
+    bm_check(!pb_load_on_path(memory,after,p,8,path,out) && !pb_constraints(memory),
+        "exhausted path load accepted evidence");
+    bm_close(memory);
+    c=pw_context(8,4096,6);memory=pb_context(c,8,8,8,4);
+    let left=pw_constant(c,2);let right=pw_constant(c,6);let two=pw_constant(c,2);
+    bm_check(!pb_disjoint(memory,left,two,right,two) && !pb_constraints(memory),
+        "exhausted address comparison accepted evidence");
+    bm_close(memory);return 0;
+}
 fn bm_limits() {
+    bm_address_limits();
     let c=pw_context(8,4096,1024);bm_check(!pb_context(c,128,4,4,4),"allocation identities can overflow their domain");let memory=pb_context(c,1,4,4,4);let root=load64(memory+176);
     bm_check(!pb_havoc(memory,root,pw_constant(c,1),pw_constant(c,1),1) && !pb_constraints(memory),"node exhaustion accepted evidence");pb_release(memory);pw_release(c);
     c=pw_context(8,4096,1024);memory=pb_context(c,8,1,8,4);root=load64(memory+176);pb_lookup(memory,root,pw_constant(c,1),0);pb_lookup(memory,root,pw_constant(c,2),0);

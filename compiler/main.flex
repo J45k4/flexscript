@@ -294,6 +294,7 @@ fn immediate(n) {if vm_mode {vm_emit(1,n);return 0;}if n>=0 && n<=4294967295 {em
 fn epilogue() {
     if vm_mode {vm_emit(9,0);return 0;}
     nx_check();
+    if nm_checked {nm_call(nm_leave);}
     if native_register_frame && native_reg_replay {native_reg_pushes(native_reg_callee_count,1);}
     emit(201);emit(195);return 0;
 }
@@ -430,6 +431,7 @@ fn native_reg_spill(storing) {
 }
 fn native_frame(count) {
     native_parameter_count=count;nx_prologue();let frame=0;let bytes=-1;
+    if nm_checked {nm_call(nm_enter);}
     if native_frame_hint>=0 {bytes=nx_frame_bytes(native_frame_hint);}
     if bytes!=0 {emit(72);if bytes>0 && bytes<=127 {emit(131);emit(236);frame=(-output_size)-1;emit(bytes);}else {emit(129);emit(236);frame=output_size;emit32(0);}}
     if native_register_frame && native_reg_replay {native_reg_pushes(native_reg_callee_count,0);}
@@ -630,6 +632,7 @@ fn call(name, size) {
 }
 
 fn native_builtin(builtin) {
+        if nm_checked {return nm_builtin(builtin);}
         if builtin==5 || builtin==6 {native_temp_epoch=native_temp_epoch+1;native_reg_spill(1);}
         if builtin == 1 || builtin == 2 {
             let address=native_address_site;output_size=output_size-1;
@@ -664,7 +667,15 @@ fn prefix() {
         if tx_recording {store64(tx_literal_flags+(function_count-1)*8,128);}
         if ptx_target || sass_target || hip_target {fail("GPU targets do not support string literals");}
         if cpu_cxx_target {fail("CPU kernels do not support string literals");}
-        if vm_mode {let address=vm_string_literal();if native_ir_target {vm_emit(28,(vm_string_size<<32)|address);next();return 0;}if esp32_target {address=address+esp_data_base;}else if rv_target {address=address+rv_data_base;}if a64_object {vm_emit(23,address);}else {if arm64_target {address=address+a64_data_base;}immediate(address);}next();return 0;}
+        if vm_mode {
+            let address=vm_string_literal();
+            if native_ir_target || (arm64_target && nm_checked) {
+                vm_emit(28,(vm_string_size<<32)|address);next();return 0;
+            }
+            if esp32_target {address=address+esp_data_base;}else if rv_target {address=address+rv_data_base;}
+            if arm64_target {vm_emit(23,address);}else {immediate(address);}
+            next();return 0;
+        }
         let start = token_start + 1;
         let end = token_start + token_size - 1;
         let skip=0;let address=nx_used;
@@ -683,6 +694,7 @@ fn prefix() {
             if baremetal_target {emit(c);}else {nx_byte(c);}
         }
         if baremetal_target {emit(0);patch_jump(skip);}else {nx_byte(0);}
+        if nm_checked {immediate(nm_literal(address,nx_used-address));next();return 0;}
         emit(72);emit(141);emit(5);
         if baremetal_target {emit32(address-output_size-4);}else {nx_ref(address);}
         next();
@@ -876,17 +888,17 @@ fn function_definition() {
         vm_patch_function_slots(frame,slots);tx_function_site(function_count-1,definition_start);return 0;
     }
     let body=token_start;let before_calls=call_count;let start=output_size;
-    let before_data=nx_used;let before_refs=nx_count;
+    let before_data=nx_used;let before_refs=nx_count;let before_literals=nm_literal_count;
     let frame=native_frame(count);depth=0;block();immediate(0);epilogue();native_frame_patch(frame);
     if native_register_frame {
-        nx_used=before_data;nx_count=before_refs;
+        nx_used=before_data;nx_count=before_refs;nm_literal_count=before_literals;
         let expected_slots=slots;native_reg_select();native_reg_replay=1;native_frame_hint=expected_slots;output_size=start;call_count=before_calls;pos=body;next();slots=count;local_count=count;depth=0;native_loop_depth=0;
         native_branch_begin();
         frame=native_frame(count);block();immediate(0);epilogue();native_frame_patch(frame);
         if slots!=expected_slots {fail("native local replay differs");}
         let original_end=output_size;let saved=native_branch_relax();
         if saved {
-            nx_used=before_data;nx_count=before_refs;
+            nx_used=before_data;nx_count=before_refs;nm_literal_count=before_literals;
             output_size=start;call_count=before_calls;pos=body;next();slots=count;local_count=count;depth=0;native_loop_depth=0;
             frame=native_frame(count);block();immediate(0);epilogue();native_frame_patch(frame);
             if slots!=expected_slots || output_size!=original_end-saved {fail("native branch layout differs");}
@@ -1842,11 +1854,13 @@ fn main(argc, argv) {
             print(1, "flexscript "); print(1, compiler_version()); print(1, "\n"); return 0;
         }
         if equal(arg, length(arg), "--help", 6) {
+            print(1,"Linux x86-64 and ARM64 Flexscript: --native-safety raw|checked [--native-allow stdio|read:N|write:N|socket:N|random|clock]...\n");
             print(1,"Offline GPU output: --target hip --emit code-object --gpu-arch gfx... [--rocm-root PATH]\n");
             print(1, "Usage: flexscript <source.flex> -o <binary>\n       flexscript [--language flex|seta|ir] [--word-io buffered|unbuffered] [--lowering-mode hardware|reference] [--native-link reachable|all] [--native-pipeline ir|legacy-ir|direct|registers] [--native-literals writable|shared] [--ir-opt basic|none] [--target android-arm64|linux-arm64|wasm32|glsl|glsl-es|wgsl|ptx|sass-sm75|hip|rdna-gfx1201|cpu-cxx|linux-cxx|ir|baremetal-x86_64|esp32|esp32s3|esp32-elf|esp32s3-elf|esp32s3-sdk-elf|esp32s3-xip-elf|esp32-radio-elf|esp32-xip-elf|esp32-btdm-elf|esp32c3|esp32c6|esp32c3-elf|esp32c6-elf|esp32c3-xip-elf|esp32c6-xip-elf|esp32c3-radio-elf|esp32c6-radio-elf] <source> -o <output>\n       flexscript --frontend <parser.flex> <source> -o <output>\n       flexscript --target <esp32-target> [--language seta|ir] [--platform <module.flex>]... <source> -o <output>\n       flexscript verify <model.smt2> [--budget=N] [--no-trusted]\n       flexscript verify <source.flex> [--budget=N] [--circuit-gates=N] [--circuit-words=N] [--defer-memory-aliases] [--no-trusted]\n       flexscript upgrade [--check]\n       flexscript run [options] <source> [args...]\n       flexscript <source.flex|source.seta> [args...]\n"); return 0;
         }
     }
     let first=1;
+    let safety_seen=0;let allow_seen=0;
     let target_seen=0;let lowering_mode_seen=0;let keep_unused_seen=0;let native_pipeline_seen=0;let native_literals_seen=0;
     while first<argc && load8(load64(argv+first*8))==45 {
         let arg=load64(argv+first*8);if first+1>=argc {print(2,"compiler option needs a value\n");return 1;}
@@ -1878,6 +1892,12 @@ fn main(argc, argv) {
         else if up_text(arg,"--rocm-root") {if gc_rocm {fail("choose only one ROCm root");}gc_rocm=value;}
         else if up_text(arg,"--frontend") {frontend_external(value);}
         else if up_text(arg,"--platform") || up_text(arg,"--esp32-platform") {frontend_platform_add(value);}
+        else if up_text(arg,"--native-safety") {
+            if safety_seen {fail("choose only one native safety mode");}safety_seen=1;
+            if up_text(value,"checked") {nm_checked=1;}
+            else if !up_text(value,"raw") {fail("expected raw or checked native safety");}
+        }
+        else if up_text(arg,"--native-allow") {ns_allow(value);allow_seen=1;}
         else if up_text(arg,"--lowering-mode") {
             if lowering_mode_seen {fail("choose only one lowering mode");}lowering_mode_seen=1;
             if up_text(value,"hardware") {lowering_reference=0;}
@@ -1914,12 +1934,24 @@ fn main(argc, argv) {
         print(2, "expected -o <binary>\n"); return 1;
     }
     source_path = load64(argv + first*8);
+    let arm_linux=arm64_target && !a64_object;
+    if safety_seen && target_seen && !arm_linux {
+        fail("native safety requires native Linux x86-64 or ARM64 Flexscript source output");
+    }
     gc_options();
     frontend_auto(source_path);
+    if allow_seen && !nm_checked {fail("--native-allow requires --native-safety checked");}
+    if safety_seen && (frontend_language || (vm_mode && !arm_linux) || word_io_buffered) {
+        fail("native safety requires native Linux x86-64 or ARM64 Flexscript source output");
+    }
+    if nm_checked {
+        if lowering_mode_seen && !lowering_reference {fail("checked native safety requires reference lowering");}
+        lowering_reference=1;
+    }
     if shader_target && frontend_language!=1 {fail("shader targets require SetaScript source");}
     if word_io_buffered && (arm64_target || wasm_target || shader_target || ptx_target || sass_target || hip_target || baremetal_target || esp32_target || rv_target || frontend_ir_target || cpu_cxx_target || !frontend_language) {fail("buffered word I/O requires native FIR compilation");}
     if (ptx_target || sass_target || hip_target) && frontend_language && frontend_language!=2 {fail("GPU targets require Flexscript or an external source frontend");}
-    if lowering_mode_seen && (arm64_target || wasm_target || shader_target || ptx_target || sass_target || hip_target || baremetal_target || esp32_target || rv_target || frontend_ir_target || cpu_cxx_target) {fail("lowering mode requires native Linux x86-64 output");}
+    if lowering_mode_seen && ((arm64_target && !nm_checked) || wasm_target || shader_target || ptx_target || sass_target || hip_target || baremetal_target || esp32_target || rv_target || frontend_ir_target || cpu_cxx_target) {fail("lowering mode requires native Linux x86-64 output");}
     if linux_cxx_target && (native_pipeline_seen || frontend_language || word_io_buffered) {
         fail("linux-cxx requires native Flexscript source and its own pipeline");
     }

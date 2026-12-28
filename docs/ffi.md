@@ -5,6 +5,12 @@ functions on Linux x86-64 using the System V AMD64 ABI. The compiler emits the
 ELF, ABI adapters and dynamic-linking metadata directly. Compilation does not
 invoke a C compiler or linker.
 
+Dynamic library loading and calls through native addresses require the raw
+ABI. With [checked native safety](native-safety.md), Linux x86-64 and ARM64
+support internal calls to six-word Flexscript functions through
+`native_callback` tokens. These tokens cannot be passed to a C library as
+function addresses. Checked builds reject `ffi_open` and `ffi_symbol`.
+
 ```flex
 fn main() {
     let libc = ffi_open("libc.so.6");
@@ -50,14 +56,15 @@ Programs using `ffi_open` or `ffi_symbol` require the glibc dynamic loader at
 retain the standalone ELF format. Calling a function pointer alone does not add
 a loader dependency.
 
-Both native x86-64 pipelines support `native_callback(function)` for
+In raw mode the native x86-64 pipelines support `native_callback(function)` for
 a named function taking exactly six words and returning one word. It returns
 a System V AMD64 trampoline suitable for
 passing to C; the target must have all six parameters, including unused ones.
 The callback and its globals belong to the originating executable and must not
 outlive it. Call synchronously on the originating thread; this does not provide
-thread safety, foreign-thread attachment or exception unwinding. Restricted VM,
-portable IR and other architecture targets reject this intrinsic. The native
+thread safety, foreign-thread attachment or exception unwinding. Restricted VM
+and portable IR reject this intrinsic. Checked Linux x86-64 and ARM64 use
+the internal tokens described above. The native
 IR pipeline retains functions reachable only through their callback address.
 Semantic source transforms can inspect callback address instructions and their
 capability effect in snapshots. Executing a callback-address intrinsic in a

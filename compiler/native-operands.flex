@@ -396,8 +396,8 @@ fn no_emit(start, end, arity) {
                 no_acc_reg(0);
             }
         } else if op == 17 {
-            if arg == 1 || arg == 2 { no_read(arg); }
-            else if arg == 3 || arg == 4 { no_write(arg); }
+            if !nm_checked && (arg == 1 || arg == 2) { no_read(arg); }
+            else if !nm_checked && (arg == 3 || arg == 4) { no_write(arg); }
             else {
                 no_arguments(ni_arity(op, arg));
                 native_spill_mask = ir_live_after(pc);

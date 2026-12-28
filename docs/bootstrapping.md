@@ -58,6 +58,19 @@ their values fit, and reads uncached parameters directly from incoming argument
 slots. `build/tools/test-native-size build/stage2` checks reachability, diagnostics,
 FFI removal, recursion and stack/argument encoding boundaries.
 
+The compiler itself uses the raw ABI. For standalone programs,
+[`--native-safety checked`](native-safety.md) enables the checked memory
+and callback ABI and a deny-by-default I/O policy on Linux x86-64 and ARM64. Run
+`build/tools/test-native-safety build/stage2` on Linux x86-64 to check the
+runtime and its private socket-pair fixture. The [ARM64 suites](arm64.md#verification)
+check AArch64 image layout, relocations, frames, object lifetimes and syscall
+filters. To run the checked binaries under full-system emulation, set
+`FLEXSCRIPT_ARM64_KERNEL` for `build/tools/test-arm64-checked build/stage2`,
+`build/tools/test-arm64-semantics build/stage2`,
+`build/tools/test-proof-native-calls build/stage2`,
+`build/tools/test-proof-native-loops build/stage2` and
+`build/tools/test-proof-native-memory build/stage2`.
+
 Native Flexscript functions also relax local branches to the two-byte x86-64
 encoding when the final distance fits -128 through +127 bytes. The compiler
 records branch boundaries and targets, repeatedly selects newly fitting jumps,

@@ -33,6 +33,9 @@ fn pb_address_part(memory,word,offset_part) {
 }
 fn pb_address_equal(memory,a,b) {
     let c=load64(memory);
+    // Computing a byte address can exhaust the circuit inside a load
+    // or a short disjointness check. Never read metadata for a failed word.
+    if !a || !b {pb_bad(memory);return 0;}
     let left=pb_address_part(memory,a,0);let right=pb_address_part(memory,b,0);
     let delta=pb_address_part(memory,b,1)-pb_address_part(memory,a,1);
     if load64(c)<64 {delta=delta&((1<<load64(c))-1);}

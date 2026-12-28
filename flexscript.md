@@ -224,8 +224,10 @@ accesses. There is no implicit pointer scaling.
 | `alloc(bytes)` | Request zero-initialized storage; return its address or a negative error. |
 | `syscall(number, a, b, c, d, e, f)` | Invoke the execution target's syscall interface; all seven arguments are required. |
 
-Allocation and address validity are execution-model contracts. Native Linux
-and trusted VM code use host addresses and can access process memory directly.
+Allocation and address validity are execution-model contracts. Raw native
+Linux and trusted VM code use host addresses and can access process memory
+directly. [Checked native Linux x86-64 and ARM64](docs/native-safety.md) use handles
+with a live object ID and byte offset. Each access checks its full width.
 Restricted VM code uses checked offsets into a private heap. WebAssembly uses
 checked addresses in instance linear memory. Invalid native accesses can fault
 the process; invalid guest accesses trap. Restricted memory isolates a guest
@@ -247,13 +249,15 @@ fn main() {
 }
 ```
 
-This write also works through the supplied restricted VM and WebAssembly stdout
+The checked native version needs `--native-allow write:1`. On Linux ARM64
+the syscall number for this operation is 64. The x86-64 example also
+works through the supplied restricted VM and WebAssembly stdout
 adapters. Other Linux operations require the appropriate VM grants or host
 implementation; a browser does not implement arbitrary Linux syscalls.
 
 ### Foreign calls and hardware operations
 
-The Linux compiler resolves undeclared `ffi_open(name)` and
+The raw Linux x86-64 compiler resolves undeclared `ffi_open(name)` and
 `ffi_symbol(handle, name)` calls to dynamic-library operations. It also provides
 `ffi_call(pointer, a, b, c, d, e, f)`, `ffi_call_i32(...)` and
 `ffi_call_u32(...)`. All six argument slots are required; unused slots are zero.
@@ -274,7 +278,9 @@ The bare-metal target additionally provides `port_in8`, `port_out8`, their
 See [bare metal](docs/baremetal.md) for their exact signatures.
 
 `native_callback(function_name)` produces a six-word System V AMD64 callback
-address for native x86-64 code, including Linux and bare metal. The named
+address on raw Linux x86-64 and bare metal. On checked Linux x86-64 and ARM64 the
+result is a token for the program's own `ffi_call` family. Checked builds
+reject dynamic library operations and use reference lowering. The named
 Flexscript function must take six arguments. This is not a VM or portable-target
 function pointer. The [Linux thread library](libs/thread/README.md) uses these
 callbacks to start shared-memory kernel threads and provides joining, native
@@ -285,13 +291,16 @@ ordinary compilation of threading code does not establish concurrency safety.
 
 An ordinary CPU program defines `fn main()` or `fn main(argc, argv)`.
 `argc` includes the program name; `argv` points to an array of zero-terminated
-string addresses. Linux native startup and trusted VM startup also provide
-the native-style environment layout after the argument terminator. Restricted
-VM startup supplies an empty environment.
+string addresses. Raw Linux native startup and trusted VM startup also provide
+the native-style environment layout after the argument terminator. The checked
+native vector ends with that terminator. Restricted VM startup supplies an
+empty environment.
 
 | Mode | Contract |
 | --- | --- |
 | Native Linux, default compilation target | Direct [position-independent x86-64 ELF emission](docs/native-elf.md) with separate code and data pages, a non-executable stack and stack guards. Static programs need no libc. Host addresses and syscalls are unrestricted by the compiler. |
+| `--native-safety checked` | [Checked Linux x86-64 and ARM64](docs/native-safety.md) memory, shadow stack, callback checks and [seccomp policy](docs/native-seccomp.md). Grant I/O explicitly at compile time. |
+| `--target linux-arm64` | [Static ARM64 Linux PIE](docs/arm64.md) with stack guards, ARM64 syscall numbers and a choice of raw or checked memory for Flexscript. |
 | `flexscript run app.flex` | Trusted VM execution with native pointers, syscalls and FFI, subject to the VM's execution limits. |
 | `run --interpret` / `run --jit` | Select interpretation or eager compilation of eligible functions; ordinary word semantics stay the same. The default mode JIT-compiles eligible hot functions. |
 | `run --restricted` | Checked guest memory, explicit host capabilities, fuel and deadline enforcement. |

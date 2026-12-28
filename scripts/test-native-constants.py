@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Independent word oracle for native constants, local registers and expressions."""
+import argparse
 import os
 from pathlib import Path
 import random
@@ -33,6 +34,10 @@ def result(a,b,op):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--checked', action='store_true',
+                        help='also validate every checked pipeline and IR optimization setting')
+    options = parser.parse_args()
     compiler = os.environ.get('FLEX_COMPILER',str(ROOT/'build/flex'))
     rng = random.Random(734)
     values = CONSTANTS+[signed(rng.getrandbits(64)) for _ in range(1000)]
@@ -88,7 +93,9 @@ def main():
                     folded.append(result(a,b,op)&MASK)
         source.append('return 0;}')
         nbytes=len(OPS)*len(CONSTANTS)*8
-        source.append(f'fn main(argc,argv){{let fd=syscall(2,load64(argv+8),0,0,0,0,0);let word=alloc(8);let out=alloc({max(nbytes,len(folded)*8)});let n=syscall(0,fd,word,8,0,0,0);while n==8{{let a=load64(word);')
+        # Raw code opens the input path. Checked builds inherit the same
+        # input on stdin and are granted only read:0 and write:1.
+        source.append(f'fn main(argc,argv){{let fd=0;if argc>1{{fd=syscall(2,load64(argv+8),0,0,0,0,0);}}let word=alloc(8);let out=alloc({max(nbytes,len(folded)*8)});let n=syscall(0,fd,word,8,0,0,0);while n==8{{let a=load64(word);')
         for i in range(len(CONSTANTS)):
             source.append(f'calc{i}(a,out+{i*len(OPS)*8});')
         source.append(f'syscall(1,1,out,{nbytes},0,0,0);dynamic(a,a^0xdeadbeef12345678,out);syscall(1,1,out,{len(OPS)*8},0,0,0);seen=0;')
@@ -109,11 +116,26 @@ def main():
             env=dict(a=a,b=b,c=c,d=d,e=e,f=f,g=signed(a+b),h=signed(c^d),j=signed(e-f))
             expected.extend(evaluate(env)&MASK for _,evaluate,_ in complex_cases)
         expected.extend(folded)
-        words=[v[0] for v in struct.iter_unpack('<Q',out)]
-        assert len(words)==len(expected),(len(words),len(expected))
-        for i,(a,b) in enumerate(zip(words,expected)):
-            assert a==b,(i,a,b)
+        def verify(label, data):
+            if len(data) != 8 * len(expected):
+                raise AssertionError((label, 'bytes', len(data), 8 * len(expected)))
+            for i, ((a,), b) in enumerate(zip(struct.iter_unpack('<Q', data), expected)):
+                if a != b:
+                    raise AssertionError((label, 'word', i, a, b))
+
+        verify('raw', out)
         print(f'Native expressions: {len(expected):,} independent arithmetic/bit/compare results, nested calls, syscalls and side effects pass')
+        if options.checked:
+            for mode in ('ir', 'legacy-ir', 'direct', 'registers'):
+                for opt in ('basic', 'none'):
+                    subprocess.run([compiler, '--native-safety', 'checked',
+                                    '--native-allow', 'read:0', '--native-allow', 'write:1',
+                                    '--native-pipeline', mode, '--ir-opt', opt,
+                                    str(path), '-o', str(binary)], check=True)
+                    with inp.open('rb') as stream:
+                        data = subprocess.check_output([str(binary)], stdin=stream, timeout=60)
+                    verify((mode, opt), data)
+            print(f'Checked expressions: {len(expected):,} words match in all eight configurations')
 
 
 if __name__=='__main__':main()

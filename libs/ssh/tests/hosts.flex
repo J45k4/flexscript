@@ -170,7 +170,8 @@ fn shost_test_bad(p,pub) {
 }
 
 // Place every truncated prefix, including a complete final record with
-// no newline, directly against a PROT_NONE page. Do likewise for host/pub.
+// no newline, directly against a guard page or the checked object's end.
+// Do likewise for the host name and public key.
 fn shost_test_guards(p,end,host_end,pub) {
     let host=host_end-13;
     cr_copy(host,"example.test",13);
@@ -188,23 +189,40 @@ fn shost_test_guards(p,end,host_end,pub) {
     return 0;
 }
 
-fn shost_test_native() {
-    let base=cr_alloc(45056);
-    if !base {return 1;}
-    let end=base+24576;let pub=end+8192-32;let host_end=end+16384;
-    if syscall(10,end,4096,0,0,0,0) || syscall(10,pub+32,4096,0,0,0,0)
-        || syscall(10,host_end,4096,0,0,0,0) {return 2;}
-    if crypto_unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",64,pub,32)!=32 {return 3;}
-    if syscall(10,pub+32-4096,4096,1,0,0,0) {return 4;}
-    let p=base+1;
+fn shost_test_init(pub) {
+    return crypto_unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",64,pub,32)==32;
+}
+fn shost_test_cases(p,end,host_end,pub) {
     let code=shost_test_globs(p);
     if !code {code=shost_test_public(p,pub);}
     if !code {code=shost_test_names(p,pub);}
     if !code {code=shost_test_policy(p,pub);}
     if !code {code=shost_test_bad(p,pub);}
     if !code {code=shost_test_guards(p,end,host_end,pub);}
+    return code;
+}
+fn shost_test_native() {
+    let base=cr_alloc(45056);
+    if !base {return 1;}
+    let end=base+24576;let pub=end+8192-32;let host_end=end+16384;
+    if syscall(10,end,4096,0,0,0,0) || syscall(10,pub+32,4096,0,0,0,0)
+        || syscall(10,host_end,4096,0,0,0,0) {return 2;}
+    if !shost_test_init(pub) {return 3;}
+    if syscall(10,pub+32-4096,4096,1,0,0,0) {return 4;}
+    let code=shost_test_cases(base+1,end,host_end,pub);
     if syscall(10,base,45056,3,0,0,0) {return 5;}
     cr_free(base,45056);
+    return code;
+}
+// Checked programs cannot call mprotect. Use three exact-size objects and
+// compare the public key afterwards. The raw test still requires guard pages.
+fn shost_test_objects() {
+    let base=cr_alloc(24576);let host=cr_alloc(256);let pub=cr_alloc(32);
+    if !base || !host || !pub {return 1;}
+    if !shost_test_init(pub) {return 3;}
+    let code=shost_test_cases(base+1,base+24576,host+256,pub);
+    if !shost_test_init(base) || !crypto_equal(base,pub,32) {code=4;}
+    cr_free(base,24576);cr_free(host,256);cr_free(pub,32);
     return code;
 }
 
@@ -238,6 +256,9 @@ fn shost_test_file(argc,argv,p) {
 
 fn main(argc,argv) {
     if argc==1 {return shost_test_native();}
+    if argc==2 && shost_test_len(load64(argv+8))==17 && crypto_equal(load64(argv+8),"--checked-objects",17) {
+        return shost_test_objects();
+    }
     let p=cr_alloc(66);
     if !p {return 2;}
     let code=shost_test_file(argc,argv,p);

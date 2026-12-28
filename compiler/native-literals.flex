@@ -36,7 +36,12 @@ fn ni_literal_reference(arg) {
     // references need to be recorded again at the new instructions.
     let index=ni_literal_entry(arg);
     let entry=ni_literal_entries+index*32;
-    if !load64(entry+16) {store64(entry+16,nx_copy(vm_heap+load64(entry),load64(entry+8)));}
+    if !load64(entry+16) {
+        let address=nx_copy(vm_heap+load64(entry),load64(entry+8));
+        if nm_checked {address=nm_literal(address,load64(entry+8));}
+        store64(entry+16,address);
+    }
+    if nm_checked {return immediate(load64(entry+16));}
     emit(72);emit(141);emit(5);
     return nx_ref(load64(entry+16));
 }

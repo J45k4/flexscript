@@ -6,6 +6,13 @@ The same protections apply to the self-hosted compiler and the static core.
 Recompile existing applications to pick up the new layout. No assembler,
 linker, post-processing step or new library is required.
 
+The default ABI is `--native-safety raw`. For native Linux x86-64
+Flexscript source, [checked mode](native-safety.md) adds object bounds and
+lifetime checks, a shadow stack, checked callbacks and a
+[descriptor-based seccomp policy](native-seccomp.md). The
+[ARM64 Linux backend](arm64.md) supports the same checked option with its
+own page layout, startup code and Linux syscall numbers.
+
 ## What Linux loads
 
 Each image is `ET_DYN`. The loader adds a common base to its virtual
@@ -37,7 +44,7 @@ patches each four-byte RIP-relative displacement from the end of its
 operand. This also applies to globals, literal pointers, guard references
 and indirect calls. No loader writes to the code pages are needed.
 
-Programs using `ffi_open` or `ffi_symbol` retain the glibc loader and libc
+Raw programs using `ffi_open` or `ffi_symbol` retain the glibc loader and libc
 dependency. Three eager `R_X86_64_GLOB_DAT` relocations supply `dlopen`,
 `dlsym` and `__libc_start_main`. The image requests immediate binding with
 `DF_BIND_NOW` and `DF_1_NOW`, and sets `DF_1_PIE`. The entire linkage page

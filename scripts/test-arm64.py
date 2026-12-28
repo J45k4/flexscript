@@ -278,32 +278,45 @@ negative:
 .section .note.GNU-stack,"",@progbits
 """)
         startup = work / "pointer-start.o"
-        run(["clang", "--target=aarch64-linux-gnu", "-c", asm, "-o", startup])
+        ok(["clang", "--target=aarch64-linux-gnu", "-c", asm, "-o", startup])
         executable = work / "pointer-test"
-        run(["ld.lld", "-static", "-e", "_start", startup, obj, "-o", executable])
+        ok(["ld.lld", "-static", "-e", "_start", startup, obj, "-o", executable])
         result_is(executable, 0)
         passed("trusted indirect AAPCS64 calls: six arguments and signed/unsigned int returns")
 
         # Independent assembly caller checks ABI rules rather than trusting a
         # generated caller and callee that could share the same mistake.
-        fixture.write_text("fn probe(a,b,c,d,e,f,g,h,i,j){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h+9*i+10*j;}fn main(){return 0;}")
+        fixture.write_text("fn probe(a,b,c,d,e,f,g,h,i,j){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h+9*i+10*j;}"
+                           "fn main(){return probe(1,2,3,4,5,6,7,8,9,10);}")
         compile_arm(fixture)
         elf = arm.read_bytes()
-        assert elf[:7] == b"\x7fELF\x02\x01\x01" and struct.unpack_from("<H", elf, 18)[0] == 183
-        phoff = struct.unpack_from("<Q", elf, 32)[0]
-        segments = [struct.unpack_from("<IIQQQQQQ", elf, phoff + i * 56) for i in range(3)]
-        assert [segment[0] for segment in segments] == [1, 1, 0x6474E551]
-        assert [segment[1] for segment in segments] == [5, 6, 6]
-        for segment in segments[:2]:
-            assert segment[2] % 65536 == segment[3] % 65536 and segment[7] == 65536
+        assert elf[:7] == b"\x7fELF\x02\x01\x01" and struct.unpack_from("<HH", elf, 16) == (3, 183)
+        entry, phoff = struct.unpack_from("<QQ", elf, 24)
+        assert struct.unpack_from("<HH", elf, 54) == (56, 4)
+        segments = [struct.unpack_from("<IIQQQQQQ", elf, phoff + i * 56) for i in range(4)]
+        assert [segment[0] for segment in segments] == [1, 1, 1, 0x6474E551]
+        assert [segment[1] for segment in segments] == [4, 5, 6, 6]
+        for segment in segments[:3]:
+            assert segment[2] == segment[3] and segment[2] % 65536 == 0 and segment[7] == 65536
             assert segment[2] + segment[5] <= len(elf)
-        passed("ELF64 AArch64 headers, RX/RW separation and 64-KiB segment alignment")
-        text = work / "generated.bin"
-        text.write_bytes(elf[4096:segments[0][5]])
+        text_end = segments[1][2] + segments[1][5]
+        assert segments[1][2] <= entry < text_end <= segments[2][2]
+        passed("AArch64 static PIE, R/RX/RW separation, NX stack and 64-KiB segment alignment")
+
+        # Keep the actual PIE startup, initialized guard and generated callee.
+        # Locate main and probe by their BLs, then replace only main's body.
+        def first_call(start):
+            for pc in range(start, text_end, 4):
+                insn = struct.unpack_from("<I", elf, pc)[0]
+                if insn >> 26 == 0x25:
+                    return pc + (((insn & 0x3FFFFFF) ^ 0x2000000) - 0x2000000) * 4
+            raise AssertionError("missing BL in ABI fixture")
+
+        caller = first_call(entry)
+        probe = first_call(caller)
+        assert entry < probe < caller < text_end
         assembly = work / "abi.s"
-        assembly.write_text(f'''
-.section .flex,"ax"
-.incbin "{text}"
+        assembly.write_text('''
 .text
 .global _start
 _start:
@@ -322,8 +335,7 @@ _start:
     str x9,[sp,#8]
     mov x18,#18
 ''' + "".join(f"    mov x{i},#{i}\n" for i in range(19, 30)) + '''
-    ldr x16,=0x401018
-    blr x16
+    bl probe
     cmp x0,#385
     b.ne failed
 ''' + "".join(f"    cmp x{i},#{i}\n    b.ne failed\n" for i in range(18, 30)) + '''
@@ -345,12 +357,16 @@ done:
     mov x8,#93
     svc #0
 ''')
-        linker = work / "abi.ld"
-        linker.write_text("ENTRY(_start)\nSECTIONS { . = 0x401000; .flex : { *(.flex) } . = 0x500000; .text : { *(.text) } }\n")
         obj = work / "abi.o"
+        code = work / "abi.bin"
         oracle = work / "abi"
         ok(["clang", "--target=aarch64-linux-gnu", "-c", assembly, "-o", obj])
-        ok(["ld.lld", "-T", linker, obj, "-o", oracle])
+        ok(["ld.lld", "--oformat=binary", "--image-base=0", f"-Ttext={caller:#x}",
+            f"--defsym=probe={probe:#x}", obj, "-o", code])
+        body = code.read_bytes()
+        assert 0 < len(body) <= text_end - caller
+        oracle.write_bytes(elf[:caller] + body + elf[caller + len(body):])
+        oracle.chmod(0o700)
         result_is(oracle, 0)
         passed("LLVM assembly caller: register/stack arguments, preserved x18-x29, stack alignment")
 

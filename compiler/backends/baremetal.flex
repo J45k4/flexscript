@@ -27,7 +27,9 @@ fn baremetal_builtin(kind) {
 // A six-word System V AMD64 callback into a Flexscript function. The callback
 // pushes C argument registers in source order for Flexscript's stack ABI.
 fn baremetal_callback() {
-    if vm_mode && !native_ir_target && !tx_recording {fail("native_callback requires native x86-64 code");}
+    if vm_mode && !native_ir_target && !tx_recording && !(arm64_target && nm_checked) {
+        fail("native_callback requires native x86-64 code or checked Linux ARM64");
+    }
     expect(40);if token!=256 {fail("native_callback expects a function name");}
     let name=source+token_start;let size=token_size;next();expect(41);
     if call_count>=131072 {fail("too many calls");}
@@ -42,6 +44,7 @@ fn baremetal_callback() {
 }
 fn native_callback_address(name,size) {
     if call_count>=131072 {fail("too many calls");}
+    if nm_checked {return nm_callback(name,size);}
     let skip=jump(233);let address=output_size;
     nx_prologue();bm_hex("57 56 52 51 41 50 41 51 E8");
     let site=calls+call_count*32;store64(site,name);store64(site+8,size);
