@@ -113,8 +113,34 @@ fn w_builtin(kind,first) {
 }
 fn w_block_of(pc) {return load64(w_blocks+(pc/16)*8);}
 fn w_dispatch(target,label) {w_i32(target);w_set(w_pc);emit(12);w_u(label);return 0;}
+// Preserve the word ABI of portable binary32 helpers. Reinterpret the low
+// 32 bits of each parameter, do one unfused operation, then zero extend.
+// The reference mode and target-specific registrations keep their bodies.
+fn w_scalar_f32(entry) {
+    if lowering_reference {return 0;}
+    let i=0;
+    while i<lowering_count {
+        let r=lowering_entries+i*32;let op=load64(r+16);
+        if !load64(r+24) && op>=30 && op<=34 &&
+           equal(load64(entry),load64(entry+8),load64(r),load64(r+8)) {
+            if load64(entry+24)!=lowering_arity(op) {fail("wrong lowering function arity");}
+            w_body=w_length();w_u(0);
+            w_get(0);emit(167);emit(190); // i32.wrap_i64, f32.reinterpret_i32
+            if op==34 {emit(145);} // f32.sqrt
+            else {
+                w_get(1);emit(167);emit(190);
+                emit(146+op-30); // f32.add/sub/mul/div
+            }
+            emit(188);emit(173);emit(11); // i32.reinterpret_f32, i64.extend_i32_u, end
+            w_patch_length(w_body);return 1;
+        }
+        i=i+1;
+    }
+    return 0;
+}
 fn w_function(index) {
     let entry=functions+index*32;let start=load64(entry+16)+16;let end=w_ir_size;
+    if w_scalar_f32(entry) {return 0;}
     if index+1<function_count {end=load64(functions+(index+1)*32+16);}
     w_slots=load64(w_ir+start-8);w_acc=w_slots;w_depth=0;
     // Mark control-flow boundaries. Every instruction still lowers directly.
