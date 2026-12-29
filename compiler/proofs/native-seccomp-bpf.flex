@@ -157,13 +157,15 @@ fn sc_prove_choice(n,i,wanted,fd) {
     ns_fd_choice(4096,wanted,n,i);
     let insn=load64(4096);
     assert ((insn>>32)&0xffffffff)==wanted;
-    let next=sc_jump(insn,fd);
     if fd!=wanted {
-        assert next==1;
-        return i+next;
+        let miss=sc_jump(insn,fd);
+        assert miss==1;
+        return i+miss;
     }
-    // Keep the decoded jump and the encoder's index equation on the
-    // matching path. This avoids merging both successors before addition.
+    // Decode after establishing which successor the comparison selects.
+    // Only the matching path adds the encoded distance to the index.
+    assert ((insn>>32)&0xffffffff)==fd;
+    let next=sc_jump(insn,fd);
     assert next==1+((insn>>16)&255);
     assert i+1+((insn>>16)&255)==n+1;
     assert i+next==n+1;
