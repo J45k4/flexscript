@@ -1,8 +1,8 @@
 # Checking native TLS, HTTP/2 and HTTPS
 
 Run the [test driver](../../../tests/https/run.sh) from a checkout or
-extracted library bundle on Linux x86-64. These checks use the Flexscript
-0.1.0 compiler built from this tree. Older bootstrap compilers can reject
+extracted library bundle on Linux x86-64. Use the matching release compiler
+or one built from this tree. Older bootstrap compilers can reject
 the source contracts. In an installed prefix, run from `share/flexscript` and point
 `FLEXSCRIPT` at the installed compiler.
 

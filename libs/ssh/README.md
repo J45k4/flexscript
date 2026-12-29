@@ -1,6 +1,6 @@
 # Native SSH-2
 
-**Experimental in 0.1.0.** The client, embedded server and native crypto
+**Experimental.** The client, embedded server and native crypto
 library await independent security review. The [checked contracts](proofs/README.md)
 cover selected properties. Use an independently reviewed SSH implementation
 for security-critical deployments.

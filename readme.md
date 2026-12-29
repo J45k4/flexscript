@@ -1,9 +1,9 @@
 # FlexScript
 
-See [what changed in 0.1.0](docs/releases/0.1.0.md) and
-[install the signed compiler and libraries](docs/upgrade.md#installing-010).
-If you use 0.0.8 or earlier, follow those steps once. The older updater
-rejects the new executable layout.
+See [what changed in 0.2.0](docs/releases/0.2.0.md) and
+[install the signed compiler and libraries](docs/upgrade.md#installing-020).
+From 0.1.0, `flexscript upgrade` updates the compiler alone. Use the signed
+bundle for the matching libraries or to upgrade from 0.0.8 or earlier.
 
 The [native Linux x86-64 compiler](docs/native-elf.md) emits position-independent
 executables with separate code and data pages, a non-executable stack,
@@ -15,9 +15,11 @@ protected returns, restricted callbacks and explicit descriptor permissions.
 Use [`import "tls";`](libs/tls/README.md) to connect to a TLS 1.2 or 1.3
 server, or [`import "https";`](libs/https/README.md) to send HTTP/1.1 and
 HTTP/2 requests. On Linux x86-64 the clients handle DNS and certificate
-verification in Flexscript and run without shared libraries. Try
+verification in Flexscript and run without shared libraries. To serve
+HTTPS, use [`import "https/server.flex";`](libs/https/server.md) or
+build the [server example](examples/https-server.flex). Try
 [flexhttps](docs/networking.md#native-tls-and-https-clients) or the
-[GET example](examples/https-get.flex). The clients are experimental.
+[GET example](examples/https-get.flex). Both clients and servers are experimental.
 See the [proof coverage and interoperability tests](libs/https/proofs/README.md).
 
 Build [flexssh](libs/ssh/README.md#start-with-flexssh) from this checkout for
