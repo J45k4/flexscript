@@ -147,6 +147,10 @@ and `cad_project_ir(doc)` emits its editable text representation. Both
 return a byte descriptor. Use `j_encode(doc)` to save a JSON copy for
 `cad_project_open`. The binary writer, inspection, slicing and studio
 preview were extracted from PuppyCAD's Flexscript implementation.
+Import [pcad-read.flex](pcad-read.flex) to load an existing binary v1
+file. `cad_pcad_decode(bytes, length)` returns its JSON tree or zero with
+`cg_error` set. It verifies the container and document checksums and
+ignores cached meshes.
 
 ## PuppyCAD projects
 
@@ -612,14 +616,21 @@ experiment)` reports signed status, measured gaps and witness points.
 length, clearance and bend findings at each sample. Both keep the
 original assembly intact and accept the original schema 1 study records.
 
-Import `cad/electrical/pcb-model.flex`, `cad/electrical/check.flex` or
-`cad/electrical/kicad.flex` to compile PCB layouts, check routed copper and
-write editable KiCad files. The model supports plated two-, three- and
-four-pad headers and front or back oval SMD pads. The checker uses the
-actual layers, drills, board outline, net rules and zones in the input.
-`cad/electrical/cad.flex` builds the drilled substrate and mounted body
-envelopes. `pcb_render_rgb` in `cad/electrical/render.flex` returns raw
-RGB24 copper-layer previews.
+Import `cad/electrical/review.flex` for electrical rules, physical board
+checks, schematic parity and required harness connections. Use
+`electrical_erc(electrical)` for a schematic, `pcb_check(source)` for
+a routed board, `pcb_design_check(source, electrical)` for independently
+authored inputs or `pcad_electrical_check(document)` for a whole assembly.
+A Flexscript program can build all these inputs directly in memory.
+
+The [electrical guide](electrical/README.md) covers multilayer boards,
+manufacturing profiles, footprint patterns, voltage and load budgets,
+route estimates and KiCad project export. Try the
+[four-layer adapter](../../examples/pcb-review.flex) to see a passing
+design and a controlled failure. `cad/electrical/cad.flex` builds the
+drilled substrate and body envelopes for supported mechanical geometry.
+`pcb_render_rgb` in `cad/electrical/render.flex` returns raw RGB24
+copper-layer previews.
 
 Import `cad/linked-boards.flex` to project the boards in a standalone PCAD
 assembly. `cad_pcad_board_count(document)` reports the selected board count

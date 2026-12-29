@@ -2,6 +2,7 @@
 // Artifact paths and electrical check results belong to the caller.
 import "studio/pcad-mechanical.flex";
 import "project-nodes.flex";
+import "electrical/erc.flex";
 
 fn cad_pcad_board_count(document) {
     let electrical=j_get(document,"electrical");
@@ -27,7 +28,7 @@ fn pcb_linked_unique_ids(rows,limit) {
 
 fn pcb_linked_net_use(net,used) {
     let name=j_string(net,"name");
-    if !net || !cg_id(name) {return cg_fail("PCB exports need stable net references and simple net names");}
+    if !net || !pc_net_name(name) {return cg_fail("PCB exports need stable net references and simple net names");}
     cg_j_text(used,j_string(net,"id"),name);
     return name;
 }
@@ -51,7 +52,7 @@ fn pcb_linked_placement(electrical,item,legacy,used,placements,strict) {
     if !component || !cg_id(ref) || m_len(ref)>16 {
         return cg_fail("PCB placements need a known component ID and a reference up to 16 bytes");
     }
-    let footprint=pc_package_footprint(j_string(item,"footprint"));
+    let footprint=pc_placement_geometry(component,item);
     let side=pc_side(item);
     if cg_error {return 0;}
     let row=j_object();let placement=j_object();
@@ -82,8 +83,7 @@ fn pcb_linked_placement(electrical,item,legacy,used,placements,strict) {
         if pin {
             net=pnr_assigned_net(electrical,component,pin);
             if cg_error {return 0;}
-            let no_connect=j_get(pin,"no_connect");
-            let nc=j_kind(no_connect)==5 && j_value(no_connect);
+            let nc=er_nc(pin);
             if strict && ((!net && !nc) || (net && nc)) {
                 return cg_fail("PCB pins need one assigned net or an explicit no-connect");
             }
@@ -103,6 +103,12 @@ fn pcb_linked_placement(electrical,item,legacy,used,placements,strict) {
         }
         j_add(identities,0,identity);index=index+1;
     }
+    if j_get(item,"landPattern") {pcc_copy(item,"landPattern",row);}
+    else {pcc_copy(component,"landPattern",row);}
+    pcc_copy(item,"allowOverlap",row);pcc_copy(item,"allowOverhang",row);
+    if j_get(item,"courtyard") {pcc_copy(item,"courtyard",row);}
+    else {pcc_copy(j_get(component,"landPattern"),"courtyard",row);}
+    pcc_copy(item,"pad_pins",row);
     j_add(row,"pins",pins);j_add(placement,"pad_pins",identities);
     j_add(placements,0,placement);return row;
 }
@@ -115,13 +121,47 @@ fn pcb_linked_board_model(electrical,board,legacy,placements,strict) {
     return pcb_linked_board_model_rules(electrical,board,legacy,placements,strict,0);
 }
 
+// A typed design must not lose its electrical intent at the copper boundary.
+// Keep all endpoints for rails spanning boards. Only footprint presence is local.
+fn pcb_linked_intent(e) {
+    if j_get(e,"component_definitions") || j_get(e,"pin_conflicts") || j_get(e,"power_budget_mw") || j_get(e,"buses") || j_get(e,"bus_entries") || j_get(e,"sheets") {return 1;}
+    let c=pc_first(j_get(e,"components"));
+    while c {
+        if j_get(c,"footprint") {return 1;}
+        let p=pc_first(j_get(c,"pins"));
+        while p {
+            let role=j_string(p,"role");
+            if (m_len(role) && !m_eq(role,"passive")) || j_get(p,"current_ma") || j_get(p,"voltage_mv")
+                || j_get(p,"min_mv") || j_get(p,"max_mv") || j_get(p,"max_current_ma") || j_get(p,"max_power_mw")
+                || j_get(p,"voh_mv") || j_get(p,"vol_mv") || j_get(p,"vih_mv") || j_get(p,"vil_mv") {return 1;}
+            p=load64(p+24);
+        }
+        c=load64(c+24);
+    }
+    let net=pc_first(j_get(e,"nets"));
+    while net {
+        if j_get(net,"voltage_mv") || j_get(net,"current_ma") || j_get(net,"max_current_ma") || j_get(net,"max_power_mw")
+            || j_get(net,"max_mv") || j_get(net,"min_mv") || j_get(net,"vol_mv") || j_get(net,"voh_mv") {return 1;}
+        net=load64(net+24);
+    }
+    return 0;
+}
+fn pcb_linked_schematic(output,electrical) {
+    let e=j_object();let refs=j_array();let component=pc_first(j_get(output,"components"));
+    while component {j_add(refs,0,j_text(j_string(component,"ref")));component=load64(component+24);}
+    j_add(e,"board_refs",refs);
+    let key=pc_first(j_parse("[\"components\",\"component_definitions\",\"nets\",\"net_classes\",\"sheets\",\"pin_conflicts\",\"power_budget_mw\",\"buses\",\"bus_entries\"]"));
+    while key {pcc_copy(electrical,j_value(key),e);key=load64(key+24);}
+    j_add(output,"electrical",e);return 1;
+}
+
 // Collect release identities from the same net and class records used by the checker.
 fn pcb_linked_routing_rule(source,net,class,board) {
     let row=j_parse(j_encode(source));
     cg_j_text(row,"net_id",j_string(net,"id"));
     cg_j_text(row,"class_id",j_string(class,"id"));
     cg_j_text(row,"class_name",j_string(class,"name"));
-    let margin=pc_field(board,"clearance",250,100,2000);let clearance=pc_clearance_rule(class);
+    let margin=pc_field(board,"clearance",250,10,10000);let clearance=pc_clearance_rule(class);
     if clearance>margin {margin=clearance;}
     j_add(row,"effective_clearance",cg_json_number(margin*1000));
     return row;
@@ -130,25 +170,31 @@ fn pcb_linked_routing_rule(source,net,class,board) {
 fn pcb_linked_board_model_rules(electrical,board,legacy,placements,strict,routing_rules) {
     let output=j_object();cg_j_text(output,"units","mm");
     let used=j_object();let substrate=j_object();let holes=j_array();let parts=j_array();
+    if j_get(board,"copperLayerCount") {cg_j_int(substrate,"layers",j_integer(board,"copperLayerCount"));}
+    else {pcc_copy(board,"layers",substrate);}
+    pcc_copy(board,"stackup",substrate);
+    pcc_copy(board,"layer_depths",substrate);
+    let option=pc_first(j_parse("[\"rules\",\"zone_grid\",\"minDrillMm\",\"maxDiffSkewMm\",\"keepouts\",\"texts\",\"registrationChecks\",\"differential_pairs\",\"length_groups\"]"));
+    while option {pcc_copy(board,j_value(option),substrate);option=load64(option+24);}
     pcc_copy(board,"size",substrate);pcc_copy(board,"thickness",substrate);
     pcc_copy(board,"clearance",substrate);pcc_copy(board,"outline",substrate);
-    let hole=pc_first(pc_list(board,"holes",4));
+    let hole=pc_first(pc_list(board,"holes",pc_hole_limit()));
     while hole && !cg_error {
         let row=j_object();pcc_copy(hole,"at",row);pcc_copy(hole,"diameter",row);
         j_add(holes,0,row);hole=load64(hole+24);
     }
     j_add(substrate,"holes",holes);j_add(output,"board",substrate);
-    let item=pc_first(pc_list(board,"placements",6));
+    let item=pc_first(pc_list(board,"placements",pc_part_limit()));
     if !item {return cg_fail("Place at least one mapped component on each exported PCB");}
     while item && !cg_error {
         let row=pcb_linked_placement(electrical,item,legacy,used,placements,strict);if !row {return 0;}
         j_add(parts,0,row);item=load64(item+24);
     }
     j_add(output,"components",parts);
-    j_add(output,"tracks",pcb_linked_copper(electrical,board,used,"tracks",j_parse("[\"layer\",\"start\",\"end\",\"width\"]"),32));
-    j_add(output,"vias",pcb_linked_copper(electrical,board,used,"vias",j_parse("[\"at\",\"diameter\",\"drill\"]"),4));
+    j_add(output,"tracks",pcb_linked_copper(electrical,board,used,"tracks",j_parse("[\"layer\",\"start\",\"end\",\"width\"]"),pc_shape_limit()));
+    j_add(output,"vias",pcb_linked_copper(electrical,board,used,"vias",j_parse("[\"at\",\"diameter\",\"drill\",\"layers\",\"type\"]"),pc_hole_limit()));
     if j_get(board,"zones") {
-        j_add(output,"zones",pcb_linked_copper(electrical,board,used,"zones",j_parse("[\"id\",\"layer\",\"outline\",\"priority\",\"thermal\"]"),8));
+        j_add(output,"zones",pcb_linked_copper(electrical,board,used,"zones",j_parse("[\"id\",\"layer\",\"outline\",\"priority\",\"thermal\"]"),pc_zone_limit()));
     }
     if cg_error {return 0;}
     let nets=j_array();let rules=j_array();let classes=pnr_classes(electrical);
@@ -160,7 +206,7 @@ fn pcb_linked_board_model_rules(electrical,board,legacy,placements,strict,routin
             let rule=pnr_rule(classes,net);
             if rule {
                 let row=j_object();cg_j_text(row,"net",j_value(name));
-                pcc_copy(rule,"minimum_width",row);pcc_copy(rule,"clearance",row);
+                pc_copy_route_rules(rule,row);
                 if routing_rules {j_add(routing_rules,0,pcb_linked_routing_rule(row,net,rule,substrate));}
                 j_add(rules,0,row);
             }
@@ -170,6 +216,7 @@ fn pcb_linked_board_model_rules(electrical,board,legacy,placements,strict,routin
     if cg_error {return 0;}
     j_add(output,"nets",nets);
     if pc_first(rules) {j_add(output,"net_rules",rules);}
+    if strict && pcb_linked_intent(electrical) {pcb_linked_schematic(output,electrical);}
     return output;
 }
 
@@ -198,7 +245,7 @@ fn pcb_linked_fitted_package(document,assembly,occurrence) {
     let node=pcm_find(j_get(document,"nodes"),j_string(prototype,"node"));
     if !m_eq(j_string(node,"type"),"pcb-board") {return 0;}
     let board=pcm_board(document,j_string(node,"board_id"));let electrical=j_get(document,"electrical");
-    let placement=pc_first(pc_list(board,"placements",6));
+    let placement=pc_first(pc_list(board,"placements",pc_part_limit()));
     while placement && !cg_error {
         let component=pcm_find(j_get(electrical,"components"),j_string(placement,"component_id"));
         let definition=pl_pinned(electrical,component);
@@ -275,8 +322,8 @@ fn cad_pcad_linked_boards(document,mesh) {
     if !document {return 0;}
     let electrical=j_get(document,"electrical");let legacy=j_get(electrical,"pcb");
     let boards=j_get(electrical,"boards");
-    if (!legacy && !pcb_linked_unique_ids(boards,8)) || !pcb_linked_unique_ids(j_get(electrical,"components"),96)
-        || !pcb_linked_unique_ids(j_get(electrical,"nets"),128) {
+    if (!legacy && !pcb_linked_unique_ids(boards,8)) || !pcb_linked_unique_ids(j_get(electrical,"components"),pc_part_limit())
+        || !pcb_linked_unique_ids(j_get(electrical,"nets"),pc_net_limit()) {
         return cg_fail("Boards, components and nets need stable unique IDs");
     }
     if !mesh {mesh=pcad_mechanical(j_parse(j_encode(document)));}
@@ -306,7 +353,7 @@ fn cad_pcad_linked_boards(document,mesh) {
         let source=pcb_linked_board_model_rules(electrical,board,legacy,placements,1,routing_rules);
         if source && pcb_linked_register_components(placements,occupied) {
             j_add(row,"source",source);
-            if j_get(board,"outline") {j_add(entry,"substrate",j_parse(j_encode(j_get(source,"board"))));}
+            if j_get(board,"outline") || j_get(board,"layers") {j_add(entry,"substrate",j_parse(j_encode(j_get(source,"board"))));}
             pcc_copy(board,"zones",entry);
             if pc_first(routing_rules) {j_add(entry,"routing_rules",routing_rules);}
         }else {

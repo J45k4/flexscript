@@ -17,7 +17,9 @@ fn pl_text(value,limit,required) {
 
 fn pl_role(role) {
     return m_eq(role,"passive") || m_eq(role,"input") || m_eq(role,"output")
-        || m_eq(role,"bidirectional") || m_eq(role,"power_in") || m_eq(role,"power_out");
+        || m_eq(role,"bidirectional") || m_eq(role,"power_in") || m_eq(role,"power_out")
+        || m_eq(role,"open_collector") || m_eq(role,"open_drain") || m_eq(role,"open_emitter")
+        || m_eq(role,"tri_state") || m_eq(role,"unspecified") || m_eq(role,"no_connect");
 }
 
 fn pl_representation(def,pins,count) {
@@ -94,7 +96,7 @@ fn pl_pinned(e,component) {
 fn pl_catalog(source) {
     let definitions=j_get(source,"component_definitions");let catalog=j_object();
     if !definitions {return catalog;}
-    if j_kind(definitions)!=3 || cg_j_count(definitions)>32 {return cg_fail("Invalid local library revision list");}
+    if j_kind(definitions)!=3 || cg_j_count(definitions)>pc_part_limit() {return cg_fail("Invalid local library revision list");}
     let row=load64(definitions+16);
     while row && !cg_error {
         let id=j_string(row,"id");let revision=ph_revision(row);
@@ -102,7 +104,7 @@ fn pl_catalog(source) {
             || !pl_text(j_get(row,"description"),400,0) || !pl_text(j_get(row,"value"),120,0)
             || !pl_text(j_get(row,"manufacturer"),120,0) || !pl_text(j_get(row,"part_number"),120,0)
             || !ph_index(catalog,ph_key(id,revision),row) {return cg_fail("Invalid or duplicate local library revision");}
-        let pins=j_object();let numbers=j_object();let count=0;let pin=ph_rows(row,"pins",64);
+        let pins=j_object();let numbers=j_object();let count=0;let pin=ph_rows(row,"pins",pc_pin_limit());
         while pin && !cg_error {
             let key=j_string(pin,"id");let number=j_string(pin,"number");
             if !ph_id(key,64,1) || !pl_text(j_get(pin,"number"),16,1)
@@ -110,7 +112,7 @@ fn pl_catalog(source) {
                 || !ph_index(pins,key,pin) || !ph_index(numbers,number,pin) {return cg_fail("Invalid library pin");}
             count=count+1;pin=load64(pin+24);
         }
-        let terminals=j_object();let terminal=ph_rows(row,"terminals",64);
+        let terminals=j_object();let terminal=ph_rows(row,"terminals",pc_pin_limit());
         while terminal && !cg_error {
             let key=j_string(terminal,"id");
             if !ph_id(key,64,1) || !pl_text(j_get(terminal,"name"),80,1) || !ph_get(pins,j_string(terminal,"pin_id"))
@@ -126,7 +128,7 @@ fn pl_catalog(source) {
 
 fn pl_mapping(rows,instances,targets,identity,origin) {
     let count=0;if j_kind(rows)==3 {count=cg_j_count(rows);}
-    if j_kind(rows)!=3 || j_kind(instances)!=3 || j_kind(targets)!=3 || count>64
+    if j_kind(rows)!=3 || j_kind(instances)!=3 || j_kind(targets)!=3 || count>pc_pin_limit()
         || count!=cg_j_count(instances) || count!=cg_j_count(targets) {
         return cg_fail("Every library interface item needs a matching binding");
     }

@@ -5,7 +5,7 @@ import "../linked-boards.flex";
 fn pcc_board(source) {return pcc_board_review(source,0);}
 fn pcc_board_review(source,spacing) {return pcc_board_classed(source,spacing,0,0);}
 fn pcc_board_classed(source,spacing,electrical,legacy) {
-    let zones=pc_list(source,"zones",8);
+    let zones=pc_list(source,"zones",pc_zone_limit());
     if cg_error {return pc_error();}
     if cg_j_count(zones) {
         let source_board=pcb_linked_board_model(electrical,source,legacy,j_array(),0);
@@ -15,11 +15,14 @@ fn pcc_board_classed(source,spacing,electrical,legacy) {
     if j_kind(source)!=4 {cg_fail("Invalid PCAD board");return pc_error();}
     let out=j_parse("{\"units\":\"mm\",\"nets\":[\"copper\"]}");
     let outline=j_object();
+    if j_get(source,"copperLayerCount") {cg_j_int(outline,"layers",j_integer(source,"copperLayerCount"));}else {pcc_copy(source,"layers",outline);}pcc_copy(source,"layer_depths",outline);
+    pcc_copy(source,"stackup",outline);pcc_copy(source,"zone_grid",outline);
+    pcc_copy(source,"rules",outline);pcc_copy(source,"keepouts",outline);
     pcc_copy(source,"size",outline);
     pcc_copy(source,"outline",outline);
     pcc_copy(source,"thickness",outline);
     pcc_copy(source,"clearance",outline);
-    let holes=pc_list(source,"holes",4);
+    let holes=pc_list(source,"holes",pc_hole_limit());
     let mounts=cg_json_array();
     let hole=load64(holes+16);
     while hole && !cg_error {
@@ -33,14 +36,24 @@ fn pcc_board_classed(source,spacing,electrical,legacy) {
     j_add(out,"board",outline);
 
     let components=cg_json_array();
-    let placements=pc_list(source,"placements",6);
+    let placements=pc_list(source,"placements",pc_part_limit());
     let placement=load64(placements+16);
     let i=0;
     while placement && !cg_error {
         let part=j_object();cg_j_text(part,"value","");
         let pins=j_object();j_add(part,"pins",pins);
-        let count=pc_pad_count(pc_footprint(j_string(placement,"footprint")));let pad=1;
-        while pad<=count {cg_j_text(pins,m_int(pad),"copper");pad=pad+1;}
+        let component=0;
+        if j_get(electrical,"components") {component=pnr_find(j_get(electrical,"components"),j_string(placement,"component_id"));}
+        if j_get(placement,"landPattern") {pcc_copy(placement,"landPattern",part);}
+        else {pcc_copy(component,"landPattern",part);}
+        let geometry=pc_placement_geometry(component,placement);if cg_error {return pc_error();}
+        let count=pc_pad_count(geometry);let pad=1;
+        while pad<=count {
+            let land=cg_at(j_integer(geometry,"pad_table"),pad-1);
+            if land && !m_len(load64(land+56)) {j_add(pins,m_int(pad),j_new(0,0));}
+            else {cg_j_text(pins,m_int(pad),"copper");}
+            pad=pad+1;
+        }
         cg_j_text(part,"ref",m_cat("P",m_int(i)));
         pcc_copy(placement,"footprint",part);
         pcc_copy(placement,"at",part);
@@ -53,7 +66,7 @@ fn pcc_board_classed(source,spacing,electrical,legacy) {
     j_add(out,"components",components);
 
     let tracks=cg_json_array();
-    let track=load64(pc_list(source,"tracks",32)+16);
+    let track=load64(pc_list(source,"tracks",pc_shape_limit())+16);
     while track && !cg_error {
         let item=j_parse("{\"net\":\"copper\"}");
         pcc_copy(track,"layer",item);
@@ -66,12 +79,12 @@ fn pcc_board_classed(source,spacing,electrical,legacy) {
     j_add(out,"tracks",tracks);
 
     let vias=cg_json_array();
-    let via=load64(pc_list(source,"vias",4)+16);
+    let via=load64(pc_list(source,"vias",pc_hole_limit())+16);
     while via && !cg_error {
         let item=j_parse("{\"net\":\"copper\"}");
         pcc_copy(via,"at",item);
         pcc_copy(via,"diameter",item);
-        pcc_copy(via,"drill",item);
+        pcc_copy(via,"drill",item);pcc_copy(via,"layers",item);pcc_copy(via,"type",item);
         cg_json_push(vias,item);
         via=load64(via+24);
     }
@@ -108,6 +121,7 @@ fn pcc_compiled(board,spacing) {
 }
 
 fn pcc_review_boards(electrical,inspect,rules) {
+    if !rules {rules=electrical;}
     let boards=pc_list(electrical,"boards",8);
     if cg_error {return pc_error();}
     let legacy=j_get(electrical,"pcb");

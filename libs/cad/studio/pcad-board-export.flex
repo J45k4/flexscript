@@ -16,9 +16,9 @@ fn pce_net_use(net,used) {
 }
 
 fn pce_tracks(electrical,board,used,key,fields) {
-    let limit=32;
-    if m_eq(key,"vias") {limit=4;}
-    else if m_eq(key,"zones") {limit=8;}
+    let limit=pc_shape_limit();
+    if m_eq(key,"vias") {limit=pc_hole_limit();}
+    else if m_eq(key,"zones") {limit=pc_zone_limit();}
     return pcb_linked_copper(electrical,board,used,key,fields,limit);
 }
 
@@ -28,8 +28,8 @@ fn pce_board(electrical,board,legacy,placement_refs) {
 
 fn pce_board_model(electrical,board,legacy,placement_refs,strict) {
     cg_begin();
-    if j_kind(j_get(electrical,"nets"))!=3 || cg_j_count(j_get(electrical,"nets"))>128
-        || j_kind(j_get(electrical,"components"))!=3 || cg_j_count(j_get(electrical,"components"))>96 {
+    if j_kind(j_get(electrical,"nets"))!=3 || cg_j_count(j_get(electrical,"nets"))>pc_net_limit()
+        || j_kind(j_get(electrical,"components"))!=3 || cg_j_count(j_get(electrical,"components"))>pc_part_limit() {
         return cg_fail("PCB export exceeded the electrical model limits");
     }
     return pcb_linked_board_model(electrical,board,legacy,placement_refs,strict);

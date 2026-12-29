@@ -2,8 +2,8 @@
 import "sketch.flex";
 
 fn cb_outline(rows,width,height) {
-    if j_kind(rows)!=3 || cg_j_count(rows)<3 || cg_j_count(rows)>24 {
-        return cg_fail("A PCB outline needs 3–24 vertices");
+    if j_kind(rows)!=3 || cg_j_count(rows)<3 || cg_j_count(rows)>512 {
+        return cg_fail("A PCB outline needs 3–512 vertices");
     }
     let ring=cg_array();let row=load64(rows+16);
     let left=width;let right=0;let bottom=height;let top=0;

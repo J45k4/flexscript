@@ -103,7 +103,7 @@ fn pmb_board(context,scope,part,occurrence,standalone) {
     if !m_len(board_id) {return 1;}
     let document=load64(context);let board=pcm_board(document,board_id);let electrical=j_get(document,"electrical");
     let placements=j_get(board,"placements");if !placements {return 1;}
-    if j_kind(placements)!=3 || cg_j_count(placements)>6 {return cg_fail("A linked board needs bounded component placements");}
+    if j_kind(placements)!=3 || cg_j_count(placements)>pc_part_limit() {return cg_fail("A linked board needs bounded component placements");}
     let row=load64(placements+16);
     while row && !cg_error {
         let component=pcm_find(j_get(electrical,"components"),j_string(row,"component_id"));

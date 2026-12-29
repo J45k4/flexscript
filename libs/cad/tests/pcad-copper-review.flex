@@ -32,7 +32,7 @@ fn main() {
     rules=pcad_board_rules(document,0);
     m_assert(m_eq(j_string(rules,"status"),"checks_passed"),"The poured zone restores physical connectivity");
     let fill=pcc_zone_view(document,0,"supply-fill");
-    m_assert(m_eq(j_string(fill,"format"),"pcad-zone-fill-1") && j_integer(fill,"cells")==432
+    m_assert(m_eq(j_string(fill,"format"),"pcad-zone-fill-1") && j_integer(fill,"cells")==440 && j_integer(fill,"grid_um")==500
         && j_integer(fill,"islands")==1 && m_len(j_string(fill,"runs"))>0,"Zone preview reports the actual filled island");
     m_assert(m_eq(j_string(pcc_zone_view(document,1,"supply-fill"),"error"),"Copper zone is missing from this board"),
         "A zone belongs only to the requested board");

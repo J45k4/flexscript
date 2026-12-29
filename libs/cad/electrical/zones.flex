@@ -1,12 +1,15 @@
-// Deterministic single-face copper fill on a 0.5 mm cell lattice.
+// Deterministic single-face copper fill on the selected cell lattice.
 // Rectangular cell coverage is conservative against continuous obstacles.
 import "zone-thermal.flex";
+import "regions.flex";
+import "zone-obstacles.flex";
+import "zone-islands.flex";
 
-fn pcz_first(center) {
-    return pc_max(center+249,0)/500;
+fn pcz_first(grid,center) {
+    return pc_max(center+grid/2-1,0)/grid;
 }
-fn pcz_paint(row,count,left,right,value) {
-    let i=pc_min(pcz_first(left),count);let end=pc_min(pcz_first(right),count);
+fn pcz_paint(grid,row,count,left,right,value) {
+    let i=pc_min(pcz_first(grid,left),count);let end=pc_min(pcz_first(grid,right),count);
     let word=value*0x0101010101010101;
     while i+8<=end {store64(row+i,word);i=i+8;}
     while i<end {store8(row+i,value);i=i+1;}
@@ -16,17 +19,17 @@ fn pcz_x_at(ax,ay,bx,by,y) {
     if ay==by {return ax;}
     return ax+(bx-ax)*(y-ay)/(by-ay);
 }
-fn pcz_clip(row,count,y,ax,ay,bx,by,margin) {
+fn pcz_clip(grid,row,count,y,ax,ay,bx,by,margin) {
     let low=pc_max(pc_min(ay,by),y-margin);
     let high=pc_min(pc_max(ay,by),y+margin);
     if low>high {return 0;}
     let x0=pcz_x_at(ax,ay,bx,by,low);
     let x1=bx;
     if ay!=by {x1=pcz_x_at(ax,ay,bx,by,high);}
-    pcz_paint(row,count,pc_min(x0,x1)-margin,pc_max(x0,x1)+margin+1,0);
+    pcz_paint(grid,row,count,pc_min(x0,x1)-margin,pc_max(x0,x1)+margin+1,0);
     return 0;
 }
-fn pcz_ring_cells(row,count,y,ring,margin,points) {
+fn pcz_ring_cells(grid,row,count,y,ring,margin,points) {
     let n=cg_count(ring);let hits=0;let i=0;
     while i<n {
         let a=cg_at(ring,i);let b=cg_at(ring,(i+1)%n);
@@ -42,53 +45,35 @@ fn pcz_ring_cells(row,count,y,ring,margin,points) {
     }
     i=0;
     while i+1<hits {
-        pcz_paint(row,count,load64(points+i*8),load64(points+(i+1)*8),1);i=i+2;
+        pcz_paint(grid,row,count,load64(points+i*8),load64(points+(i+1)*8),1);i=i+2;
     }
     i=0;
     while i<n {
         let a=cg_at(ring,i);let b=cg_at(ring,(i+1)%n);
-        pcz_clip(row,count,y,load64(a)/1000,load64(a+8)/1000,load64(b)/1000,load64(b+8)/1000,margin);
+        pcz_clip(grid,row,count,y,load64(a)/1000,load64(a+8)/1000,load64(b)/1000,load64(b+8)/1000,margin);
         i=i+1;
     }
     return 0;
 }
-fn pcz_block(row,count,y,shape,radius) {
-    return pcz_clip(row,count,y,j_integer(shape,"ax"),j_integer(shape,"ay"),j_integer(shape,"bx"),j_integer(shape,"by"),radius);
-}
-fn pcz_row(row,usable,count,y,board,zone,points) {
+fn pcz_row(grid,row,usable,count,y,board,zone,points) {
     let margin=pc_max(j_integer(board,"clearance"),j_integer(zone,"rule_clearance"));
-    pcz_paint(row,count,0,count*500,0);
-    pcz_ring_cells(row,count,y,j_integer(zone,"ring"),251,points);
-    let perimeter=j_integer(board,"outline_ring");
+    pcz_paint(grid,row,count,0,count*grid,0);
+    pcz_ring_cells(grid,row,count,y,j_integer(zone,"ring"),grid/2+1,points);
+    let perimeter=j_integer(board,"outline_ring");let edge_gap=pc_max(margin,j_integer(j_get(board,"fab"),"min_edge_clearance"));
     if perimeter {
-        pcz_paint(usable,count,0,count*500,0);
-        pcz_ring_cells(usable,count,y,perimeter,margin+252,points);
+        pcz_paint(grid,usable,count,0,count*grid,0);
+        pcz_ring_cells(grid,usable,count,y,perimeter,edge_gap+grid/2+2,points);
         let i=0;
         while i<count {
             if !load8(usable+i) {store8(row+i,0);}
             i=i+1;
         }
     }else {
-        if y<margin+250 || y>j_integer(board,"height")-margin-250 {
-            pcz_paint(row,count,0,count*500,0);return 0;
+        if y<edge_gap+grid/2 || y>j_integer(board,"height")-edge_gap-grid/2 {
+            pcz_paint(grid,row,count,0,count*grid,0);return 0;
         }
-        pcz_paint(row,count,0,margin+250,0);
-        pcz_paint(row,count,j_integer(board,"width")-margin-250+1,count*500,0);
-    }
-    let shape=load64(j_get(board,"copper")+16);let net=j_string(zone,"net");let layers=j_integer(zone,"layers");
-    while shape {
-        if (j_integer(shape,"layers")&layers) && !m_eq(net,j_string(shape,"net")) {
-            let clearance=pc_max(margin,j_integer(shape,"rule_clearance"));
-            pcz_block(row,count,y,shape,j_integer(shape,"radius")+clearance+252);
-        }
-        shape=load64(shape+24);
-    }
-    shape=load64(j_get(board,"holes")+16);
-    while shape {
-        if m_eq(j_string(shape,"kind"),"mount") {
-            pcz_block(row,count,y,shape,j_integer(shape,"drill")/2+margin+252);
-        }
-        shape=load64(shape+24);
+        pcz_paint(grid,row,count,0,edge_gap+grid/2,0);
+        pcz_paint(grid,row,count,j_integer(board,"width")-edge_gap-grid/2+1,count*grid,0);
     }
     return 0;
 }
@@ -122,6 +107,7 @@ fn pcz_union(rows,start,middle,end) {
 // clearance to a higher-priority fill on another net. Row and column
 // distances are measured between cell boundaries, in integer micrometres.
 fn pcz_blockers(board,zone,filled) {
+    let grid=j_integer(zone,"grid");
     let out=cg_array();let layer=j_integer(zone,"layers");let net=j_string(zone,"net");
     let margin=pc_max(j_integer(board,"clearance"),j_integer(zone,"rule_clearance"));
     let i=0;
@@ -131,13 +117,13 @@ fn pcz_blockers(board,zone,filled) {
             let gap=pc_max(margin,j_integer(other,"rule_clearance"));
             let item=m_take(32);store64(item,j_integer(other,"runs"));
             store64(item+8,j_integer(other,"row_offsets"));store64(item+16,gap);
-            store64(item+24,(gap+499)/500);cg_push(out,item);
+            store64(item+24,(gap+grid-1)/grid);cg_push(out,item);
         }
         i=i+1;
     }
     return out;
 }
-fn pcz_prior_clearance(row,w,y,h,blockers) {
+fn pcz_prior_clearance(grid,row,w,y,h,blockers) {
     let i=0;
     while i<cg_count(blockers) && !cg_error {
         let item=cg_at(blockers,i);let runs=load64(item);let offsets=load64(item+8);
@@ -146,14 +132,14 @@ fn pcz_prior_clearance(row,w,y,h,blockers) {
         while k<=last && !cg_error {
             let index=load64(offsets+k*8);let end=load64(offsets+(k+1)*8);
             if index<end {
-                let dy=pc_max(0,cg_abs(y-k)-1)*500;
+                let dy=pc_max(0,cg_abs(y-k)-1)*grid;
                 let square=gap*gap-dy*dy;let dx=cg_sqrt(square);
                 if dx*dx<square {dx=dx+1;}
-                let clear=(dx+499)/500;
+                let clear=(dx+grid-1)/grid;
                 while index<end && !cg_error {
                     cg_step();
                     let run=cg_at(runs,index);
-                    pcz_paint(row,w,(load64(run+8)-clear)*500,(load64(run+16)+clear)*500,0);
+                    pcz_paint(grid,row,w,(load64(run+8)-clear)*grid,(load64(run+16)+clear)*grid,0);
                     index=index+1;
                 }
             }
@@ -164,44 +150,51 @@ fn pcz_prior_clearance(row,w,y,h,blockers) {
     return 0;
 }
 
-fn pcz_thermal_row(row,w,y,targets) {
+fn pcz_thermal_row(grid,row,w,y,targets) {
     let i=0;
     while i<cg_count(targets) {
         let pad=cg_at(targets,i);
         if y>=load64(pad+32) && y<load64(pad+40) && (y<load64(pad+64) || y>=load64(pad+72)) {
-            pcz_paint(row,w,load64(pad+16)*500,load64(pad+48)*500,0);
-            pcz_paint(row,w,load64(pad+56)*500,load64(pad+24)*500,0);
+            pcz_paint(grid,row,w,load64(pad+16)*grid,load64(pad+48)*grid,0);
+            pcz_paint(grid,row,w,load64(pad+56)*grid,load64(pad+24)*grid,0);
         }
         i=i+1;
     }
     return 0;
 }
 
-fn pcz_runs(board,zone,filled) {
-    let w=j_integer(board,"width")/500;let h=j_integer(board,"height")/500;
-    let row=m_take(w*2);let usable=row+w;let points=m_take(24*8);
+fn pcz_runs(board,zone,filled,cells) {
+    let grid=j_integer(zone,"grid");
+    let w=j_integer(board,"width")/grid;let h=j_integer(board,"height")/grid;
+    let usable=m_take(w);let points=m_take(pc_max(cg_count(j_integer(board,"outline_ring")),cg_count(j_integer(zone,"ring")))*8);
     let blockers=pcz_blockers(board,zone,filled);
     let targets=0;
     if j_integer(zone,"thermal_gap") {
         targets=pct_targets(board,zone);cg_j_int(zone,"thermal_targets",targets);
     }
-    let out=cg_array();let start=0;let y=0;let offsets=m_take((h+1)*8);
+    let y=0;
+    while y<h && !cg_error {
+        cg_step();pcz_row(grid,cells+y*w,usable,w,y*grid+grid/2,board,zone,points);y=y+1;
+    }
+    pcz_obstacles(board,zone,cells,w,h);
+    let out=cg_array();let start=0;y=0;let offsets=m_take((h+1)*8);
     while y<h && !cg_error {
         cg_step();
         let middle=cg_count(out);store64(offsets+y*8,middle);
-        pcz_row(row,usable,w,y*500+250,board,zone,points);
-        pcz_prior_clearance(row,w,y,h,blockers);
-        if targets {pcz_thermal_row(row,w,y,targets);}
+        let row=cells+y*w;
+        pcz_prior_clearance(grid,row,w,y,h,blockers);
+        pc_keepout_row(grid,row,w,y*grid+grid/2,board,j_integer(zone,"layers"));
+        if targets {pcz_thermal_row(grid,row,w,y,targets);}
         let x=0;
         while x<w && !cg_error {
             if load8(row+x) {
                 let left=x;
                 while x+8<=w && load64(row+x)==0x0101010101010101 {x=x+8;}
                 while x<w && load8(row+x) {x=x+1;}
-                if cg_count(out)>=1536 {cg_fail("Copper zone fill exceeds 1536 horizontal runs");return out;}
+                if cg_count(out)>=131072 {cg_fail("Copper zone fill exceeds its run budget");return out;}
                 let run=m_take(40);store64(run,run);
                 store64(run+8,left);store64(run+16,x);store64(run+24,y);store64(run+32,0);
-                cg_push(out,run);
+                cg_push_limit(out,run,131072);
             }else {
                 while x+8<=w && !load64(row+x) {x=x+8;}
                 while x<w && !load8(row+x) {x=x+1;}
@@ -214,30 +207,49 @@ fn pcz_runs(board,zone,filled) {
     return out;
 }
 
+// A contact list is sparse and preserves input order regardless of board size.
+// Each shape visits only the filled rows in its own vertical extent.
+fn pcz_contacts(board,zone,runs) {
+    let grid=j_integer(zone,"grid");
+    let offsets=j_integer(zone,"row_offsets");let h=j_integer(zone,"grid_height");
+    let list=j_get(board,"copper");let shape=load64(list+16);let index=0;
+    let touched=cg_zero_words((cg_j_count(list)+7)/8);cg_j_int(zone,"contact_flags",touched);
+    let net=j_string(zone,"net");let layer=j_integer(zone,"layers");
+    while shape && !cg_error {
+        if (layer&j_integer(shape,"layers")) && m_eq(net,j_string(shape,"net")) {
+            let r=j_integer(shape,"radius");let a=j_integer(shape,"ay");let b=j_integer(shape,"by");
+            let y=pc_max(0,pct_floor_cell(grid,pc_min(a,b)-r));
+            let end=pc_min(h,pct_ceil_cell(grid,pc_max(a,b)+r));
+            while y<end && !cg_error {
+                let k=load64(offsets+y*8);let next=load64(offsets+(y+1)*8);
+                while k<next && !cg_error {
+                    cg_step();
+                    let run=cg_at(runs,k);let island=load64(pcz_find(run)+32);
+                    if load64(island+32)!=index+1 && pc_shape_touches_rect(shape,load64(run+8)*grid,y*grid,load64(run+16)*grid,y*grid+grid) {
+                        cg_push_limit(load64(island+8),index+1,pc_shape_limit());
+                        store64(island+32,index+1);store8(touched+index,1);
+                    }
+                    k=k+1;
+                }
+                y=y+1;
+            }
+        }
+        shape=load64(shape+24);index=index+1;
+    }
+    return !cg_error;
+}
 fn pcz_measure(board,zone,runs) {
     let islands=cg_array();let i=0;
-    let net=j_string(zone,"net");let layers=j_integer(zone,"layers");
     while i<cg_count(runs) && !cg_error {
         let run=cg_at(runs,i);let root=pcz_find(run);let island=load64(root+32);
         if !island {
-            if cg_count(islands)>=24 {cg_fail("Copper zone fill exceeds 24 islands");return islands;}
-            island=m_take(32);store64(island,0);store64(island+8,0);store64(island+16,cg_array());store64(island+24,0);
+            island=cg_zero_words(5);store64(island+8,cg_array());store64(island+16,cg_array());
             store64(root+32,island);cg_push(islands,island);
         }
-        cg_push(load64(island+16),run);
-        let left=load64(run+8)*500;let right=load64(run+16)*500;let bottom=load64(run+24)*500;
-        store64(island,load64(island)+(right-left)/500);
-        let shapes=load64(j_get(board,"copper")+16);let index=0;let links=load64(island+8);
-        while shapes && !cg_error {
-            let mask=1<<index;
-            if !(links&mask) && (j_integer(shapes,"layers")&layers) && m_eq(j_string(shapes,"net"),net) {
-                cg_step();
-                if pc_shape_touches_rect(shapes,left,bottom,right,bottom+500) {links=links|mask;}
-            }
-            index=index+1;shapes=load64(shapes+24);
-        }
-        store64(island+8,links);i=i+1;
+        cg_push_limit(load64(island+16),run,131072);
+        store64(island,load64(island)+load64(run+16)-load64(run+8));i=i+1;
     }
+    if !cg_error {pcz_contacts(board,zone,runs);}
     return islands;
 }
 
@@ -300,6 +312,7 @@ fn pcz_join_zones(a,b,h,parents,links) {
     return 0;
 }
 fn pcz_zone_links(board) {
+    let grid=j_integer(board,"grid");
     // Island indices follow authored order, independent of fill priority.
     let count=0;let zones=j_get(board,"zones");let zone=load64(zones+16);
     while zone {
@@ -309,11 +322,11 @@ fn pcz_zone_links(board) {
         }
         zone=load64(zone+24);
     }
-    if count>48 {return cg_fail("PCB copper fill exceeds 48 total zone islands");}
+    if count>pc_shape_limit() {return cg_fail("Zone island budget exceeded");}
     cg_j_int(board,"zone_island_count",count);
     let parents=m_take(count*8);let i=0;
     while i<count {let p=parents+i*8;store64(p,p);i=i+1;}
-    let links=j_array();let h=j_integer(board,"height")/500;zone=load64(zones+16);
+    let links=j_array();let h=j_integer(board,"height")/grid;zone=load64(zones+16);
     while zone && !cg_error {
         let other=load64(zone+24);
         while other && !cg_error {
@@ -324,15 +337,18 @@ fn pcz_zone_links(board) {
         }
         zone=load64(zone+24);
     }
+    if j_integer(j_get(board,"fab"),"remove_islands") && !cg_error {links=pcz_prune(board,parents,links,count);}
     if cg_j_count(links) {j_add(board,"zone_links",links);}
     return !cg_error;
 }
 
 fn pc_zone_fill(board) {
+    let grid=j_integer(board,"grid");
+    let cells=m_take((j_integer(board,"width")/grid)*(j_integer(board,"height")/grid));
     let order=pcz_priority_order(j_get(board,"zones"));let filled=cg_array();let i=0;
     while i<cg_count(order) && !cg_error {
         let zone=cg_at(order,i);
-        let runs=pcz_runs(board,zone,filled);let islands=pcz_measure(board,zone,runs);
+        let runs=pcz_runs(board,zone,filled,cells);let islands=pcz_measure(board,zone,runs);
         cg_j_int(zone,"islands",islands);cg_push(filled,zone);i=i+1;
     }
     if cg_error {return 0;}
@@ -348,15 +364,13 @@ fn pcz_summary(board) {
         while i<cg_count(all) {
             let island=cg_at(all,i);let row=j_object();let contacts=j_array();let k=0;
             cg_j_int(row,"cells",load64(island));j_add(row,"contacts",contacts);
-            let mask=load64(island+8);
-            while mask {
-                if mask&1 {j_add(contacts,0,j_number(k));}
-                mask=mask>>1;k=k+1;
-            }
+            let indices=load64(island+8);
+            while k<cg_count(indices) {j_add(contacts,0,j_number(cg_at(indices,k)-1));k=k+1;}
             j_add(islands,0,row);i=i+1;
         }
         j_add(result,"islands",islands);
-        let thermals=j_get(zone,"thermals");if thermals {j_add(result,"thermals",thermals);}
+        if j_integer(zone,"removed_islands") {cg_j_int(result,"removed_islands",j_integer(zone,"removed_islands"));}
+        let thermals=j_get(zone,"thermals");if thermals {j_add(result,"thermals",cg_json_copy(thermals));}
         j_add(zones,0,result);
         zone=load64(zone+24);
     }

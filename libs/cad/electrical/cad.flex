@@ -10,9 +10,17 @@ fn pc_cad(board,prefix) {
     // j_add relinks its value. Keep the compiled board's following fields,
     // including the thickness used to place each front-side component.
     let outline=j_get(board,"outline");if outline {j_add(node,"outline",j_parse(j_encode(outline)));}
-    let p=load64(j_get(board,"holes")+16);while p {let hole=j_object();j_add(hole,"position",pc_vector(j_integer(p,"ax"),j_integer(p,"ay"),0));j_add(hole,"radius",pc_mm(j_integer(p,"drill")/2));cg_json_push(holes,hole);p=load64(p+24);}pc_part(parts,board_id,board_id,"PCB substrate with drilled holes","#32775a");
+    let p=load64(j_get(board,"holes")+16);while p {
+        if j_integer(p,"ax")!=j_integer(p,"bx") || j_integer(p,"ay")!=j_integer(p,"by") {
+            cg_fail("This mechanical substrate model cannot represent slotted holes");return pc_error();
+        }
+        if m_eq(j_string(p,"kind"),"via") && !m_eq(j_string(p,"type"),"through") {
+            cg_fail("This mechanical substrate model cannot represent partial-depth drills");return pc_error();
+        }
+        let hole=j_object();j_add(hole,"position",pc_vector(j_integer(p,"ax"),j_integer(p,"ay"),0));j_add(hole,"radius",pc_mm(j_integer(p,"drill")/2));cg_json_push(holes,hole);p=load64(p+24);}pc_part(parts,board_id,board_id,"PCB substrate with drilled holes","#32775a");
     p=load64(j_get(board,"components")+16);
     while p && !cg_error {let ref=j_string(p,"ref");let fp=j_get(p,"geometry");let dims=load64(j_get(fp,"body")+16);let x=j_value(dims);dims=load64(dims+24);let y=j_value(dims);dims=load64(dims+24);let z=j_value(dims);dims=load64(dims+24);let w=j_value(dims);dims=load64(dims+24);let h=j_value(dims);dims=load64(dims+24);let height=j_value(dims);
+        if !height {cg_fail("A component body height is required for a mechanical envelope");return pc_error();}
         let angle=j_integer(p,"rotation");let side=pc_side(p);let offset=pc_footprint_offset(x,y,angle,side);let id=m_cat(prefix,m_cat("-",ref));let name=j_string(p,"footprint");node=pc_node(nodes,id,"box");j_add(node,"size",pc_vector(w,h,height));let color="#b79469";
         if m_eq(name,"LED_D5_P2_54") {cg_j_text(node,"type","cylinder");j_add(node,"radius",pc_mm(2500));j_add(node,"height",pc_mm(height));offset=pc_footprint_offset(1270,0,angle,side);color="#c54d44";}
         if m_eq(name,"HEADER_1X02_P2_54") || m_eq(name,"HEADER_1X03_P2_54") || m_eq(name,"HEADER_2X02_P2_54") {color="#333d45";}

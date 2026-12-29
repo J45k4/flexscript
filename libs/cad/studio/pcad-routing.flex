@@ -78,7 +78,7 @@ fn pcr_board_point(document,linked_boards,assembly,end,anchor,attachment) {
     let terminal=pcm_find(j_get(component,"terminals"),terminal_id);
     if !terminal {cg_fail("Route contact no longer exists");return 0;}
     let placements=j_get(board,"placements");
-    if j_kind(placements)!=3 || cg_j_count(placements)>6 {cg_fail("Invalid route board placements");return 0;}
+    if j_kind(placements)!=3 || cg_j_count(placements)>pc_part_limit() {cg_fail("Invalid route board placements");return 0;}
     let placement=load64(placements+16);
     let selected=0;
     while placement {
@@ -89,7 +89,7 @@ fn pcr_board_point(document,linked_boards,assembly,end,anchor,attachment) {
         placement=load64(placement+24);
     }
     if !selected {cg_fail("The selected PCB does not own this route contact");return 0;}
-    let footprint=pc_package_footprint(j_string(selected,"footprint"));
+    let footprint=pc_placement_geometry(component,selected);
     if cg_error {return 0;}
     let contacts=pce_contact_pads(component,selected,pc_pad_count(footprint),!j_get(e,"boards"));
     if cg_error {return 0;}

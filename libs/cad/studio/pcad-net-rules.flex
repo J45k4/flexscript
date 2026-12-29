@@ -9,10 +9,10 @@ fn pcc_copy(source,key,out) {
 
 fn pnr_classes(electrical) {
     let index=j_object();let names=j_object();
-    let row=load64(pc_list(electrical,"net_classes",16)+16);
+    let row=load64(pc_list(electrical,"net_classes",1024)+16);
     while row && !cg_error {
         let id=j_string(row,"id");let name=j_string(row,"name");
-        if !pc_fields(row,"[\"id\",\"name\",\"minimum_width\",\"clearance\"]")
+        if !pc_fields(row,pc_rule_schema(1))
             || !cg_id(id) || j_get(index,id) || j_kind(j_get(row,"name"))!=2 || !m_len(name) || !pc_text(name)
             || j_get(names,name) {
             return cg_fail("PCB net classes need distinct IDs and names up to 64 bytes");
@@ -24,7 +24,7 @@ fn pnr_classes(electrical) {
 }
 fn pnr_validate(nets,classes) {
     if !nets {return !cg_error;}
-    if j_kind(nets)!=3 || cg_j_count(nets)>128 {return cg_fail("Invalid PCB net list");}
+    if j_kind(nets)!=3 || cg_j_count(nets)>pc_net_limit() {return cg_fail("Invalid PCB net list");}
     let row=load64(nets+16);
     while row && !cg_error {
         let value=j_get(row,"class_id");
@@ -37,6 +37,7 @@ fn pnr_validate(nets,classes) {
 }
 fn pnr_rule(classes,net) {return j_integer(classes,j_string(net,"class_id"));}
 fn pnr_find(rows,id) {
+    if j_kind(rows)!=3 {return 0;}
     let row=load64(rows+16);let found=0;
     while row {
         if m_eq(j_string(row,"id"),id) {
@@ -50,13 +51,14 @@ fn pnr_find(rows,id) {
 fn pnr_assigned_net(electrical,component,pin) {
     if !pin {return cg_fail("The PCB pad needs an existing pin mapping");}
     let selected=0;
+    if j_kind(j_get(electrical,"nets"))!=3 {return cg_fail("The PCB requires a logical net list");}
     let net=load64(j_get(electrical,"nets")+16);
     while net && !cg_error {
         let ends=j_get(net,"endpoints");
-        if j_kind(ends)!=3 || cg_j_count(ends)>6144 {return cg_fail("Invalid board net membership");}
+        if j_kind(ends)!=3 || cg_j_count(ends)>pc_shape_limit() {return cg_fail("Invalid board net membership");}
         let end=load64(ends+16);
         while end && !cg_error {
-            if m_eq(j_string(end,"component_id"),j_string(component,"id")) && m_eq(j_string(end,"pin_id"),j_string(pin,"id")) {
+            if m_eq(j_string(end,"component_id"),j_string(component,"id")) && pc_pin_identity(component,j_string(end,"pin_id"))==pin {
                 if selected {cg_fail("A PCB pin belongs to multiple intended nets");}
                 selected=net;
             }
@@ -69,7 +71,7 @@ fn pnr_assigned_net(electrical,component,pin) {
 
 fn pce_pad_pin(component,placement,index,count,legacy) {
     let pins=j_get(component,"pins");let mapping=j_get(placement,"pad_pins");
-    if j_kind(pins)!=3 || cg_j_count(pins)>64 {return cg_fail("Invalid component pins");}
+    if j_kind(pins)!=3 || cg_j_count(pins)>pc_pin_limit() {return cg_fail("Invalid component pins");}
     if !mapping && legacy && count==2 {
         let pin=load64(pins+16);let selected=0;
         while pin {
@@ -85,9 +87,9 @@ fn pce_pad_pin(component,placement,index,count,legacy) {
     if j_kind(mapping)!=3 || cg_j_count(mapping)!=count {return cg_fail("Map every physical footprint pad");}
     let entry=load64(mapping+16);
     while index {entry=load64(entry+24);index=index-1;}
-    if j_kind(entry)==0 {return 0;}
+    if j_kind(entry)==0 || (j_kind(entry)==2 && !m_len(j_value(entry))) {return 0;}
     if j_kind(entry)!=2 {return cg_fail("A pad mapping needs a pin ID or explicit null");}
-    let pin=pnr_find(pins,j_value(entry));
+    let pin=pc_pin_identity(component,j_value(entry));
     if !pin {return cg_fail("Pad mapping references a missing pin");}
     return pin;
 }
@@ -148,7 +150,7 @@ fn pnr_board(electrical,source,board,legacy) {
     while placement && !cg_error {
         let component=pnr_find(components,j_string(placement,"component_id"));
         if !component {return cg_fail("PCB placement references a missing component");}
-        let count=pc_pad_count(pc_package_footprint(j_string(placement,"footprint")));let i=0;
+        let count=pc_pad_count(pc_placement_geometry(component,placement));let i=0;
         while i<count && !cg_error {
             let pin=pce_pad_pin(component,placement,i,count,legacy);
             let net=0;if pin {net=pnr_assigned_net(electrical,component,pin);}

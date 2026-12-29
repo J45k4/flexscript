@@ -19,8 +19,8 @@ fn pcb_test_has_issue(report,kind) {
 
 fn check_legacy_report(source) {
     let report=pcb_check(source);
-    let expected=j_parse("{\"issues\":[],\"unrouted\":[],\"scope\":\"Two copper layers; circular through-hole pads/vias, straight constant-width tracks, rectangular outline and round holes. No zones, silkscreen, solder-mask, thermal, signal-integrity or electrical-driver ERC checks.\",\"connections_needed\":0,\"status\":\"checks_passed\"}");
-    m_assert(m_eq(j_encode(report),j_encode(expected)),"Preserve the original two-pad board report");
+    let expected=j_parse("{\"issues\":[],\"unrouted\":[],\"scope\":\"2 copper layers. Routing, drills, mask openings and placement. Silkscreen uses text envelopes.\",\"connections_needed\":0,\"status\":\"checks_passed\"}");
+    m_assert(m_eq(j_encode(report),j_encode(expected)),"Two-pad board reports the current layout review scope");
     let netlist=pcb_netlist(source);let nets=pc_first(j_get(netlist,"nets"));
     m_assert(m_eq(j_encode(j_get(nets,"nodes")),"[{\"ref\":\"U1\",\"pin\":\"1\"},{\"ref\":\"J1\",\"pin\":\"1\"}]"),
         "Preserve stable legacy netlist order");
@@ -52,6 +52,9 @@ fn check_through_and_surface_pads(source) {
     m_assert(j_integer(oval,"layers")==2 && j_integer(load64(oval+24),"ay")==7000,"Back-side placement reflects pad 2 before rotation");
     let report=pcb_check(source);
     m_assert(j_integer(report,"connections_needed")==1,"A front track cannot reach an unplated back pad");
+    let groups=j_get(pc_first(j_get(report,"unrouted")),"pad_groups");
+    m_assert(cg_j_count(groups)==2 && cg_j_count(pc_first(groups))==1
+        && cg_j_count(load64(pc_first(groups)+24))==1,"Open net identifies each disconnected pad group");
     cg_j_text(pc_first(j_get(source,"tracks")),"layer","B.Cu");
     m_assert(m_eq(j_string(pcb_check(source),"status"),"checks_passed"),"Switching the actual route to back copper closes the net");
     let connectivity=pcb_copper_links(source);
@@ -65,13 +68,14 @@ fn check_zone_and_edge_clearance(source) {
     j_add(source,"zones",zones);
     let report=pcb_check(source);
     let zone=pc_first(j_get(report,"zones"));let island=pc_first(j_get(zone,"islands"));
-    m_assert(m_eq(j_string(report,"status"),"checks_passed") && j_integer(island,"cells")==432
+    // Two circular keepouts of radius 1.25 mm each remove 32 of 504 cells.
+    m_assert(m_eq(j_string(report,"status"),"checks_passed") && j_integer(island,"cells")==440
         && m_eq(j_encode(j_get(island,"contacts")),"[0,2]"),"Solid zone joins the board through these physical pads");
     let rules=j_parse("[{\"net\":\"VCC\",\"minimum_width\":0.5,\"clearance\":0.5}]");
     j_add(source,"net_rules",rules);
     report=pcb_check(source);
     zone=pc_first(j_get(report,"zones"));island=pc_first(j_get(zone,"islands"));
-    m_assert(m_eq(j_string(report,"status"),"checks_passed") && j_integer(island,"cells")<432,
+    m_assert(m_eq(j_string(report,"status"),"checks_passed") && j_integer(island,"cells")==428,
         "The net class narrows the usable fill without breaking those contacts");
 
     let substrate=j_get(source,"board");

@@ -144,7 +144,7 @@ fn pgt_connector_definitions(e) {
         if !pgt_definition(p) || j_get(by_id,id) {return cg_fail("Connector definitions need unique revision identities");}
         j_add(by_id,id,j_new(8,p));p=load64(p+24);
     }
-    p=pgt_rows(e,"components",96);
+    p=pgt_rows(e,"components",pc_part_limit());
     while p && !cg_error {
         let binding=j_get(p,"connector");
         if binding {
@@ -157,21 +157,21 @@ fn pgt_connector_definitions(e) {
 }
 fn pgt_no_connect(pin) {
     let marker=j_get(pin,"no_connect");
-    return j_kind(marker)==5 && j_value(marker);
+    return (j_kind(marker)==5 && j_value(marker)) || m_eq(j_string(pin,"role"),"no_connect");
 }
 fn pgt_intent(g,e) {
     let nets=load64(g+24);let intent=load64(g+16);
-    let net=pgt_rows(e,"nets",128);
+    let net=pgt_rows(e,"nets",pc_net_limit());
     while net && !cg_error {
         let id=j_string(net,"id");
         if !pgt_id(id) || j_get(nets,id) {return cg_fail("Intended nets need unique stable IDs");}
         cg_j_text(nets,id,pgt_label(net,"name",id));
-        let end=pgt_rows(net,"endpoints",6144);
+        let end=pgt_rows(net,"endpoints",pc_shape_limit());
         while end && !cg_error {
             let component=j_string(end,"component_id");let pin=j_string(end,"pin_id");
-            let key=pgt_pair(component,pin);
             let row=pcm_find(j_get(e,"components"),component);
-            let exists=pcm_find(j_get(row,"pins"),pin);
+            let exists=pc_pin_identity(row,pin);
+            let key=pgt_pair(component,j_string(exists,"id"));
             if !exists || pgt_no_connect(exists) || j_get(intent,key) {
                 return cg_fail("Intended nets refer to missing, no-connect or multiply assigned pins");
             }
@@ -183,13 +183,13 @@ fn pgt_intent(g,e) {
 }
 fn pgt_contacts(g,e) {
     let components=j_object();
-    let row=pgt_rows(e,"components",96);
+    let row=pgt_rows(e,"components",pc_part_limit());
     while row && !cg_error {
         let id=j_string(row,"id");
         if !pgt_id(id) || j_get(components,id) {return cg_fail("Components need unique stable IDs");}
         cg_j_int(components,id,1);
         let pins=j_get(row,"pins");
-        if j_kind(pins)!=3 || cg_j_count(pins)>64 {return cg_fail("Invalid component pins");}
+        if j_kind(pins)!=3 || cg_j_count(pins)>pc_pin_limit() {return cg_fail("Invalid component pins");}
         let terminal=pgt_rows(row,"terminals",64);
         while terminal && !cg_error {
             let t=j_string(terminal,"id");let pin=j_string(terminal,"pin_id");
@@ -216,7 +216,7 @@ fn pgt_harness(g,harness) {
     while wire && !cg_error {
         let id=j_string(wire,"id");let net=j_string(wire,"net_id");
         let ends=j_get(wire,"ends");
-        if !pgt_id(id) || (m_len(net) && !j_get(load64(g+24),net))
+        if !pgt_id(id) || (j_get(wire,"net_id") && j_kind(j_get(wire,"net_id"))!=2) || (m_len(net) && !j_get(load64(g+24),net))
             || j_kind(ends)!=3 || cg_j_count(ends)!=2 {return cg_fail("A wire needs a stable ID, valid net and two endpoints");}
         let a=load64(ends+16);
         let left=pgt_find(g,pgt_end(a));let right=pgt_find(g,pgt_end(load64(a+24)));
@@ -269,13 +269,13 @@ fn pgt_xy(value) {
     return m_cat("(",m_cat(pgt_millimetres(x),m_cat(", ",m_cat(pgt_millimetres(load64(x+24)),")"))));
 }
 fn pgt_pads(g,e,board,prefix,legacy,shapes,title,board_id,placed) {
-    let placement=pgt_rows(board,"placements",6);
+    let placement=pgt_rows(board,"placements",pc_part_limit());
     while placement && !cg_error {
         let id=j_string(placement,"component_id");
         let component=pcm_find(j_get(e,"components"),id);
         if !component || j_get(placed,id) {return cg_fail("A footprint needs a unique source component");}
         cg_j_int(placed,id,1);
-        let count=pc_pad_count(pc_footprint(j_string(placement,"footprint")));
+        let count=pc_pad_count(pc_placement_geometry(component,placement));
         let contacts=pce_contact_pads(component,placement,count,legacy);let index=0;
         while index<count && !cg_error {
             let pin=pce_pad_pin(component,placement,index,count,legacy);
@@ -308,7 +308,7 @@ fn pgt_pads(g,e,board,prefix,legacy,shapes,title,board_id,placed) {
     return !cg_error;
 }
 fn pgt_copper_shapes(g,board,prefix,kind,shapes) {
-    let limit=32;let key="tracks";if m_eq(kind,"v:") {key="vias";limit=4;}
+    let limit=pc_shape_limit();let key="tracks";if m_eq(kind,"v:") {key="vias";limit=pc_hole_limit();}
     let row=pgt_rows(board,key,limit);
     while row && !cg_error {
         let id=j_string(row,"id");let net=j_string(row,"net_id");
@@ -325,28 +325,29 @@ fn pgt_zones(g,board,geometry,shapes,prefix,board_id,title) {
     if cg_j_count(j_get(board,"zones"))!=cg_j_count(j_get(geometry,"zones")) {
         return cg_fail("Copper zone count does not match the authored board");
     }
-    let zone=pgt_rows(geometry,"zones",8);let nodes=cg_array();
+    let zone=pgt_rows(geometry,"zones",pc_zone_limit());let nodes=cg_array();
     while zone && !cg_error {
         let id=j_string(zone,"id");let record=pnr_find(j_get(board,"zones"),id);
         let net=j_string(record,"net_id");let layer=j_string(record,"layer");
         if !pgt_id(id) || !j_get(load64(g+24),net) || !m_eq(layer,j_string(zone,"layer")) {
             return cg_fail("Copper zone does not match its authored identity");
         }
-        let thermals=pgt_rows(zone,"thermals",24);let thermal_mask=0;
+        let thermals=pgt_rows(zone,"thermals",pc_shape_limit());let thermal_mask=cg_zero_words((cg_count(shapes)+7)/8);
         while thermals && !cg_error {
             let index=j_integer(thermals,"pad_index");
-            if index<0 || index>=24 || index>=cg_count(shapes) {return cg_fail("Invalid thermal pad index");}
-            thermal_mask=thermal_mask|(1<<index);thermals=load64(thermals+24);
+            if index<0 || index>=cg_count(shapes) {return cg_fail("Invalid thermal pad index");}
+            store8(thermal_mask+index,1);thermals=load64(thermals+24);
         }
-        let island=pgt_rows(zone,"islands",24);let i=1;
+        let island=pgt_rows(zone,"islands",pc_shape_limit());let i=1;
         while island && !cg_error {
             let key=m_cat(prefix,m_cat("z:",m_cat(id,m_cat(":",m_int(i)))));
             let name=m_cat("Zone ",m_cat(id,m_cat(" ",m_cat(layer,m_cat(" island ",m_int(i))))));
             let node=pgt_node(g,key,name,net,0);cg_push(nodes,node);
-            let index=pgt_rows(island,"contacts",48);
+            let index=pgt_rows(island,"contacts",pc_shape_limit());
             while index && !cg_error {
                 let edge="Zone copper";let pad=j_value(index);
-                if thermal_mask&(1<<pad) {edge="Thermal pad contact";}
+                if j_kind(index)!=1 || pad<0 || pad>=cg_count(shapes) {return cg_fail("Invalid zone contact index");}
+                if load8(thermal_mask+pad) {edge="Thermal pad contact";}
                 pgt_link(cg_at(shapes,pad),node,edge,board_id,title);
                 index=load64(index+24);
             }
@@ -354,7 +355,7 @@ fn pgt_zones(g,board,geometry,shapes,prefix,board_id,title) {
         }
         zone=load64(zone+24);
     }
-    let pair=pgt_rows(geometry,"zone_links",47);
+    let pair=pgt_rows(geometry,"zone_links",pc_shape_limit());
     while pair && !cg_error {
         let a=load64(pair+16);let b=load64(a+24);
         let first=cg_at(nodes,j_value(a));let second=cg_at(nodes,j_value(b));
@@ -368,7 +369,7 @@ fn pgt_board(g,e,board,geometry,legacy,id,title,placed) {
         || !pgt_copper_shapes(g,board,prefix,"t:",shapes)
         || !pgt_copper_shapes(g,board,prefix,"v:",shapes) {return 0;}
     if cg_count(shapes)!=j_integer(geometry,"count") {return cg_fail("Copper geometry does not match the authored board");}
-    let pair=pgt_rows(geometry,"links",47);
+    let pair=pgt_rows(geometry,"links",pc_shape_limit());
     while pair && !cg_error {
         let a=load64(pair+16);
         let from=cg_at(shapes,j_value(a));let to=cg_at(shapes,j_value(load64(a+24)));

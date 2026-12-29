@@ -28,7 +28,7 @@ fn pcad_copper_review(document,inspect) {
 }
 
 // One selected zone per bounded viewport response. The bytes are triples
-// [first column, exclusive last column, row] on the 0.5 mm lattice.
+// [first column, exclusive last column, row] in multiples of grid_um.
 fn pcc_zone_view(document,index,id) {
     cg_begin();
     let resolved=pcad_resolve(document);
@@ -55,28 +55,32 @@ fn pcc_zone_view(document,index,id) {
     if !zone || cg_error {return pc_error();}
     if !pc_zone_fill(compiled) {return pc_error();}
     let runs=j_integer(zone,"runs");
-    let encoded=m_take(cg_count(runs)*4+1);
+    let wide=j_integer(zone,"grid_width")>255 || j_integer(zone,"grid_height")>255;
+    let stride=4;if wide {stride=8;}
+    let encoded=m_take(cg_count(runs)*stride+1);
     let alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let i=0;let cells=0;
     while i<cg_count(runs) && !cg_error {
         let run=cg_at(runs,i);
         let x0=load64(run+8);let x1=load64(run+16);let y=load64(run+24);
         let bits=(x0<<16)|(x1<<8)|y;
+        if wide {bits=(x0<<32)|(x1<<16)|y;}
         let j=0;
-        while j<4 {
-            store8(encoded+i*4+j,load8(alphabet+((bits>>(18-j*6))&63)));
+        while j<stride {
+            store8(encoded+i*stride+j,load8(alphabet+((bits>>((stride-1-j)*6))&63)));
             j=j+1;
         }
         cells=cells+x1-x0;i=i+1;
     }
-    store8(encoded+i*4,0);
+    store8(encoded+i*stride,0);
     let islands=j_integer(zone,"islands");
     if cg_error {return pc_error();}
     let out=j_object();
-    cg_j_text(out,"format","pcad-zone-fill-1");
+    if wide {cg_j_text(out,"format","pcad-zone-fill-2");}else {cg_j_text(out,"format","pcad-zone-fill-1");}
     cg_j_text(out,"id",id);
     cg_j_text(out,"layer",j_string(zone,"layer"));
     cg_j_text(out,"runs",encoded);
+    cg_j_int(out,"grid_um",j_integer(compiled,"grid"));
     cg_j_int(out,"cells",cells);
     cg_j_int(out,"islands",cg_count(islands));
     let thermals=j_get(zone,"thermals");
@@ -88,13 +92,7 @@ fn pcad_board_rule_report(projection,index) {
     let board=pc_compile(projection);
     let report=0;
     if cg_error {report=pc_error();}
-    else {
-        report=pc_check(board);
-        if !cg_error && !j_get(report,"zones") && pc_legacy_report_scope(board) {
-            // Standalone PCAD described the full checker even on a simple board.
-            cg_j_text(report,"scope","Two copper layers; through-hole and oval surface pads, through vias, straight tracks, rectangular outline and round holes. No zones, silkscreen, solder-mask, thermal, signal-integrity or electrical-driver ERC checks.");
-        }
-    }
+    else {report=pc_check(board);}
     cg_j_text(report,"format","pcad-board-checks-1");
     cg_j_int(report,"board_index",index);
     return report;

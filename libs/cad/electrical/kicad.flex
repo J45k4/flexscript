@@ -3,6 +3,8 @@
 // Source/CAD Y points up; exported KiCad Y is negated for the same physical board.
 import "check.flex";
 import "zone-contours.flex";
+import "kicad-setup.flex";
+import "kicad-rules.flex";
 fn pc_number(um) {return j_encode(pc_mm(um));}
 fn pc_kxy(buffer,x,y) {m_text(buffer,pc_number(x));m_text(buffer," ");m_text(buffer,pc_number(-y));return 0;}
 fn pc_quoted(text) {return j_encode(j_text(text));}
@@ -30,9 +32,9 @@ fn pc_kbody(b,part,prefix) {
         pc_kxy(b,load64(center)+2500,load64(center+8));
         m_text(b,m_cat(") (stroke (width 0.1) (type default)) (fill none) (layer ",m_cat(pc_quoted(layer),"))\n")));
     }else {pc_koutline(b,part,layer,x,y,w,h);}
-    let left=pc_min(x,-1000)-250;let right=pc_max(x+w,j_integer(fp,"pitch")+1000)+250;
-    let low=pc_min(y,-1000)-250;let high=pc_max(y+h,1000)+250;
-    pc_koutline(b,part,m_cat(prefix,".CrtYd"),left,low,right-left,high-low);return 0;
+    let court=pc_courtyard_local(part);if !court {return 0;}
+    let left=load64(court);let low=load64(court+8);
+    pc_koutline(b,part,m_cat(prefix,".CrtYd"),left,low,load64(court+16)-left,load64(court+24)-low);return 0;
 }
 fn pc_klabel(b,kind,text,x,y,layer,mirror) {
     m_text(b,m_cat("  (fp_text ",m_cat(kind,m_cat(" ",pc_quoted(text)))));
@@ -46,12 +48,26 @@ fn pc_kpad(b,board,part,pad,prefix) {
     let drill=j_integer(pad,"drill");let width=j_integer(pad,"radius")*2;
     let x=(j_integer(pad,"ax")+j_integer(pad,"bx"))/2-j_integer(part,"x");
     let y=(j_integer(pad,"ay")+j_integer(pad,"by"))/2-j_integer(part,"y");
-    let height=width;let kind=" thru_hole circle (at ";
-    if !drill {height=j_integer(j_get(part,"geometry"),"pad_length");kind=" smd oval (at ";}
-    m_text(b,m_cat("  (pad ",pc_quoted(j_string(pad,"pin"))));m_text(b,kind);pc_kxy(b,x,y);
-    if !drill && j_integer(part,"rotation") {m_text(b,m_cat(" ",m_int(j_integer(part,"rotation"))));}
+    let height=width;let kind="thru_hole";let shape="circle";let number=j_string(pad,"pin");
+    let explicit=j_get(pad,"shape");
+    if !drill {height=j_integer(j_get(part,"geometry"),"pad_length");kind="smd";shape="oval";}
+    if explicit {
+        // The compiled dimensions and centres already include the placement.
+        number=j_string(pad,"pad_number");shape=j_string(pad,"shape");
+        width=j_integer(pad,"width");height=j_integer(pad,"height");
+        if j_integer(pad,"npth") {kind="np_thru_hole";}
+    }
+    m_text(b,m_cat("  (pad ",pc_quoted(number)));m_text(b," ");m_text(b,kind);m_text(b," ");m_text(b,shape);
+    m_text(b," (at ");pc_kxy(b,x,y);
+    if !explicit && !drill && j_integer(part,"rotation") {m_text(b,m_cat(" ",m_int(j_integer(part,"rotation"))));}
     m_text(b,m_cat(") (size ",m_cat(pc_number(width),m_cat(" ",m_cat(pc_number(height),")")))));
-    if drill {m_text(b,m_cat(" (drill ",m_cat(pc_number(drill),") (layers \"*.Cu\" \"*.Mask\")")));}
+    if drill {
+        m_text(b," (drill ");
+        if j_integer(pad,"drill_x")!=j_integer(pad,"drill_y") {
+            m_text(b,"oval ");m_text(b,pc_number(j_integer(pad,"drill_x")));m_text(b," ");m_text(b,pc_number(j_integer(pad,"drill_y")));
+        }else {m_text(b,pc_number(drill));}
+        m_text(b,") (layers \"*.Cu\" \"*.Mask\")");
+    }
     else {
         m_text(b," (layers ");m_text(b,pc_quoted(m_cat(prefix,".Cu")));
         m_text(b,m_cat(" ",pc_quoted(m_cat(prefix,".Paste"))));m_text(b,m_cat(" ",pc_quoted(m_cat(prefix,".Mask"))));m_text(b,")");
@@ -101,7 +117,7 @@ fn pc_kzones(b,board) {
         let gap=j_integer(zone,"thermal_gap");
         m_text(b,"  (connect_pads");if !gap {m_text(b," yes");}
         m_text(b," (clearance ");m_text(b,pc_number(pc_rule_margin(board,zone)));
-        m_text(b,")) (min_thickness 0.5) (filled_areas_thickness no)\n");
+        m_text(b,")) (min_thickness ");m_text(b,pc_number(j_integer(zone,"grid")));m_text(b,") (filled_areas_thickness no)\n");
         if gap {
             m_text(b,"  (fill yes (thermal_gap ");m_text(b,pc_number(gap));
             m_text(b,") (thermal_bridge_width ");m_text(b,pc_number(j_integer(zone,"thermal_width")));m_text(b,"))");
@@ -112,7 +128,7 @@ fn pc_kzones(b,board) {
         while i<cg_count(islands) && !cg_error {
             let contour=pcz_island_polygon(board,cg_at(islands,i));
             total=total+cg_count(contour);
-            if !contour || total>2048 {return cg_fail("PCB zone export exceeds 2048 contour vertices");}
+            if !contour || total>131072 {return cg_fail("PCB zone export exceeds 131072 contour vertices");}
             m_text(b,"  (filled_polygon (layer ");m_text(b,layer);m_text(b,")");
             pc_kzone_points(b,contour,1);m_text(b,")\n");i=i+1;
         }
@@ -120,30 +136,47 @@ fn pc_kzones(b,board) {
     }
     return !cg_error;
 }
-fn pcb_kicad(source) {
+fn pcb_kicad(source) {return pc_kexport(source,0);}
+fn pcb_kicad_project(source) {return pc_kexport(source,1);}
+fn pc_kexport(source,project) {
     let board=pc_compile(source);if cg_error {return pc_error();}let report=pc_check(board);if cg_error {return pc_error();}let b=m_buffer();
+    if cg_j_count(j_get(board,"copper"))>10000 || cg_j_count(j_get(board,"components"))>2000 {m_reserve_file(b,67108864);}
     let parts=j_get(board,"components");let back=0;let front_paste=0;let back_paste=0;
     let comp=load64(parts+16);
     while comp {
         let underside=pc_side(comp)<0;
         if underside {back=1;}
-        if !j_integer(j_get(comp,"geometry"),"drill") {
+        let land=er_first(j_get(comp,"pads"));
+        while land && j_integer(land,"drill") {land=load64(land+24);}
+        if land {
             if underside {back_paste=1;}else {front_paste=1;}
         }
         comp=load64(comp+24);
     }
     m_text(b,"(kicad_pcb (version 20240108) (generator biscuit)\n (general (thickness ");
     m_text(b,pc_number(j_integer(board,"thickness")));
-    m_text(b,")) (paper \"A4\")\n (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)");
+    m_text(b,")) (paper \"A4\")\n (layers (0 \"F.Cu\" signal)");
+    let layer_count=j_integer(board,"layer_count");let layer_id=1;
+    while layer_id<layer_count-1 {
+        m_text(b," (");m_text(b,m_int(layer_id));m_text(b," ");m_text(b,pc_quoted(pc_layer_name(layer_count,layer_id)));
+        m_text(b," signal)");layer_id=layer_id+1;
+    }
+    m_text(b," (31 \"B.Cu\" signal)");
     if back_paste {m_text(b," (34 \"B.Paste\" user)");}
     if front_paste {m_text(b," (35 \"F.Paste\" user)");}
-    m_text(b," (36 \"B.SilkS\" user) (37 \"F.SilkS\" user) (38 \"B.Mask\" user) (39 \"F.Mask\" user) (44 \"Edge.Cuts\" user)");
+    m_text(b," (36 \"B.SilkS\" user) (37 \"F.SilkS\" user) (38 \"B.Mask\" user) (39 \"F.Mask\" user)");
+    let drawings=pc_kdrawings(board);
+    if er_first(drawings) {m_text(b," (40 \"Dwgs.User\" user)");}
+    m_text(b," (44 \"Edge.Cuts\" user)");
     if back {m_text(b," (46 \"B.CrtYd\" user)");}
     m_text(b," (47 \"F.CrtYd\" user)");
     if back {m_text(b," (48 \"B.Fab\" user)");}
-    m_text(b," (49 \"F.Fab\" user))\n (setup (pad_to_mask_clearance 0))\n (net 0 \"\")\n");
+    m_text(b," (49 \"F.Fab\" user))\n");
+    if !pc_ksetup(b,board) {return pc_error();}
+    m_text(b," (net 0 \"\")\n");
     let p=load64(j_get(board,"nets")+16);while p {m_text(b,m_cat(" (net ",m_cat(m_int(j_integer(p,"id")),m_cat(" ",m_cat(pc_quoted(j_string(p,"name")),")\n")))));p=load64(p+24);}
     pc_kboard_outline(b,board);
+    if !pc_ktexts(b,board) || !pc_kkeepouts(b,board,project) {return pc_error();}
     p=load64(parts+16);
     while p {
         let mirror=pc_side(p)<0;let prefix="F";if mirror {prefix="B";}
@@ -164,10 +197,18 @@ fn pcb_kicad(source) {
         m_text(b," )\n");p=load64(p+24);
     }
     p=load64(j_get(board,"copper")+16);while p {let kind=j_string(p,"kind");let net=pc_net(j_get(board,"nets"),j_string(p,"net"));
-        if m_eq(kind,"track") {m_text(b," (segment (start ");pc_kxy(b,j_integer(p,"ax"),j_integer(p,"ay"));m_text(b,") (end ");pc_kxy(b,j_integer(p,"bx"),j_integer(p,"by"));m_text(b,m_cat(") (width ",pc_number(j_integer(p,"radius")*2)));let layer="F.Cu";if j_integer(p,"layers")==2 {layer="B.Cu";}m_text(b,m_cat(") (layer ",m_cat(pc_quoted(layer),m_cat(") (net ",m_cat(m_int(j_integer(net,"id")),"))\n")))));}
-        if m_eq(kind,"via") {m_text(b," (via (at ");pc_kxy(b,j_integer(p,"ax"),j_integer(p,"ay"));m_text(b,m_cat(") (size ",pc_number(j_integer(p,"radius")*2)));m_text(b,m_cat(") (drill ",pc_number(j_integer(p,"drill"))));m_text(b,m_cat(") (layers \"F.Cu\" \"B.Cu\") (net ",m_cat(m_int(j_integer(net,"id")),"))\n")));}p=load64(p+24);
+        if m_eq(kind,"track") {m_text(b," (segment (start ");pc_kxy(b,j_integer(p,"ax"),j_integer(p,"ay"));m_text(b,") (end ");pc_kxy(b,j_integer(p,"bx"),j_integer(p,"by"));m_text(b,m_cat(") (width ",pc_number(j_integer(p,"width"))));let layer=j_string(p,"layer");m_text(b,m_cat(") (layer ",m_cat(pc_quoted(layer),m_cat(") (net ",m_cat(m_int(j_integer(net,"id")),"))\n")))));}
+        if m_eq(kind,"via") {
+            m_text(b," (via");let kind=j_string(p,"type");
+            if m_eq(kind,"micro") {m_text(b," micro");}
+            else if !m_eq(kind,"through") {m_text(b," blind");}
+            m_text(b," (at ");pc_kxy(b,j_integer(p,"ax"),j_integer(p,"ay"));m_text(b,m_cat(") (size ",pc_number(j_integer(p,"radius")*2)));m_text(b,m_cat(") (drill ",pc_number(j_integer(p,"drill"))));m_text(b,") (layers ");m_text(b,pc_quoted(j_string(p,"start_layer")));m_text(b," ");
+            m_text(b,pc_quoted(j_string(p,"end_layer")));m_text(b,m_cat(") (net ",m_cat(m_int(j_integer(net,"id")),"))\n")));}p=load64(p+24);
     }
-    p=load64(j_get(board,"holes")+16);while p {if m_eq(j_string(p,"kind"),"mount") {m_text(b," (footprint \"Mount\" (layer \"F.Cu\") (at ");pc_kxy(b,j_integer(p,"ax"),j_integer(p,"ay"));let d=pc_number(j_integer(p,"drill"));m_text(b,m_cat(") (attr through_hole) (pad \"\" np_thru_hole circle (at 0 0) (size ",m_cat(d,m_cat(" ",m_cat(d,m_cat(") (drill ",m_cat(d,") (layers \"*.Cu\" \"*.Mask\")))\n")))))));}p=load64(p+24);}
+    p=load64(j_get(board,"holes")+16);while p {if m_eq(j_string(p,"kind"),"mount") && !j_integer(p,"footprint_hole") {m_text(b," (footprint \"Mount\" (layer \"F.Cu\") (at ");pc_kxy(b,j_integer(p,"ax"),j_integer(p,"ay"));let d=pc_number(j_integer(p,"drill"));m_text(b,m_cat(") (attr through_hole) (pad \"\" np_thru_hole circle (at 0 0) (size ",m_cat(d,m_cat(" ",m_cat(d,m_cat(") (drill ",m_cat(d,") (layers \"*.Cu\" \"*.Mask\")))\n")))))));}p=load64(p+24);}
     if cg_j_count(j_get(board,"zones")) && !pc_kzones(b,board) {return pc_error();}
-    m_text(b,")\n");let out=j_object();cg_j_text(out,"filename","board.kicad_pcb");cg_j_text(out,"text",m_data(b));j_add(out,"checks",report);cg_j_text(out,"notice","Editable board, not manufacturing approval. Run KiCad DRC and review footprints before generating fabrication files.");return out;
+    m_text(b,")\n");let out=j_object();cg_j_text(out,"filename","board.kicad_pcb");cg_j_text(out,"text",m_data(b));j_add(out,"checks",report);if er_first(drawings) {j_add(out,"reference_exemptions_on_drawings_layer",drawings);}
+    if project && !pc_kbundle(board,out) {return pc_error();}
+    cg_j_text(out,"notice","Run DRC with your project rules and review the embedded footprints. Flexscript electrical limits and reference exemptions stay in the design source.");
+    return out;
 }
