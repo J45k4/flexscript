@@ -99,6 +99,13 @@ fn pf_primary() {
         }else if token==40 && pf_name(name,size,"old") && pf_phase {
             if pf_phase!=2 || pf_old_depth {fail("old is allowed only once in a postcondition expression");}
             next();pf_old_depth=1;node=pf_node(6,pf_expression(1),0,0,site);pf_old_depth=0;expect(41);
+        }else if token==40 && pf_name(name,size,"native_callback") {
+            // This operand is a function name, not a local expression.
+            // The native syntax pass resolves it and checks the ABI. Keep
+            // the intrinsic opaque so a proof reaching it stays unproved.
+            if pf_phase {fail("native_callback is not a proof expression");}
+            next();if token!=256 {fail("native_callback expects a function name");}
+            next();expect(41);node=pf_node(7,name,size,0,site);
         }else if token==40 {
             let call_kind=7;if pf_phase {call_kind=24;if pf_phase==1 || pf_phase==2 {call_kind=26;}}
             next();let head=0;let tail=0;let count=0;

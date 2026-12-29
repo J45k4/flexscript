@@ -1,6 +1,13 @@
 import "lib/proof-harness.flex";
 fn suite(compiler) {
     t_init(compiler);
+    // Importing helpers such as the native SHA-256 module must not turn
+    // the callback operand of unrelated handlers into a free variable.
+    let cb="fn target(a,b,c,d,e,f){return a;}pure;fn identity(x){return x;}";
+    t_native(h_cat(cb,"fn main(){return !native_callback(target);}"),0,"");
+    ps_verify(h_cat(cb,"fn address(){return native_callback(target);}"),0,"Verified roots: 1/1");
+    ps_verify(h_cat(cb,"verify;fn address(){return native_callback(target);}"),1,"external or unsupported executable call");
+    ps_bad(h_cat(cb,"spec fn bad(){return native_callback(target);}"),"native_callback is not a proof expression");
     ps_verify("spec fn twice(x){return x+x;}ensures result==twice(x);fn double(x){return x*2;}",0,"Verified roots: 2/2");
     ps_verify("ensures result==twice(x);fn double(x){return x*2;}spec fn twice(x){return x+x;}",0,"Verified roots: 2/2");
     ps_verify("spec fn bump(x){x=x+1;let y=x+1;return y;}ensures result==x+2;fn ordinary(x){ghost let proof_value=bump(x);assert proof_value==x+2;return x+2;}",0,"Verified roots: 2/2");
