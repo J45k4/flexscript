@@ -3,10 +3,12 @@ from hashlib import sha256
 import hmac
 import os
 from pathlib import Path
+import shlex
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
@@ -207,6 +209,65 @@ class VirtualKey:
                 return out
 
 
+def enroll_assert(binary, alg):
+    for mode, version in (("touch", 1), ("builtin", 2), ("pin", 1), ("pin", 2)):
+        key = VirtualKey(alg, mode, version)
+        out = key.run(binary, "assert", "rk")
+        assert out == key.raw and key.commands == ([4, 6, 6, 1, 4, 6, 6, 2] if mode == "pin" else [1, 2])
+    for fault in ("omit", "none", "count", "sig", "hash", "rp", "trailing", "missing-up", "missing-uv",
+                  "credential", "old-counter", "bad-backup", "self-sig", "enrollment-rp", "invalid-pin"):
+        mode = "pin" if fault == "invalid-pin" else "builtin"
+        code = 0 if fault in ("omit", "none") else 10 if fault in ("self-sig", "enrollment-rp", "invalid-pin") else 20
+        key = VirtualKey(alg, mode, fault=fault)
+        out = key.run(binary, "assert", "no", expected=code)
+        assert out == (b"" if code else key.raw)
+        if fault == "invalid-pin":
+            assert key.commands == [4, 6, 6], "unexpected PIN retry"
+    for fault in ("change", "restricted"):
+        key = VirtualKey(alg, "pin", fault=fault)
+        assert not key.run(binary, "assert", "no", expected=10)
+        assert key.commands == [4], "restricted authenticator received a PIN exchange"
+
+
+def approvals(binary, alg):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        artifact = root / "release.bin"
+        artifact.write_bytes(os.urandom(65539))
+        for action in ("login", "release"):
+            rp = "flex:" + action + ":prod"
+            key = VirtualKey(alg, "builtin", rp=rp)
+            path = root / action
+            assert not key.run(binary, "enroll", rp, path)
+            assert path.read_bytes() == key.credential.registration(rp)
+            assert path.stat().st_mode & 0o777 == 0o600 and key.commands == [1, 2]
+            key.run(binary, "enroll", rp, path, expected=40)
+            assert key.commands == [1, 2], "existing identity enrollment reached device"
+            args = ["alice"] if action == "login" else ["version-1", artifact]
+            expected = b"alice" if action == "login" else sha256(artifact.read_bytes()).hexdigest().encode()
+            assert key.run(binary, "approve", rp, path, *args) == expected + b"\n"
+            key.fault = "sig"
+            assert not key.run(binary, "approve", rp, path, *args, expected=42)
+            key.fault = None
+            before = len(key.commands)
+            for other in (rp + ".other", "ssh:git", "flexos:grant"):
+                assert not key.run(binary, "approve", other, path, *args, expected=42)
+            link = root / (action + ".link")
+            link.symlink_to(path)
+            key.run(binary, "approve", rp, link, *args, expected=42)
+            path.chmod(0o644)
+            key.run(binary, "approve", rp, path, *args, expected=42)
+            path.chmod(0o600)
+            path.write_bytes(path.read_bytes()[:-1])
+            key.run(binary, "approve", rp, path, *args, expected=42)
+            assert len(key.commands) == before, "invalid record or RP reached key"
+        # A valid-looking enrollment alone is insufficient. Verify possession.
+        bad = VirtualKey(alg, "builtin", fault="sig", rp="flex:login:demo")
+        keyfile = root / "rejected"
+        bad.run(binary, "enroll", bad.rp, keyfile, expected=40)
+        assert not keyfile.exists()
+
+
 def openssh(binary, alg):
     with temporary_peer() as f:
         key = VirtualKey(alg, "pin", rp="ssh:")
@@ -218,3 +279,177 @@ def openssh(binary, alg):
         with f.server(force="printf signed"):
             out = key.run(binary, "ssh", identity, str(f.port), f.known, f.user)
             assert out == b"signed" and key.commands[-1] == 2
+
+
+def native_git(binary, native, cli, key, root, identity, pub, git, env, tree, obj, body, changed):
+    trusted = root / "trusted.pub"
+    trusted.write_bytes(pub)
+
+    def flex(*args, ok=True):
+        run = subprocess.run([cli, "-C", root, *args], capture_output=True, env={**env, "PATH": ""},
+                             stdin=subprocess.DEVNULL, timeout=10)
+        assert run.returncode == (0 if ok else 128), (args, run)
+        return run.stdout.strip().decode()
+
+    def verify(rev, ok=True, uv=True):
+        return flex("verify-commit", "--key", trusted, *(["--require-uv"] if uv else []), rev, ok=ok)
+
+    def stock(*args, data=None):
+        return subprocess.check_output(git + list(args), env=env, input=data, stderr=subprocess.PIPE).strip().decode()
+
+    assert verify(obj) == obj
+    verify(changed, ok=False)
+    verify(tree, ok=False)
+    start = body.index(b"gpgsig ")
+    end = body.index(b"\n\n") + 1
+    for modified in (body[:start] + body[start:end] + body[start:],
+                     body[:start] + body[end:],
+                     body.replace(b"-----BEGIN SSH", b"-----BEGIN BAD"),
+                     body.replace(b"\n ", b"\n  ", 1)):
+        invalid = stock("hash-object", "-t", "commit", "-w", "--stdin", data=modified)
+        verify(invalid, ok=False)
+    trusted.write_bytes(pub + pub)
+    verify(obj, ok=False)
+    other = VirtualKey(key.credential.alg, "touch", rp="ssh:git")
+    other_path = root / "other"
+    trusted.write_bytes(other.run(binary, "enroll", other.rp, other_path))
+    verify(obj, ok=False)
+    touched = other.run(native, "commit-tree", root, other_path, tree).strip().decode()
+    assert verify(touched, uv=False) == touched
+    verify(touched, ok=False)
+    trusted.write_bytes(pub)
+    stock("config", "user.name", "Test")
+    stock("config", "user.email", "test@example.com")
+    (root / "tracked").write_text("initial\n")
+    stock("add", "tracked")
+    for args in (["-S"], ["-S", "missing"], ["--sign-key=missing"], ["-Smissing"],
+                 ["-S", "missing", "-S", "other"], ["--gpg-sign=unsupported"]):
+        assert not flex("commit", "-m", "never unsigned", *args, ok=False)
+        assert not flex("commit-tree", tree, "-m", "never unsigned", *args, ok=False)
+    assert not (root / ".git" / stock("symbolic-ref", "HEAD")).exists()
+    plumbing = key.run(native, "commit-tree", root, identity, tree).strip().decode()
+    assert verify(plumbing) == plumbing
+    stock("verify-commit", plumbing)
+    message = "native signed\n\ngpgsig in the message stays untouched"
+    created = key.run(native, "commit", root, identity, message).strip().decode()
+    assert stock("rev-parse", "HEAD") == verify("HEAD") == created
+    stock("verify-commit", created)
+    assert stock("log", "-1", "--format=%B") == message
+    (root / "tracked").write_text("staged\n")
+    stock("add", "tracked")
+    key.fault = "sig"
+    assert not key.run(native, "commit", root, identity, "rejected", expected=7)
+    assert stock("rev-parse", "HEAD") == created
+    key.fault = None
+    head_lock = root / ".git/HEAD.lock"
+    branch_lock = root / ".git" / (stock("symbolic-ref", "HEAD") + ".lock")
+    for lock in (head_lock, branch_lock):
+        lock.write_bytes(b"other writer")
+        assert not key.run(native, "commit", root, identity, "locked", expected=7)
+        assert lock.read_bytes() == b"other writer"
+        lock.unlink()
+        assert not head_lock.exists() and not branch_lock.exists()
+        assert stock("rev-parse", "HEAD") == created
+    key.before_get = lambda: stock("update-ref", "HEAD", plumbing, created)
+    assert not key.run(native, "commit", root, identity, "stale", expected=7)
+    key.before_get = None
+    assert stock("rev-parse", "HEAD") == plumbing
+    advanced = key.run(native, "commit", root, identity, "second").strip().decode()
+    assert stock("rev-parse", "HEAD^") == plumbing
+    stock("verify-commit", advanced)
+    stock("gc", "--quiet")
+    assert verify("HEAD") == advanced
+    stock("checkout", "--detach", "-q", advanced)
+    (root / "tracked").write_text("detached\n")
+    stock("add", "tracked")
+    detached = key.run(native, "commit", root, identity, "detached").strip().decode()
+    assert verify("HEAD") == detached and stock("rev-parse", "HEAD^") == advanced
+    assert not head_lock.exists() and not branch_lock.exists()
+
+
+def git_sign(binary, alg, native, cli, flexkey):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        key = VirtualKey(alg, "builtin", rp="ssh:git")
+        identity = root / "git-key"
+        pub = key.run(binary, "enroll", key.rp, identity)
+        assert key.commands == [1, 2] and identity.stat().st_mode & 0o777 == 0o600
+        assert pub == subprocess.check_output([flexkey, "public", identity], env={"PATH": ""})
+        assert pub.split() == subprocess.check_output(["ssh-keygen", "-y", "-f", identity]).split()
+        name = "test@example.com"
+        allowed = root / "allowed"
+        allowed.write_bytes(name.encode() + b' namespaces="git" ' + pub)
+        env = {"HOME": tmp, "GIT_CONFIG_NOSYSTEM": "1", "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+        git = ["git", "-C", tmp, "-c", "user.name=Test", "-c", "user.email=" + name,
+               "-c", "gpg.format=ssh", "-c", "user.signingkey=" + str(identity),
+               "-c", "gpg.ssh.allowedSignersFile=" + str(allowed)]
+        subprocess.run(git + ["init", "-q"], env=env, check=True)
+        tree = subprocess.check_output(git + ["mktree"], input=b"", env=env).decode().strip()
+        # Git invokes the signing program itself. Only this test adapter
+        # receives a socketpair in place of opening a USB device.
+        host, client = socket.socketpair(type=socket.SOCK_SEQPACKET)
+        with host, client:
+            host.settimeout(12)
+            adapter = root / "sign"
+            args = [str(binary), str(client.fileno()), "builtin", "ed" if alg == -8 else "ec", "git", "-"]
+            adapter.write_text("#!/bin/sh\nexec " + shlex.join(args) + ' "$@"\n')
+            adapter.chmod(0o700)
+            cmd = git + ["-c", "gpg.ssh.program=" + str(adapter), "commit-tree", "-S", tree, "-m", "signed"]
+            with subprocess.Popen(cmd, pass_fds=(client.fileno(),), stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
+                client.close()
+                try:
+                    key.serve(host)
+                    out, err = proc.communicate(timeout=10)
+                except BaseException:
+                    proc.kill()
+                    print("git", key.commands, proc.communicate(), file=sys.stderr)
+                    raise
+                assert proc.returncode == 0, (key.commands, err)
+        obj = out.decode().strip()
+        checked = subprocess.run(git + ["verify-commit", obj], capture_output=True, env=env)
+        assert checked.returncode == 0 and name.encode() in checked.stderr, checked
+        body = subprocess.check_output(git + ["cat-file", "commit", obj], env=env)
+        assert b"gpgsig -----BEGIN SSH SIGNATURE-----" in body
+        changed = subprocess.check_output(git + ["hash-object", "-t", "commit", "-w", "--stdin"],
+                                          input=body.replace(b"signed\n", b"edited\n"), env=env)
+        assert subprocess.run(git + ["verify-commit", changed.strip()], capture_output=True, env=env).returncode
+        native_git(binary, native, cli, key, root, identity, pub, git, env, tree, obj, body, changed.strip().decode())
+        # An existing output or another signature namespace must fail closed.
+        msg = root / "message"
+        msg.write_bytes(os.urandom(65539))
+        existing = root / "message.sig"
+        existing.write_bytes(b"keep")
+        key.run(binary, "git", "-", "-Y", "sign", "-n", "git", "-f", identity, msg, expected=41)
+        assert existing.read_bytes() == b"keep"
+        before = len(key.commands)
+        key.run(binary, "git", "-", "-Y", "sign", "-n", "file", "-f", identity, msg, expected=41)
+        assert len(key.commands) == before
+
+
+def main():
+    os.environ["FLEXSCRIPT_LIB"] = str(ROOT / "libs")
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp) / "peer"
+        native = Path(tmp) / "native"
+        cli = Path(tmp) / "flexgit"
+        flexkey = Path(tmp) / "flexkey"
+        for mode in ("direct", "ir"):
+            subprocess.run([sys.argv[1], "--native-pipeline", mode, ROOT / "tests/fido/peer.flex",
+                            "-o", binary], check=True)
+            if os.getenv("INTEROP") == "1":
+                for src, out in (("tests/fido/flexgit.flex", native), ("tools/flexgit.flex", cli),
+                                 ("libs/fido/examples/keygen.flex", flexkey)):
+                    subprocess.run([sys.argv[1], "--native-pipeline", mode, ROOT / src, "-o", out], check=True)
+            for alg in (-7, -8):
+                enroll_assert(binary, alg)
+                approvals(binary, alg)
+                if os.getenv("INTEROP") == "1":
+                    openssh(binary, alg)
+                    git_sign(binary, alg, native, cli, flexkey)
+            extra = ", OpenSSH and Git" if os.getenv("INTEROP") == "1" else ""
+            print(f"Virtual CTAP2, PIN 1/2, UV, touch, ES256, Ed25519 and approvals{extra} passed ({mode})")
+
+
+if __name__ == "__main__":
+    main()

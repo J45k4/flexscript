@@ -33,7 +33,7 @@ Global options: `-C <path>`, `--version`, `--help`.
 
 - **Porcelain**: `init`, `clone`, `status`, `add`, `rm`, `restore`, `commit`,
   `log`, `diff`, `show`, `branch`, `checkout`, `switch`, `reset`, `merge`, `tag`,
-  `config`, `remote`, `ls-remote`, `fetch`, `pull`, `push`.
+  `config`, `remote`, `ls-remote`, `fetch`, `pull`, `push`, `verify-commit`.
 - **Plumbing**: `hash-object`, `cat-file`, `ls-tree`, `ls-files`, `write-tree`,
   `commit-tree`, `rev-parse`, `rev-list`, `merge-base`, `index-pack`,
   `update-ref`, `symbolic-ref`.
@@ -55,6 +55,44 @@ build/flexgit -C project push origin HEAD:main
 See the [SSH guide](ssh.md) for aliases, identities, jump hosts, status
 checks, protocol limits and the disposable interoperability tests.
 
+## Sign and verify a commit with a USB security key
+
+Enroll a separate [FIDO2 identity](../fido/README.md) with the application
+`ssh:git`. Store the handle and its trusted public line outside the working
+tree. The following commands run from the project root.
+
+```sh
+flexscript libs/fido/examples/keygen.flex -o build/flexkey
+build/flexkey list
+build/flexkey create /dev/hidraw3 es256 pin ssh:git alice "$HOME/.ssh/git_sk" &&
+    (set -C && build/flexkey public "$HOME/.ssh/git_sk" >"$HOME/.ssh/git_sk.pub")
+build/flexgit -C /path/to/repo commit -S "$HOME/.ssh/git_sk" -m 'Signed change'
+build/flexgit -C /path/to/repo verify-commit --key "$HOME/.ssh/git_sk.pub" --require-uv HEAD
+```
+
+`commit` and `commit-tree` take `-S FILE` or `--sign-key FILE` explicitly.
+They require exactly one accessible USB key and a plain OpenSSH handle.
+An identity requiring verification prefers built-in UV when available,
+then a configured PIN on the controlling terminal. Signing failure aborts
+publication. After confirmation the client locks HEAD and the target
+branch and rechecks the original revision before publishing. It refuses
+an existing lock or a changed HEAD. Serialize changes to the index and
+merge state during signing. The CLI ignores Git signing programs and
+signing preferences in repository configuration.
+
+Verification prints the commit ID on success. It checks the stored object's
+ID, one folded SSH signature, the pinned public blob, the `git` namespace,
+SHA-512, user presence and optional UV. Supply one trusted OpenSSH public
+line for ES256 or Ed25519 with application `ssh:git`. The signature proves
+possession of that credential. The caller decides which authors it may
+represent. No trust comes from the author email or embedded key.
+
+Library clients can import `git/security-key.flex` and pass their own
+device and identity to `git_commit_staged_sk` or `git_commit_create_sk`.
+`git_verify_commit_sk` accepts a raw pinned SSH blob and UV policy.
+The [FIDO guide](../fido/README.md#stock-git) also covers signing via
+stock Git's SSH interface.
+
 ## Module architecture
 
 | Module | Purpose |
@@ -72,6 +110,7 @@ checks, protocol limits and the disposable interoperability tests.
 | `worktree.flex` | Working tree scanner, `add`, `rm`, `status`, `checkout`/`switch`, `restore`, `reset` |
 | `diff.flex` | Myers O(ND) diff, unified patch, `--stat`, `--name-only`, worktree/index/tree diffs |
 | `merge.flex` | OID hash sets, `rev-list`/log walker, object reachability, `merge-base`, 3-way line & tree merge |
+| `security-key.flex` | Opt-in USB commit signing and pinned SSHSIG verification |
 | `pktline.flex` | Git wire pkt-line framing, capability/symref parsing, sideband-64k demuxing |
 | `ssh*.flex` | Git URL parsing, strict SSH login, exec framing, negotiation and streaming pack transfer |
 | `remote.flex` | Fetch, clone, pull and push over SSH, Smart HTTP(S) and local (`file://`) remotes |

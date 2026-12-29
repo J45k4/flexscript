@@ -18,6 +18,9 @@ low-level adapters in `lib/` remain available and can be imported directly.
 - [`crypto`](crypto/README.md) provides native hashes, key derivation,
   authenticated encryption, signatures, key exchange, and an opt-in TLS 1.3
   client and server. Includes verification contracts and test vectors.
+- [`fido`](fido/README.md) provides native USB FIDO2 enrollment, PIN and
+  biometric verification, WebAuthn, SSH and Git security keys, passwordless
+  application login and release approvals.
 - [`ssh`](ssh/README.md) provides a native SSH-2 client and embedded server,
   the [flexssh CLI](ssh/cli.md), [hybrid exchange](ssh/hybrid.md), OpenSSH
   certificates, multi-factor login, multi-hop routing, persistent sharing,

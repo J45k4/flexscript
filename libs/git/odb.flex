@@ -533,8 +533,17 @@ fn git_commit_read(repo, oid20) {
     return git_commit_parse(g_buf_data(go_read_buf), g_buf_len(go_read_buf));
 }
 
-fn git_commit_create(repo, tree_oid20, parents_vec, author_line, committer_line, msg, out_oid20) {
-    let b = g_buf_new(1024);
+// Prepare exactly the bytes to be stored, including the final LF. Signers
+// consume this same buffer before the optional gpgsig header is inserted.
+fn go_commit_buffer(tree_oid20, parents_vec, author_line, committer_line, msg) {
+    if g_strchr(author_line, 10) || g_strchr(author_line, 13)
+       || g_strchr(committer_line, 10) || g_strchr(committer_line, 13) {
+        return g_set_err("invalid newline in commit identity");
+    }
+    let size = 96 + g_strlen(author_line) + g_strlen(committer_line) + g_strlen(msg);
+    if parents_vec { size = size + 48 * g_vec_len(parents_vec); }
+    let b = g_buf_new(size);
+    if !b { return g_set_err("cannot allocate commit buffer"); }
     g_buf_puts(b, "tree ");
     g_buf_put_hex20(b, tree_oid20);
     g_buf_push(b, 10);
@@ -554,9 +563,19 @@ fn git_commit_create(repo, tree_oid20, parents_vec, author_line, committer_line,
     g_buf_puts(b, "\n\n");
     g_buf_puts(b, msg);
     if g_strlen(msg) == 0 || load8(msg + g_strlen(msg) - 1) != 10 { g_buf_push(b, 10); }
+    return b;
+}
+
+fn go_write_commit(repo, b, out_oid20) {
+    if b <= 0 { return -1; }
     let rc = git_odb_write(repo, 1, g_buf_data(b), g_buf_len(b), out_oid20);
     g_buf_free(b);
     return rc;
+}
+
+fn git_commit_create(repo, tree_oid20, parents_vec, author_line, committer_line, msg, out_oid20) {
+    let b = go_commit_buffer(tree_oid20, parents_vec, author_line, committer_line, msg);
+    return go_write_commit(repo, b, out_oid20);
 }
 
 // ---- Annotated Tag Parser & Peel ----

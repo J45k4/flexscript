@@ -1,206 +1,150 @@
-// WebAuthn with anonymous attestation, user presence and a single origin.
-// The caller owns challenge consumption, credential storage, and the atomic
-// counter update. libfido2 performs signature verification.
+// Native WebAuthn with anonymous attestation. The caller owns trusted
+// origin/RP configuration, challenge consumption, credential storage, and
+// atomic counter updates. No device access is needed on the server.
 import "challenges.flex";
-import "../encoding/base64.flex";
-import "../json/tree.flex";
+import "../fido/verify.flex";
+import "../json/nodes.flex";
 
-global auth_fido = 0;
+// Retained for source compatibility. There is no global library handle.
+fn auth_passkeys_init() {return 1;}
 
-fn auth_fido_fn(name) {
-    let f = ffi_symbol(auth_fido, name);
-    m_assert(f, "Missing libfido2 function");
-    return f;
+fn auth_passkey_equal(a,b) {
+    return a && b && m_len(a)==m_len(b) && crypto_equal(a,b,m_len(a));
+}
+fn auth_passkey_decode(text,limit) {
+    let n=enc_base64url_size(text);
+    if n<1 || n>limit {return 0;}
+    return enc_base64url_decode(text);
 }
 
-fn auth_passkeys_init() {
-    if auth_fido { return 1; }
-    if !auth_crypto_init() { return 0; }
-    auth_fido = ffi_open("libfido2.so.1");
-    if !auth_fido || !ffi_symbol(auth_fido, "fido_cred_set_attobj") || !ffi_symbol(auth_fido, "cbor_load") {
-        auth_fido = 0;
-        return 0;
-    }
-    ffi_call(auth_fido_fn("fido_init"), 0, 0, 0, 0, 0, 0);
-    return 1;
-}
-
-// Returns the original signed client bytes or zero. The optional error
-// word distinguishes invalid credential, encoding, binding and cross-origin.
-fn auth_passkey_client(credential, expected, kind, origin, error) {
-    if error { store64(error, 1); }
-    if !m_len(expected) || !m_len(origin) || (!m_eq(kind, "webauthn.create") && !m_eq(kind, "webauthn.get")) { return 0; }
-    let id = j_string(credential, "id");
-    if !m_eq(j_string(credential, "type"), "public-key") || !m_len(id) || m_len(id) > 1366 || !m_eq(id, j_string(credential, "rawId")) || !enc_base64url_decode(id) {
-        return 0;
-    }
-    if error { store64(error, 2); }
-    let response = j_get(credential, "response");
-    let encoded = j_string(response, "clientDataJSON");
-    let bytes = enc_base64url_decode(encoded);
-    if !bytes || enc_base64url_size(encoded) != m_len(bytes) || !enc_utf8(bytes) { return 0; }
-    let client = j_parse(bytes);
-    let cross = j_get(client, "crossOrigin");
-    let foreign = cross && (j_kind(cross) != 5 || j_value(cross));
-    if !auth_client_ok(m_eq(j_string(client, "type"), kind), auth_secure_equal(j_string(client, "challenge"), expected), m_eq(j_string(client, "origin"), origin), foreign) {
+// Return the exact signed bytes. Optional error word distinguishes invalid
+// credential, encoding, ceremony binding and cross-origin requests.
+fn auth_passkey_client(credential,expected,kind,origin,error) {
+    if error {store64(error,1);}
+    if !m_len(expected) || !m_len(origin) || (!m_eq(kind,"webauthn.create") && !m_eq(kind,"webauthn.get")) {return 0;}
+    let id=j_string(credential,"id");
+    if !m_eq(j_string(credential,"type"),"public-key") || !m_eq(id,j_string(credential,"rawId"))
+        || !auth_passkey_decode(id,1024) {return 0;}
+    if error {store64(error,2);}
+    let encoded=j_string(j_get(credential,"response"),"clientDataJSON");
+    let bytes=auth_passkey_decode(encoded,16384);
+    if !bytes || enc_base64url_size(encoded)!=m_len(bytes) || !enc_utf8(bytes) {return 0;}
+    let client=j_parse(bytes);
+    let cross=j_get(client,"crossOrigin");
+    let foreign=(cross && (j_kind(cross)!=5 || j_value(cross))) || j_get(client,"topOrigin");
+    if !auth_client_ok(m_eq(j_string(client,"type"),kind),auth_passkey_equal(j_string(client,"challenge"),expected),
+                       m_eq(j_string(client,"origin"),origin),foreign) {
         if error {
-            store64(error, 3);
-            if foreign { store64(error, 4); }
+            store64(error,3);
+            if foreign {store64(error,4);}
         }
         return 0;
     }
-    if error { store64(error, 0); }
+    if error {store64(error,0);}
     return bytes;
 }
 
-fn auth_fido_free(name, ptr) {
-    let out = m_take(8);
-    store64(out, ptr);
-    ffi_call(auth_fido_fn(name), out, 0, 0, 0, 0, 0);
-    return 0;
-}
-
-fn auth_rp_matches(raw, domain) {
-    let hash = m_take(32);
-    if ffi_call_i32(auth_sodium_fn("crypto_hash_sha256"), hash, domain, m_len(domain), 0, 0, 0) { return 0; }
-    return !ffi_call_i32(auth_sodium_fn("sodium_memcmp"), raw, hash, 32, 0, 0, 0);
-}
-
-fn auth_key_size(alg) {
-    if alg == -257 { return 259; }
-    if alg == -8 { return 32; }
-    return 64;
-}
-
-fn auth_credential_details(cred, data, n, id, alg, domain) {
-    // Request anonymous attestation. libfido2 parses the
-    // authenticator data and COSE key. Preserve the original COSE bytes.
-    if ffi_call_i32(auth_fido_fn("fido_cred_set_type"), cred, alg, 0, 0, 0, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_cred_set_attobj"), cred, data, n, 0, 0, 0) { return 0; }
-    if !m_eq(ffi_call(auth_fido_fn("fido_cred_fmt"), cred, 0, 0, 0, 0, 0), "none") { return 0; }
-    if ffi_call(auth_fido_fn("fido_cred_pubkey_len"), cred, 0, 0, 0, 0, 0) != auth_key_size(alg) { return 0; }
-    let raw = ffi_call(auth_fido_fn("fido_cred_authdata_raw_ptr"), cred, 0, 0, 0, 0, 0);
-    let size = ffi_call(auth_fido_fn("fido_cred_authdata_raw_len"), cred, 0, 0, 0, 0, 0);
-    let id_size = ffi_call(auth_fido_fn("fido_cred_id_len"), cred, 0, 0, 0, 0, 0);
-    if !raw || size <= 55 + id_size || id_size != enc_base64url_size(id) || !auth_rp_matches(raw, domain) { return 0; }
-    let flags = load8(raw + 32);
-    if !auth_passkey_flags(flags, 1) { return 0; }
-    if !auth_secure_equal(enc_base64url(raw + 55, id_size), id) { return 0; }
-    let cose = raw + 55 + id_size;
-    let left = size - 55 - id_size;
-    let info = m_take(24);
-    let map = ffi_call(auth_fido_fn("cbor_load"), cose, left, info, 0, 0, 0);
-    if !map { return 0; }
-    let used = load64(info + 16);
-    auth_fido_free("cbor_decref", map);
-    if !used || used > left || used > 4096 || (used != left && !(flags & 128)) { return 0; }
-    let row = j_object();
-    j_add(row, "credential_id", j_text(id));
-    j_add(row, "public_key", j_text(enc_base64url(cose, used)));
-    j_add(row, "counter", j_number(ffi_call(auth_fido_fn("fido_cred_sigcount"), cred, 0, 0, 0, 0, 0) & 0xffffffff));
+// Registration accepts fmt "none" and an empty attestation statement.
+// WebAuthn map order may differ between browser implementations.
+fn auth_passkey_enroll_policy(domain,id,encoded,uv) {
+    let credential_id=auth_passkey_decode(id,1024);
+    let p=auth_passkey_decode(encoded,16384);let n=enc_base64url_size(encoded);
+    if !credential_id || !p || !fc_valid(p,n) {return 0;}
+    let end=p+n;
+    let stmt=fc_named(p,end,"attStmt");
+    if !fc_equal(fc_named(p,end,"fmt"),end,"none") || fc_type(stmt,end)!=5 || fc_len(stmt,end)!=0 {return 0;}
+    let field=fc_named(p,end,"authData");
+    let raw=fc_data(field,end,2);if !raw {return 0;}
+    let c=fido_cred_parse(domain,raw,fc_len(field,end),uv);if !c {return 0;}
+    if fido_cred_id_len(c)!=enc_base64url_size(id) || !crypto_equal(credential_id,fido_cred_id(c),fido_cred_id_len(c)) {
+        return fido_cred_free(c);
+    }
+    let row=j_object();
+    j_add(row,"credential_id",j_text(id));
+    j_add(row,"public_key",j_text(enc_base64url(fido_cred_cose(c),fido_cred_cose_len(c))));
+    j_add(row,"counter",j_number(fido_cred_counter(c)));
+    j_add(row,"backup_eligible",j_boolean(fido_cred_flags(c)&8));
+    fido_cred_free(c);
     return row;
 }
+// Legacy split API. Call only after validating the corresponding client data.
+fn auth_passkey_enroll(domain,id,encoded) {return auth_passkey_enroll_policy(domain,id,encoded,0);}
 
-// Call only after validating the matching webauthn.create client data.
-fn auth_passkey_enroll(domain, id, encoded) {
-    if !auth_fido || !m_len(domain) || !m_len(id) || m_len(id) > 1366 { return 0; }
-    let bytes = enc_base64url_decode(encoded);
-    if !bytes || !m_len(encoded) { return 0; }
-    let row = 0;
-    let alg = -7;
-    while !row && alg {
-        let cred = ffi_call(auth_fido_fn("fido_cred_new"), 0, 0, 0, 0, 0, 0);
-        if !cred { return 0; }
-        row = auth_credential_details(cred, bytes, enc_base64url_size(encoded), id, alg, domain);
-        auth_fido_free("fido_cred_free", cred);
-        if alg == -7 { alg = -8; }
-        else if alg == -8 { alg = -257; }
-        else { alg = 0; }
+fn auth_passkey_verify_policy(domain,public_key,expected_handle,previous,client,response,uv) {
+    if !m_len(expected_handle) || !m_len(client) || m_len(client)>16384 {return -1;}
+    let handle=j_get(response,"userHandle");
+    if handle && j_kind(handle)!=0 {
+        if j_kind(handle)!=2 || !auth_passkey_equal(j_value(handle),expected_handle)
+            || !auth_passkey_decode(j_value(handle),64) {return -1;}
     }
-    return row;
+    let data=j_string(response,"authenticatorData");let signature=j_string(response,"signature");
+    let raw=auth_passkey_decode(data,8192);let sig=auth_passkey_decode(signature,256);
+    let cose=auth_passkey_decode(public_key,4096);if !raw || !sig || !cose {return -1;}
+    let pub=m_take(256);let hash=m_take(32);
+    let alg=fido_public_key(cose,enc_base64url_size(public_key),pub);
+    if !alg || !crypto_sha256(client,m_len(client),hash) {return -1;}
+    return fido_verify_assertion(domain,alg,pub,hash,raw,enc_base64url_size(data),
+        sig,enc_base64url_size(signature),uv,previous);
+}
+// Supply the encoded user handle and original verified webauthn.get bytes.
+// Return the new uint32 counter or -1 on failure. Zero is valid.
+fn auth_passkey_verify(domain,public_key,expected_handle,previous,client,response) {
+    return auth_passkey_verify_policy(domain,public_key,expected_handle,previous,client,response,0);
 }
 
-// Decode stored WebAuthn COSE keys through libfido2's attested-credential
-// parser. The synthetic header only wraps a previously registered public key.
-// The assertion itself always uses the authenticator's signed, unmodified bytes.
-fn auth_read_public_key(cred, encoded, alg) {
-    let size = enc_base64url_size(encoded);
-    let cose = enc_base64url_decode(encoded);
-    if !cose || !size || size > 4096 { return 0; }
-    let raw = m_take(56 + size);
-    let i = 0;
-    while i < 56 { store8(raw + i, 0); i = i + 1; }
-    store8(raw + 32, 65);
-    store8(raw + 54, 1);
-    m_copy(raw + 56, cose, size);
-    if ffi_call_i32(auth_fido_fn("fido_cred_set_type"), cred, alg, 0, 0, 0, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_cred_set_authdata_raw"), cred, raw, 56 + size, 0, 0, 0) { return 0; }
-    let ptr = ffi_call(auth_fido_fn("fido_cred_pubkey_ptr"), cred, 0, 0, 0, 0, 0);
-    let len = ffi_call(auth_fido_fn("fido_cred_pubkey_len"), cred, 0, 0, 0, 0, 0);
-    if !ptr || len != auth_key_size(alg) { return 0; }
-    let prefix = "es256_pk_";
-    if alg == -8 { prefix = "eddsa_pk_"; }
-    if alg == -257 { prefix = "rs256_pk_"; }
-    let key = ffi_call(auth_fido_fn(m_cat(prefix, "new")), 0, 0, 0, 0, 0, 0);
-    if !key { return 0; }
-    if ffi_call_i32(auth_fido_fn(m_cat(prefix, "from_ptr")), key, ptr, len, 0, 0, 0) {
-        auth_fido_free(m_cat(prefix, "free"), key);
-        return 0;
+// Prefer these combined operations. Pass the exact origin from configuration
+// and a freshly consumed challenge. Keep the row bound to the same account.
+fn auth_passkey_register(domain,origin,expected,credential,uv) {
+    if !auth_passkey_client(credential,expected,"webauthn.create",origin,0) {return 0;}
+    return auth_passkey_enroll_policy(domain,j_string(credential,"id"),
+        j_string(j_get(credential,"response"),"attestationObject"),uv);
+}
+fn auth_passkey_login(domain,origin,expected,credential,row,handle,uv) {
+    let client=auth_passkey_client(credential,expected,"webauthn.get",origin,0);
+    if !client || !auth_passkey_equal(j_string(credential,"id"),j_string(row,"credential_id"))
+        || j_kind(j_get(row,"counter"))!=1 {return -1;}
+    let response=j_get(credential,"response");
+    let eligible=j_get(row,"backup_eligible");
+    if eligible {
+        let data=j_string(response,"authenticatorData");
+        let raw=auth_passkey_decode(data,8192);
+        if j_kind(eligible)!=5 || !raw || enc_base64url_size(data)<37
+            || j_value(eligible)!=!!(load8(raw+32)&8) {return -1;}
     }
-    return key;
+    return auth_passkey_verify_policy(domain,j_string(row,"public_key"),handle,j_integer(row,"counter"),client,response,uv);
 }
 
-fn auth_verify_signature(assertion, encoded) {
-    let alg = -7;
-    while alg {
-        let cred = ffi_call(auth_fido_fn("fido_cred_new"), 0, 0, 0, 0, 0, 0);
-        if !cred { return 0; }
-        let key = auth_read_public_key(cred, encoded, alg);
-        auth_fido_free("fido_cred_free", cred);
-        if key {
-            let valid = !ffi_call_i32(auth_fido_fn("fido_assert_verify"), assertion, 0, alg, key, 0, 0);
-            if alg == -7 { auth_fido_free("es256_pk_free", key); }
-            if alg == -8 { auth_fido_free("eddsa_pk_free", key); }
-            if alg == -257 { auth_fido_free("rs256_pk_free", key); }
-            return valid;
-        }
-        if alg == -7 { alg = -8; }
-        else if alg == -8 { alg = -257; }
-        else { alg = 0; }
-    }
-    return 0;
+// For in-process relying parties. The trusted binding selects a session,
+// invitation or login attempt. Distinct challenges are used for registration
+// and authentication, and for each UV policy. Serialize access to the table.
+fn auth_passkey_tag(creating,uv) {
+    if (creating!=0 && creating!=1) || (uv!=0 && uv!=1) {return 0;}
+    return 1+2*creating+uv;
 }
-
-fn auth_check_assertion(assertion, domain, public_key, expected_handle, previous, client, response) {
-    let data = j_string(response, "authenticatorData");
-    let signature = j_string(response, "signature");
-    let handle = j_string(response, "userHandle");
-    if m_len(handle) && !auth_secure_equal(handle, expected_handle) { return 0; }
-    let raw = enc_base64url_decode(data);
-    let sig = enc_base64url_decode(signature);
-    if !raw || enc_base64url_size(data) < 37 || !sig || !enc_base64url_size(signature) { return 0; }
-    let flags = load8(raw + 32);
-    if !auth_passkey_flags(flags, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_assert_set_count"), assertion, 1, 0, 0, 0, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_assert_set_rp"), assertion, domain, 0, 0, 0, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_assert_set_up"), assertion, 2, 0, 0, 0, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_assert_set_clientdata"), assertion, client, m_len(client), 0, 0, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_assert_set_authdata_raw"), assertion, 0, raw, enc_base64url_size(data), 0, 0) { return 0; }
-    if ffi_call_i32(auth_fido_fn("fido_assert_set_sig"), assertion, 0, sig, enc_base64url_size(signature), 0, 0) { return 0; }
-    if !auth_verify_signature(assertion, public_key) { return 0; }
-    let count = ffi_call(auth_fido_fn("fido_assert_sigcount"), assertion, 0, 0, 0, 0, 0) & 0xffffffff;
-    if !auth_passkey_counter(previous, count) { return 0; }
-    // Reserve zero for failure, including when a device has no counter.
-    return count + 1;
+fn auth_passkey_binding(domain,binding,creating,uv) {
+    let tag=auth_passkey_tag(creating,uv);
+    if !tag || !fido_rp_len(domain) || !m_len(binding) {return 0;}
+    let hash=auth_challenge_binding(domain,binding);
+    if !hash {return 0;}
+    return m_cat("webauthn:",m_cat(m_int(tag),hash));
 }
-
-// Pass the encoded user handle and original verified webauthn.get client
-// bytes. Return the new uint32 counter or -1 on failure. Zero is valid.
-fn auth_passkey_verify(domain, public_key, expected_handle, previous, client, response) {
-    if !auth_fido || !m_len(domain) || !m_len(public_key) || !m_len(expected_handle) || !m_len(client) { return -1; }
-    let assertion = ffi_call(auth_fido_fn("fido_assert_new"), 0, 0, 0, 0, 0, 0);
-    if !assertion { return -1; }
-    let result = auth_check_assertion(assertion, domain, public_key, expected_handle, previous, client, response);
-    auth_fido_free("fido_assert_free", assertion);
-    return result - 1;
+fn auth_passkey_begin(table,domain,origin,binding,creating,uv,now,ttl) {
+    if ttl<1 || ttl>300000 {return 0;}
+    let key=auth_passkey_binding(domain,binding,creating,uv);
+    if !key {return 0;}
+    return auth_challenge_issue(table,origin,key,now,ttl);
+}
+fn auth_passkey_register_once(table,domain,origin,binding,now,credential,uv) {
+    let key=auth_passkey_binding(domain,binding,1,uv);
+    if !key {return 0;}
+    let expected=auth_challenge_take(table,origin,key,now);
+    if !expected {return 0;}
+    return auth_passkey_register(domain,origin,expected,credential,uv);
+}
+fn auth_passkey_login_once(table,domain,origin,binding,now,credential,row,handle,uv) {
+    let key=auth_passkey_binding(domain,binding,0,uv);
+    if !key {return -1;}
+    let expected=auth_challenge_take(table,origin,key,now);
+    if !expected {return -1;}
+    return auth_passkey_login(domain,origin,expected,credential,row,handle,uv);
 }

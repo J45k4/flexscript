@@ -714,7 +714,7 @@ fn git_merge_3way_content(base, base_len, ours, ours_len, theirs, theirs_len, la
 
 // ---- Commit Creation (porcelain git commit, supports MERGE_HEAD and --amend) ----
 
-fn git_commit_staged(repo, message, allow_empty, amend, out_commit_oid20) {
+fn gm_commit_prepare(repo, message, allow_empty, amend) {
     let entries = git_index_read(repo);
     if !entries { return -1; }
     if git_index_has_conflicts(entries) {
@@ -776,13 +776,12 @@ fn git_commit_staged(repo, message, allow_empty, amend, out_commit_oid20) {
     let author = git_format_ident(git_user_name(repo), git_user_email(repo), ts, "+0000");
     let committer = git_format_ident(git_committer_name(repo), git_committer_email(repo), ts, "+0000");
 
-    let new_oid = g_alloc(24);
-    if git_commit_create(repo, tree_oid, parents, author, committer, message, new_oid) < 0 {
-        g_vec_free(parents);
-        return -1;
-    }
+    let b = go_commit_buffer(tree_oid, parents, author, committer, message);
     g_vec_free(parents);
+    return b;
+}
 
+fn gm_commit_publish(repo, message, new_oid, out_commit_oid20) {
     let sym = git_head_symref(repo);
     let target_ref = "HEAD";
     if sym { target_ref = sym; }
@@ -793,10 +792,17 @@ fn git_commit_staged(repo, message, allow_empty, amend, out_commit_oid20) {
         return -1;
     }
 
-    g_unlink(mh_path);
+    g_unlink(g_path_join(git_repo_git_dir(repo), "MERGE_HEAD"));
     g_unlink(g_path_join(git_repo_git_dir(repo), "MERGE_MSG"));
     if out_commit_oid20 { g_oid_copy(out_commit_oid20, new_oid); }
     return 0;
+}
+
+fn git_commit_staged(repo, message, allow_empty, amend, out_commit_oid20) {
+    let b = gm_commit_prepare(repo, message, allow_empty, amend);
+    let new_oid = g_alloc(24);
+    if go_write_commit(repo, b, new_oid) < 0 { return -1; }
+    return gm_commit_publish(repo, message, new_oid, out_commit_oid20);
 }
 
 // ---- High-level 3-Way Merge (Fast-Forward + 3-Way Tree/Content Merge) ----

@@ -3,6 +3,7 @@
 // local repositories, SSH and Smart HTTP(S) remotes.
 
 import "../libs/git.flex";
+import "../libs/git/security-key.flex";
 
 fn cli_die(msg) {
     g_eprint("fatal: ");
@@ -25,11 +26,15 @@ fn cli_usage() {
     g_println("Porcelain commands:");
     g_println("  init, clone, status, add, rm, restore, commit, log, diff, show,");
     g_println("  branch, checkout, switch, reset, merge, tag, config, remote,");
-    g_println("  ls-remote, fetch, pull, push");
+    g_println("  ls-remote, fetch, pull, push, verify-commit");
     g_println("");
     g_println("SSH remotes use ssh://[user@]host[:port]/path or [user@]host:path");
     g_println("  Preconfigure known_hosts and an identity in ~/.ssh/config.");
     g_println("  Set FLEXGIT_SSH_AUTH=agent to select a local agent explicitly.");
+    g_println("");
+    g_println("Security keys:");
+    g_println("  commit or commit-tree -S <ssh:git identity> (also --sign-key)");
+    g_println("  verify-commit --key <trusted public key> [--require-uv] <revision>");
     g_println("");
     g_println("Plumbing commands:");
     g_println("  hash-object, cat-file, ls-tree, ls-files, write-tree, commit-tree,");
@@ -248,6 +253,68 @@ fn cmd_rm(argc, argv, i) {
     return 0;
 }
 
+// Use only an explicitly selected credential. In particular, do not let
+// repository config choose a device, identity, or helper program.
+fn cli_sign_separate(a) { return g_streq(a, "-S") || g_streq(a, "--sign-key"); }
+fn cli_sign_path(a, argc, argv, i) {
+    let path = 0;
+    if cli_sign_separate(a) {
+        if i + 1 >= argc { return 0; }
+        path = load64(argv + (i + 1) * 8);
+    } else if g_starts_with(a, "-S") { path = a + 2; }
+    else if g_starts_with(a, "--sign-key=") { path = a + 11; }
+    if !path || !load8(path) || load8(path) == 45 { return 0; }
+    return path;
+}
+
+fn cli_sign_open(path, ctx) {
+    let key = ssh_sk_load(path, 0, 0);
+    if !fsg_key(key) {
+        ssh_sk_free(key);
+        return g_set_err("expected a readable, unencrypted ssh:git identity");
+    }
+    let dev = fgit_device();
+    if !dev {
+        ssh_sk_free(key);
+        return g_set_err("connect exactly one accessible USB FIDO2 authenticator");
+    }
+    store64(ctx, dev); store64(ctx + 8, key);
+    return 0;
+}
+
+fn cli_sign_close(ctx) {
+    fido_close(load64(ctx));
+    return ssh_sk_free(load64(ctx + 8));
+}
+
+fn cmd_verify_commit(argc, argv, i) {
+    let path = 0;
+    let rev = 0;
+    let uv = 0;
+    while i < argc {
+        let a = load64(argv + i * 8);
+        if g_streq(a, "--key") && !path && i + 1 < argc {
+            i = i + 1; path = load64(argv + i * 8);
+        } else if g_streq(a, "--require-uv") { uv = 1; }
+        else if !rev && load8(a) != 45 { rev = a; }
+        else { return cli_die("verify-commit expects --key FILE [--require-uv] REV"); }
+        i = i + 1;
+    }
+    if !path || !rev { return cli_die("verify-commit expects --key FILE [--require-uv] REV"); }
+    let pub = g_alloc(384);
+    let n = gsk_public_file(path, pub);
+    if n < 1 { return cli_die("expected one trusted OpenSSH security-key public line"); }
+    let repo = cli_open_repo();
+    if !repo { return 128; }
+    let oid = g_alloc(24);
+    if git_rev_parse(repo, rev, oid) < 0 { return cli_die(g_get_err()); }
+    if !git_verify_commit_sk(repo, oid, pub, n, uv) {
+        return cli_die("commit signature missing, invalid, or rejected by policy");
+    }
+    g_println(g_oid_hex_alloc(oid));
+    return 0;
+}
+
 fn cmd_commit(argc, argv, i) {
     let repo = cli_open_repo();
     if !repo { return 128; }
@@ -255,6 +322,7 @@ fn cmd_commit(argc, argv, i) {
     let allow_empty = 0;
     let amend = 0;
     let stage_all = 0;
+    let identity = 0;
     while i < argc {
         let a = load64(argv + i * 8);
         if (g_streq(a, "-m") || g_streq(a, "--message")) && i + 1 < argc {
@@ -266,6 +334,11 @@ fn cmd_commit(argc, argv, i) {
         else if g_streq(a, "-a") || g_streq(a, "--all") { stage_all = 1; }
         else if g_streq(a, "-am") && i + 1 < argc {
             stage_all = 1; i = i + 1; msg = load64(argv + i * 8);
+        } else {
+            if identity { return cli_die("duplicate signing key or unsupported commit argument"); }
+            identity = cli_sign_path(a, argc, argv, i);
+            if !identity { return cli_die("unsupported commit argument or missing signing key"); }
+            if cli_sign_separate(a) { i = i + 1; }
         }
         i = i + 1;
     }
@@ -304,9 +377,14 @@ fn cmd_commit(argc, argv, i) {
     }
 
     let coid = g_alloc(24);
-    if git_commit_staged(repo, msg, allow_empty, amend, coid) < 0 {
-        return cli_die(g_get_err());
-    }
+    let rc = -1;
+    if identity {
+        let ctx = g_alloc(16);
+        if cli_sign_open(identity, ctx) < 0 { return cli_die(g_get_err()); }
+        rc = git_commit_staged_sk(repo, msg, allow_empty, amend, coid, load64(ctx), load64(ctx + 8));
+        cli_sign_close(ctx);
+    } else { rc = git_commit_staged(repo, msg, allow_empty, amend, coid); }
+    if rc < 0 { return cli_die(g_get_err()); }
     let sym = git_head_symref(repo);
     let bname = "detached HEAD";
     if sym && g_starts_with(sym, "refs/heads/") { bname = sym + 11; }
@@ -1287,6 +1365,7 @@ fn cmd_commit_tree(argc, argv, i) {
     let tree_spec = 0;
     let parents = g_vec_new(4);
     let msg = 0;
+    let identity = 0;
     while i < argc {
         let a = load64(argv + i * 8);
         if g_streq(a, "-p") && i + 1 < argc {
@@ -1296,9 +1375,14 @@ fn cmd_commit_tree(argc, argv, i) {
             g_vec_push(parents, poid);
         } else if g_streq(a, "-m") && i + 1 < argc {
             i = i + 1; msg = load64(argv + i * 8);
+        } else if load8(a) == 45 {
+            if identity { g_vec_free(parents); return cli_die("duplicate signing key or unsupported commit-tree option"); }
+            identity = cli_sign_path(a, argc, argv, i);
+            if !identity { g_vec_free(parents); return cli_die("unsupported commit-tree option or missing signing key"); }
+            if cli_sign_separate(a) { i = i + 1; }
         } else if !tree_spec {
             tree_spec = a;
-        }
+        } else { g_vec_free(parents); return cli_die("commit-tree expects one tree OID"); }
         i = i + 1;
     }
     if !tree_spec { g_vec_free(parents); return cli_die("commit-tree requires tree OID"); }
@@ -1314,7 +1398,14 @@ fn cmd_commit_tree(argc, argv, i) {
     let author = git_format_ident(git_user_name(repo), git_user_email(repo), ts, "+0000");
     let committer = git_format_ident(git_committer_name(repo), git_committer_email(repo), ts, "+0000");
     let coid = g_alloc(24);
-    let rc = git_commit_create(repo, toid, parents, author, committer, msg, coid);
+    let rc = -1;
+    if identity {
+        let ctx = g_alloc(16);
+        if cli_sign_open(identity, ctx) == 0 {
+            rc = git_commit_create_sk(repo, toid, parents, author, committer, msg, coid, load64(ctx), load64(ctx + 8));
+            cli_sign_close(ctx);
+        }
+    } else { rc = git_commit_create(repo, toid, parents, author, committer, msg, coid); }
     g_vec_free(parents);
     if rc < 0 { return cli_die(g_get_err()); }
     g_println(g_oid_hex_alloc(coid));
@@ -1472,6 +1563,7 @@ fn dispatch_porcelain(cmd, argc, argv, i) {
     if g_streq(cmd, "add") { return cmd_add(argc, argv, i); }
     if g_streq(cmd, "rm") { return cmd_rm(argc, argv, i); }
     if g_streq(cmd, "commit") { return cmd_commit(argc, argv, i); }
+    if g_streq(cmd, "verify-commit") { return cmd_verify_commit(argc, argv, i); }
     if g_streq(cmd, "log") { return cmd_log(argc, argv, i); }
     if g_streq(cmd, "diff") { return cmd_diff(argc, argv, i); }
     if g_streq(cmd, "show") { return cmd_show(argc, argv, i); }

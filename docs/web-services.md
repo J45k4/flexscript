@@ -364,16 +364,49 @@ hash in the startup arena.
   missing accounts. `auth_rate_table` allocates a fixed number of source slots.
   Use a monotonic clock with `auth_rate_slot`. Active slots cannot be evicted
   to bypass a limit. Counters are independent within one time window.
-- For passkeys call `auth_passkeys_init`. This requires libfido2 with CBOR
-  support. Use `auth_challenges` and `auth_challenge_issue` with a trusted
-  origin and a session, invitation or login key. Take the challenge once,
-  before checking the response. `auth_passkey_client` validates the ceremony,
-  origin and challenge. `auth_passkey_enroll` accepts anonymous attestation
-  and returns a credential ID, encoded COSE key and signature counter.
-  `auth_passkey_verify` checks the original client data and assertion against
-  the stored key, relying party and user handle. It returns -1 on failure.
-  Persist the new counter atomically before opening a session. The policy
-  requires user presence and supports devices with a permanently zero counter.
+
+### Passkeys
+
+`import "auth/passkeys.flex";` uses the [native FIDO verifier](../libs/fido/README.md).
+The server needs no USB device, libfido2 or libsodium for these ceremonies.
+`auth_passkeys_init()` remains a compatibility no-op. The rest of `auth` and
+`oauth` retain their existing initialization requirements.
+
+1. Allocate `table=auth_challenges(capacity)` in persistent arena storage.
+   Serialize access and use a trusted RP ID such as `example.org` and an
+   exact configured origin such as `https://login.example.org`. Bind each
+   attempt to a server-selected session or invitation. Authorize enrollment
+   for that account before starting registration.
+2. Call `auth_passkey_begin(table,rp,origin,binding,creating,uv,now,ttl)`.
+   Use 1 for registration and 0 for login. Use `uv=1` for user verification.
+   Times are milliseconds and the permitted lifetime is 1–300000. Send the
+   returned base64url challenge to the browser. Reject a zero result. A new
+   challenge with the same binding and policy supersedes the earlier one.
+   The bounded table evicts its oldest issued entry when full.
+3. Pass the parsed browser credential to
+   `auth_passkey_register_once(table,rp,origin,binding,now,credential,uv)`.
+   Request anonymous attestation (`none`). Reject zero and duplicate IDs.
+   Persist the returned `credential_id`, `public_key` (base64url COSE),
+   `counter` and `backup_eligible` with the account and its opaque user ID.
+4. For login, load the trusted credential row for that account. Call
+   `auth_passkey_login_once(table,rp,origin,binding,now,credential,row,handle,uv)`
+   with the base64url user ID. Reject a negative result. Atomically update
+   the counter against the previous value before granting a session. A
+   counterless device can return zero on successive fresh challenges.
+   For username-less discovery require a nonempty returned user handle and
+   resolve its account and credential together before calling this API.
+
+Both finish calls consume a matching challenge before parsing the response,
+including on failure. The verifier checks the original client bytes, ceremony,
+origin, challenge, RP hash, credential ID, signed flags and signature. It
+rejects cross-origin requests. It supports ES256, Ed25519 and the legacy
+[RS256 profile](../libs/fido/rs256.md). Keep the challenge table in one
+process or use shared transactional storage and the lower-level
+`auth_passkey_register` and `auth_passkey_login` with a freshly consumed
+challenge. Existing split calls to `auth_passkey_client`,
+`auth_passkey_enroll` and `auth_passkey_verify` remain available.
+
+### OAuth
 
 `import "oauth";` supports public clients, authorization codes and S256 PKCE.
 Initialize libsodium as above. The host supplies trusted issuer and resource

@@ -1,4 +1,5 @@
-import "credentials.flex";
+import "../crypto/sha2.flex";
+import "../encoding/base64.flex";
 import "one-use.flex";
 
 // Bounded one-use challenges. The key must be chosen by the relying party
@@ -14,18 +15,21 @@ fn auth_challenges(capacity) {
 
 fn auth_challenge_binding(origin, key) {
     let size = m_cat(m_int(m_len(origin)), ":");
-    return auth_digest(m_cat(size, m_cat(origin, key)));
+    let binding = m_cat(size, m_cat(origin, key));
+    let hash = m_take(32);
+    let digest = m_take(65);
+    if !crypto_sha256(binding, m_len(binding), hash) || crypto_hex(hash, 32, digest, 64) != 64 { return 0; }
+    store8(digest + 64, 0);
+    return digest;
 }
 
-fn auth_challenge_take(table, origin, key, now) {
-    if !table || !m_len(origin) || !m_len(key) { return 0; }
-    let hash = auth_challenge_binding(origin, key);
+fn auth_challenge_consume(table, hash, now) {
     let i = 0;
     while i < load64(table) {
         let slot = table + 16 + i * 120;
         if load64(slot) {
-            let state = auth_consume_challenge(slot, auth_secure_equal(slot + 8, hash), now);
-            if state == 1 { return m_slice(slot + 73, 43); }
+            let state = auth_consume_challenge(slot, crypto_equal(slot + 8, hash, 64), now);
+            if state == 1 { return slot + 73; }
             if state < 0 { return 0; }
         }
         i = i + 1;
@@ -33,16 +37,30 @@ fn auth_challenge_take(table, origin, key, now) {
     return 0;
 }
 
+fn auth_challenge_take(table, origin, key, now) {
+    if !table || !m_len(origin) || !m_len(key) { return 0; }
+    let hash = auth_challenge_binding(origin, key);
+    if !hash { return 0; }
+    let value = auth_challenge_consume(table, hash, now);
+    if !value { return 0; }
+    return m_slice(value, 43);
+}
+
 fn auth_challenge_issue(table, origin, key, now, ttl) {
     let expires = auth_deadline(now, ttl);
     if !table || !expires || !m_len(origin) || !m_len(key) { return 0; }
-    auth_challenge_take(table, origin, key, now);
+    let hash = auth_challenge_binding(origin, key);
+    let bytes = m_take(32);
+    if !hash || !crypto_random(bytes, 32) { return 0; }
+    let challenge = enc_base64url(bytes, 32);
+    crypto_wipe(bytes, 32);
+    if !challenge { return 0; }
+    auth_challenge_consume(table, hash, now);
     let at = load64(table + 8);
     let slot = table + 16 + at * 120;
     store64(table + 8, (at + 1) % load64(table));
-    let challenge = auth_token();
     store64(slot, expires);
-    m_copy(slot + 8, auth_challenge_binding(origin, key), 65);
+    m_copy(slot + 8, hash, 65);
     m_copy(slot + 73, challenge, 44);
     return challenge;
 }
