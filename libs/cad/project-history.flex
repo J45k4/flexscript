@@ -14,7 +14,7 @@ fn pc_remove_field(object,key) {
     return 0;
 }
 fn cad_project_suppress_feature(project,id,suppressed) {
-    cg_begin();let result=j_parse(j_encode(project));
+    cg_begin();let result=cg_json_copy(project);
     let row=pc_find(pc_nodes(cad_project_part(result)),id);
     if !row || !pc_model_feature(row) {return cg_fail("Feature is missing");}
     if suppressed {cg_j_set(row,"suppressed",j_new(5,1));}
@@ -25,7 +25,7 @@ fn cad_project_suppress_feature(project,id,suppressed) {
 fn cad_project_set_chamfer_distances(project,id,d1,d2) {
     cg_begin();
     if d1<=0 || d1>5000000000 || d2<0 || d2>5000000000 {return cg_fail("Chamfer distances must be positive and at most 5000 mm");}
-    let result=j_parse(j_encode(project));let nodes=pc_nodes(cad_project_part(result));let row=pc_find(nodes,id);
+    let result=cg_json_copy(project);let nodes=pc_nodes(cad_project_part(result));let row=pc_find(nodes,id);
     if !m_eq(j_string(row,"type"),"chamfer") {return cg_fail("Select a saved chamfer");}
     if !pc_chamfer_reference(nodes,row) {return 0;}
     let previous=pc_chamfer_dimensions(row);cg_error=0;
@@ -37,7 +37,7 @@ fn cad_project_set_chamfer_distances(project,id,d1,d2) {
 }
 // Evaluate count features. Passing the feature count moves the bar to the end.
 fn cad_project_roll_to(project,count) {
-    cg_begin();let result=j_parse(j_encode(project));let part=cad_project_part(result);
+    cg_begin();let result=cg_json_copy(project);let part=cad_project_part(result);
     let tree=j_get(j_get(part,"data"),"tree");
     if j_kind(tree)!=4 {return cg_fail("Part has no feature tree");}
     let row=pc_first(pc_nodes(part));let total=0;
@@ -67,6 +67,7 @@ fn pc_history_swap_payload(a,b) {
     let i=0;while i<=16 {
         let value=load64(a+i);store64(a+i,load64(b+i));store64(b+i,value);i=i+8;
     }
+    let tail=load64(a+40);store64(a+40,load64(b+40));store64(b+40,tail);
     return 1;
 }
 fn pc_history_swap_ids(list,a,b) {
@@ -106,13 +107,14 @@ fn pc_same_boolean_targets(before,after,edited_id) {
     return 1;
 }
 fn pc_history_without_id(list,id) {
-    let link=list+16;
+    let link=list+16;let tail=0;
     while load64(link) {
         let row=load64(link);let key=j_string(row,"id");
         if j_kind(row)==2 {key=j_value(row);}
         if m_eq(key,id) {store64(link,load64(row+24));}
-        else {link=row+24;}
+        else {tail=row;link=row+24;}
     }
+    store64(list+40,tail);
     return 1;
 }
 fn pc_history_delete_dependencies(nodes,feature) {
@@ -160,7 +162,7 @@ fn pc_history_missing_edge_projection(original,preview) {
     return 0;
 }
 fn pc_history_projection_preview(part) {
-    let scratch=j_parse(j_encode(part));let seen=j_object();let sources=cg_array();
+    let scratch=cg_json_copy(part);let seen=j_object();let sources=cg_array();
     let bodies=pc_walk_part_features(scratch,sources,j_array(),0,1,seen,0);
     if cg_error || !pc_refresh_unused_projections(scratch,bodies,sources,seen) {return 0;}
     return scratch;
@@ -177,7 +179,7 @@ fn pc_history_check_edge_projections(original,updated) {
 }
 fn cad_project_delete_feature(project,id) {
     cg_begin();
-    let result=j_parse(j_encode(project));let part=cad_project_part(result);let nodes=pc_nodes(part);
+    let result=cg_json_copy(project);let part=cad_project_part(result);let nodes=pc_nodes(part);
     if !m_len(id) {return cg_fail("Feature is missing");}
     let feature=pc_find(nodes,id);
     if !feature || !pc_model_feature(feature) {return cg_fail("Feature is missing");}
@@ -210,7 +212,7 @@ fn cad_project_delete_feature(project,id) {
 fn cad_project_move_feature(project,id,step) {
     cg_begin();
     if step!=1 && step!=-1 {return cg_fail("Choose an adjacent feature");}
-    let result=j_parse(j_encode(project));let part=cad_project_part(result);let nodes=pc_nodes(part);
+    let result=cg_json_copy(project);let part=cad_project_part(result);let nodes=pc_nodes(part);
     let left=0;let right=0;let row=pc_first(nodes);let previous=0;
     while row && !right {
         if pc_model_feature(row) {
@@ -238,6 +240,7 @@ fn pc_checked_feature_edit_requiring(project,result,id) {
 }
 fn pc_checked_feature_edit_at(project,result,id,full_timeline) {
     let part=cad_project_part(result);
+    pc_assembly_budget(j_get(part,"data"));
     let after=j_array();let bodies=pc_walk_features_before(part,cg_array(),after,0,full_timeline);if cg_error {return 0;}
     let before=0;let row=pc_first(after);
     while row {

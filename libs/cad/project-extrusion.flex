@@ -49,6 +49,7 @@ fn cad_project_extrusion_targets(project,feature_id) {
     if j_integer(project,"version")!=4 || !part {return cg_fail("Select a v4 part");}
     let stop=pc_extrusion_target_feature(part,feature_id);
     if cg_error {return 0;}
+    if !pc_assembly_budget(j_get(part,"data")) {return 0;}
     let bodies=pc_walk_features_before(part,cg_array(),j_array(),stop,!stop);
     if cg_error {return 0;}
     let result=j_array();let i=0;
@@ -89,7 +90,7 @@ fn pc_extrusion_validation_tree(project,id) {
     let part=cad_project_part(project);let node=pc_find(pc_nodes(part),id);
     let tree=j_get(j_get(part,"data"),"tree");
     if !j_get(tree,"rollbackIndex") && !j_value(j_get(node,"suppressed")) {return project;}
-    let copy=j_parse(j_encode(project));part=cad_project_part(copy);
+    let copy=cg_json_copy(project);part=cad_project_part(copy);
     tree=j_get(j_get(part,"data"),"tree");node=pc_find(pc_nodes(part),id);
     if j_kind(tree)==4 {pc_remove_field(tree,"rollbackIndex");}
     pc_remove_field(node,"suppressed");return copy;
@@ -100,7 +101,7 @@ fn cad_project_set_extrusion_options(project,feature_id,depth,operation,end,flip
     if !pc_extrusion_options_valid(operation,end,flip,target_id) {return 0;}
     let nodes=pc_nodes(cad_project_part(project));let before=pc_find(nodes,feature_id);
     if !m_eq(j_string(before,"type"),"extrude") {return cg_fail("Select an extrusion");}
-    let result=j_parse(j_encode(project));let edited=pc_nodes(cad_project_part(result));let node=pc_find(edited,feature_id);
+    let result=cg_json_copy(project);let edited=pc_nodes(cad_project_part(result));let node=pc_find(edited,feature_id);
     if !pc_same_extrusion_options(before,depth,operation,end,flip,target_id) {
         cg_j_text(node,"operation",operation);cg_j_set(node,"depth",cg_json_number(depth));
         pc_write_extrusion_options(node,end,flip,target_id);

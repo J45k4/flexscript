@@ -400,7 +400,7 @@ fn pc_walk_features(part,sources,statuses) {
 fn pc_walk_features_before(part,sources,statuses,stop,full_timeline) {
     let seen=0;
     if pc_part_has_projections(part) {
-        let id=j_string(stop,"id");part=j_parse(j_encode(part));
+        let id=j_string(stop,"id");part=cg_json_copy(part);
         if stop {stop=pc_find(pc_nodes(part),id);}
         seen=j_object();
     }
@@ -429,7 +429,7 @@ fn pc_walk_part_features(part,sources,statuses,stop,full_timeline,seen,normalize
             else if j_value(j_get(row,"suppressed")) {state="suppressed";}
             if !rolled && seen && !pc_refresh_feature_projections(nodes,row,bodies,sources,seen) {
                 if normalize {return bodies;}
-                if !m_eq(state,"active") && cg_work<=2000000 && m_now()<=cg_deadline
+                if !m_eq(state,"active") && cg_work<=cg_work_limit && cg_now()<=cg_deadline
                     && !m_eq(cg_error,"Geometry polygon/vertex limit exceeded") {cg_error=0;}
             }
             if m_eq(state,"active") {
@@ -467,7 +467,7 @@ fn pc_walk_part_features(part,sources,statuses,stop,full_timeline,seen,normalize
                     // frame. A later sketch cannot use that abandoned source.
                     store64(sources,source_count);
                     if !m_eq(kind,"extrude") && !m_eq(kind,"loft") && !m_eq(kind,"pipeSweep") && !m_eq(kind,"solidTool") && !m_eq(kind,"faceted") && !m_eq(kind,"edgeFinish") && !m_eq(kind,"revolve") && !m_eq(kind,"chamfer") {return bodies;}
-                    if cg_work>2000000 || m_now()>cg_deadline || m_eq(cg_error,"Geometry polygon/vertex limit exceeded") {return bodies;}
+                    if cg_work>cg_work_limit || cg_now()>cg_deadline || m_eq(cg_error,"Geometry polygon/vertex limit exceeded") {return bodies;}
                     state="error";message=cg_error;cg_error=0;
                 }
             }
@@ -511,7 +511,7 @@ fn cad_project_rebuild_projections(project) {
     cg_begin();
     if j_integer(project,"version")!=4 || cad_project_is_studio(project) {return project;}
     if !pc_items_have_projections(j_get(project,"items")) {return project;}
-    let result=j_parse(j_encode(project));
+    let result=cg_json_copy(project);
     if !pc_rebuild_items_projections(j_get(result,"items")) {return 0;}
     return result;
 }
@@ -519,6 +519,7 @@ fn cad_project_feature_history(project) {
     cg_begin();let part=cad_project_part(project);
     if !part {cg_fail("Select a v4 part");return ca_error();}
     if pc_legacy_solid_part(part) {return pc_legacy_feature_history(part);}
+    pc_assembly_budget(j_get(part,"data"));
     let features=j_array();let bodies=pc_walk_features(part,cg_array(),features);
     if cg_error {return ca_error();}
     let out=j_object();j_add(out,"features",features);
@@ -541,6 +542,7 @@ fn pc_project_mesh(project,manufacturing_names) {
     let item=cad_project_item(project);let bodies=0;
     if m_eq(j_string(item,"type"),"assembly") {bodies=pc_assembly_bodies(project,item);}
     else {
+        pc_assembly_budget(j_get(item,"data"));
         let sources=cg_array();bodies=pc_evaluate_part(item,sources);
         // Rust numbers the entire manufacturing body list when boolean
         // operations combine extrusion previews. The editor still picks by ID.
@@ -600,7 +602,7 @@ fn cad_project_set_revolve_angle(project,id,value) {
 fn cad_project_export_stls(project,mesh) {
     cg_begin();
     let item=cad_project_item(project);
-    if m_eq(j_string(item,"type"),"assembly") {pc_assembly_budget(j_get(item,"data"));}
+    pc_assembly_budget(j_get(item,"data"));
     return cad_project_stls(mesh);
 }
 

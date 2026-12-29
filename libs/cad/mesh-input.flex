@@ -49,8 +49,9 @@ fn cad_read_indexed(text) {
     p=ci_skip(p+1);
     if load8(p)!=91 {return cg_fail("Expected mesh vertices");}
     if cg_vertex_limit<4 || cg_triangle_limit<4 {return cg_fail("Mesh exceeds geometry limits");}
-    let limit=cg_vertex_limit;if limit>196608 {limit=196608;}
-    let vertices=m_take(limit*24);let n=0;p=ci_skip(p+1);
+    let limit=cg_vertex_limit;
+    let vertices=ct_storage(limit*24);if !vertices {return 0;}
+    let n=0;p=ci_skip(p+1);
     while load8(p)==91 {
         if n>=limit {return cg_fail("Too many mesh vertices");}
         let v=vertices+n*24;
@@ -71,8 +72,9 @@ fn cad_read_indexed(text) {
     if load8(p)!=44 {return cg_fail("Missing triangle array");}
     p=ci_skip(p+1);
     if load8(p)!=91 {return cg_fail("Expected flat triangle indices");}
-    limit=cg_triangle_limit;if limit>393216 {limit=393216;}
-    let faces=m_take(limit*32);let count=0;let more=1;
+    limit=cg_triangle_limit;
+    let faces=ct_storage(limit*32);if !faces {return 0;}
+    let count=0;let more=1;
     while more {
         if count>=limit {return cg_fail("Too many mesh triangles");}
         let f=faces+count*32;let k=0;

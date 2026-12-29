@@ -7,6 +7,19 @@ global cg_mesh_vertices=0;
 global cg_mesh_bins=0;
 global cg_mesh_bin_mask=4095;
 global cg_boundary_tree=0;
+// Authoring operations return the document and can release their entire
+// validation mesh. Restore any earlier vertex index before recycling
+// its replacement, including when a batch was the last evaluation.
+fn ct_scratch_begin() {
+    let s=m_take(40);store64(s,cg_mesh_vertices);store64(s+8,cg_mesh_bins);
+    store64(s+16,cg_mesh_bin_mask);store64(s+24,cg_boundary_tree);
+    store64(s+32,m_state());return s;
+}
+fn ct_scratch_end(s) {
+    cg_mesh_vertices=load64(s);cg_mesh_bins=load64(s+8);
+    cg_mesh_bin_mask=load64(s+16);cg_boundary_tree=load64(s+24);
+    cg_release(load64(s+32));return 0;
+}
 fn cg_table_size(items) {
     let n=16;while n<items && n<262144 {n=n*2;}return n;
 }
@@ -37,7 +50,9 @@ fn cg_grow_vertex_index(n) {
     }
     return 1;
 }
-fn cg_weld(v) {
+// Query without allocating. The assembly cursor uses precisely the same
+// tolerance and first-match order as the tessellator.
+fn cg_weld_match(v) {
     let x=load64(v);let y=load64(v+8);let z=load64(v+16);
     let ax=cg_cell(x-100);let bx=cg_cell(x+100);
     let ay=cg_cell(y-100);let by=cg_cell(y+100);
@@ -73,14 +88,17 @@ fn cg_weld(v) {
         }
         a=a+1;
     }
-    if best {return best;}
+    return best;
+}
+fn cg_weld(v) {
+    let best=cg_weld_match(v);
+    if best || cg_error {return best;}
     let n=load64(cg_mesh_vertices);
     if n==cg_mesh_bin_mask+1 && n<cg_vertex_limit {
         if !cg_grow_vertex_index(n) {return 0;}
-        bucket=0;
     }
-    if !bucket {bucket=cg_vertex_bucket(v);}
-    let p=m_take(48);store64(p,x);store64(p+8,y);store64(p+16,z);
+    let bucket=cg_vertex_bucket(v);
+    let p=m_take(48);store64(p,load64(v));store64(p+8,load64(v+8));store64(p+16,load64(v+16));
     store64(p+24,n);store64(p+32,load64(bucket));store64(p+40,0);
     if !cg_push(cg_mesh_vertices,p) {return 0;}
     store64(bucket,p);return p;
@@ -92,7 +110,7 @@ fn cg_weld(v) {
 fn ct_weld_batch(mapped,n,aliases) {
     if !cg_charge(n*2) {return 0;}
     cg_vertex_index(cg_table_size(n*2));cg_mesh_vertices=cg_reserve(n);
-    let list=load64(cg_mesh_vertices+16);let pool=m_take(48*n);let i=0;let used=0;
+    let list=load64(cg_mesh_vertices+16);let pool=ct_storage(48*n);let i=0;let used=0;
     while i<n {
         let v=mapped+24*i;
         let x=load64(v);let y=load64(v+8);let z=load64(v+16);
@@ -294,9 +312,16 @@ fn cg_edges(vertices) {
 // A packed entry holds two biased 20-bit vertex indices in directed order.
 // Bit 40 records the one opposite traversal. Repetition and third incidences
 // are non-manifold. Open addressing keeps high-valence fans contiguous.
+fn ct_edge_slots(bins) {
+    if bins<2097152 {return cg_zero_words(bins);}
+    let slots=ct_storage(bins*8);let i=0;
+    while i<bins {store64(slots+i*8,0);i=i+1;}
+    return slots;
+}
 fn ct_links(n) {
     let bins=32;while bins<n && bins<1048576 {bins=bins*2;}
-    let links=m_take(32);store64(links,cg_zero_words(bins));store64(links+8,bins-1);
+    if n>2097152 && cg_triangle_limit>524288 {bins=2097152;}
+    let links=m_take(32);store64(links,ct_edge_slots(bins));store64(links+8,bins-1);
     store64(links+16,0);store64(links+24,0);return links;
 }
 fn ct_link(links,a,b) {
@@ -502,7 +527,7 @@ fn ct_same_line(a,b,c,d,k) {
 // records by the same slot number. Split each 256-slot block into 16 pages
 // of 16 words so scattered repeated lines need little extra storage.
 fn ct_short_table(bins) {
-    return cg_v(cg_zero_words(bins),bins-1,cg_zero_words((bins+255)/256));
+    return cg_v(ct_edge_slots(bins),bins-1,cg_zero_words((bins+255)/256));
 }
 fn ct_run_page(slot) {
     let page=load64(slot);
@@ -546,7 +571,7 @@ fn ct_short_interval(index,points,edge,a,b) {
 fn ct_line_index(points,triangles) {
     let bins=cg_table_size(triangles*3);
     if triangles>=128 && cg_count(points)<=triangles*4 && ct_short_points(points) {
-        while bins<triangles*3 && bins<1048576 {bins=bins*2;}
+        while bins<triangles*3 && bins<2097152 {bins=bins*2;}
         return ct_short_table(bins);
     }
     return cg_v(cg_zero_words(bins),bins-1,0);
@@ -760,7 +785,7 @@ fn ct_boundary(polys,links) {
                 let b=load64(ring+40+j*8);
                 store64(edges+j*8,ct_link(links,a,b));a=b;j=j+1;
             }
-            cg_push(faces,cg_v(ring,load64(poly+8),edges));
+            cg_push_face(faces,cg_v(ring,load64(poly+8),edges));
         }
         i=i+1;
     }
@@ -788,10 +813,18 @@ fn ct_turn(a,b,c,x,y) {
 // pointers, closure, bounds, volume in millionths of mm^3, normal spans,
 // exact vertex snapshot, canonical point array, prepared import view and
 // topology status (0 unproved, 1 owned and paired, 2 borrowed and paired).
+// An XL index may need 24 MiB for one million triangles. The regular arena
+// accepts allocations below 16 MiB and explicit 32/64 MiB blocks above it.
+fn ct_storage(bytes) {
+    if bytes<16777216 {return m_take(bytes);}
+    if bytes<=33554432 {return m_take_block(33554432);}
+    if bytes<=67108864 {return m_take_block(67108864);}
+    return cg_fail("Indexed mesh exceeds the workspace budget");
+}
 fn ct_mesh(capacity,spans) {
     let mesh=m_take(88);store64(mesh+56,0);store64(mesh+64,0);store64(mesh+72,0);store64(mesh+80,0);
     if capacity>cg_triangle_limit {capacity=cg_triangle_limit;}
-    store64(mesh,0);store64(mesh+8,capacity);store64(mesh+16,m_take(24*capacity));
+    store64(mesh,0);store64(mesh+8,capacity);store64(mesh+16,ct_storage(24*capacity));
     store64(mesh+24,0);store64(mesh+32,0);store64(mesh+40,0);store64(mesh+48,spans);
     return mesh;
 }
@@ -802,7 +835,7 @@ fn ct_triangle(mesh,a,b,c) {
             return cg_fail(m_cat("Preview exceeds ",m_cat(m_int(cg_triangle_limit)," triangles; reduce design complexity")));
         }
         let cap=count*2+8;if cap>cg_triangle_limit {cap=cg_triangle_limit;}
-        let grown=m_take(cap*24);let k=0;
+        let grown=ct_storage(cap*24);if !grown {return 0;}let k=0;
         while k<count*24 {store64(grown+k,load64(data+k));k=k+8;}
         data=grown;store64(mesh+8,cap);store64(mesh+16,data);
     }

@@ -157,7 +157,51 @@ to the first part for a missing selection. A selected assembly is available
 through `cad_project_item` and has no active part. `cad_project_mesh` evaluates supported features in graph
 order. Check its result for an `error` field, then call `cad_project_stls`
 in the same build arena for one binary STL descriptor per body. Round-trip
-the complete tree with `j_encode` to retain data for other features and parts.
+the complete tree to retain data for other features and parts. For a dense
+document that exceeds the ordinary response buffer, use `j_write` with
+an explicitly sized file buffer. The v4 mesh and feature editing functions
+copy the node tree directly.
+
+### Evaluation budgets and assemblies
+
+Import `cad/author.flex` and use
+`cad_project_set_mesh_budget(project, name)` to return a copy with
+`data.meshBudget` set on the selected part or assembly. An assembly uses
+its own budget for all occurrences, including parts with a larger individual
+budget. For imperative models call `cad_begin_with_budget(name)` in place
+of `cad_begin()`. Normal evaluation uses the following limits.
+
+| Name | Vertices | Triangles | Work units | Time |
+| --- | ---: | ---: | ---: | ---: |
+| `default` | 16,000 | 10,000 | 2,000,000 | 1.5 s |
+| `large` | 65,536 | 100,000 | 40,000,000 | 15 s |
+| `xl` | 524,288 | 1,048,576 | 100,000,000 | 30 s |
+
+Any budget can stop a build before it reaches the triangle count.
+The optional smooth circle preview allows 65,536 vertices at the default
+setting and 131,072 triangles at the large setting. Output encoders and
+host applications have their own memory and file limits.
+The [mesh budget regression](tests/mesh-budget.flex) uses the large
+setting by default. Run its native binary with `--xl` to exercise a
+1,037,760-triangle panel, indexed input, feature history and repair in memory.
+
+For a selected v4 assembly, `cad_project_mesh_cursor(project)` solves all
+mates together and evaluates one prototype per referenced part. A pass over
+the transformed corners records coordinates that weld to an earlier point
+within 100 nm on each axis. The temporary spatial index is then released.
+This keeps shared seams aligned across batches. Keep the project and
+cursor alive until the last batch. While
+`cad_project_mesh_remaining(cursor)` is positive, call
+`cad_project_mesh_next(cursor, count)` with a positive occurrence count.
+Each returned mesh has local zero-based vertex indices and the original
+occurrence IDs in document order. Release temporary allocations after
+consuming each mesh. The cursor advances only on success. A zero return
+with `cg_error` set allows a smaller retry, and zero without an error
+means the cursor is exhausted. Each batch has its own evaluation budget.
+The initial mate solve, prototypes and seam scan share a separate budget.
+The [assembly streaming regression](tests/assembly-stream.flex) covers
+retries, mates and seams. Its optional `--xl` case uses one plate prototype
+for an eight-layer stack and verifies 1,169,280 triangles in three batches.
 
 `cad_project_set_depth(project, feature_id, value)` edits an extrusion
 and rebuilds it. V4 revolve nodes sweep a selected sketch region around a
@@ -271,12 +315,47 @@ nanometres and returns a validated copy. Pass zero for `d2` to omit it and
 use `d1` for both setbacks.
 
 `cad_project_add_loft(project, first_sketch, first_profile, second_sketch,
-second_profile, operation)` creates a ruled loft between two closed profiles
-on different sketches. Each profile has one outer loop. Profile numbers start
-at one. Specify `newBody` or `join`. The evaluator aligns the sections in world
-space, samples both perimeters at their combined corner positions, and checks
-the side faces and caps for intersections. A failed rebuild returns zero
-and preserves the original project.
+second_profile, operation)` remains the two-sketch ruled loft shortcut.
+For two or more stations, call
+`cad_project_add_loft_sections(project, profiles, options, operation)`.
+Use `newBody`, `join` or `cut`. To edit the same feature, call
+`cad_project_set_loft_sections(project, feature_id, profiles, options)`.
+Both return a rebuilt copy or zero with `cg_error` set.
+
+Build the ordered JSON array with
+`cad_project_loft_profile(sketch_id, profile_number, offset_nm)`.
+The profile number starts at one. The signed integer offset is measured
+along the sketch normal and saved in millimetres. A sketch may be reused at
+different offsets. Set an optional zero-based `startVertex` on a reference
+to control its outer seam. By default each seam follows the nearest vertex
+to the previous seam. Sections can have different corner counts. Each
+station needs the same number of holes in corresponding order. The
+evaluator matches normalized perimeter positions, closes both caps and
+rejects foldbacks and intersecting surfaces.
+
+Pass zero for default options or a JSON object. Set `interpolation` to
+`ruled` or `smooth` for straight spans or an interpolating Catmull–Rom
+spline through the stations. The `steps` field counts intervals per span.
+It defaults to one for straight spans and eight for smooth or guided spans,
+which require at least two. Each optional entry in `guides` selects a
+`loop` (zero for the outer contour, one for the first hole) and an `at`
+position in [0, 1) around that perimeter. Order guides by increasing
+position on each loop. Supply one pair of cubic XYZ control points in
+world millimetres per span in `controls`. The endpoints follow the
+sketches automatically. A lone guide has zero displacement at the
+opposite perimeter position. Multiple guides blend around their loop.
+See [hollow, guided and mixed-profile examples](tests/section-loft.flex).
+
+`cad_project_add_mesh(project, vertices, triangles, operation)` adds a
+native indexed solid. `cad_project_set_mesh(project, id, vertices, triangles)`
+replaces its geometry while retaining its feature ID. Use XYZ triples in
+millimetres and a flat array of zero-based vertex indices. The input must
+form one connected, outward-facing closed shell. Unused vertices, points
+coincident within the 100 nm weld tolerance, unpaired edges and split
+vertex fans fail validation. Native meshes need no import metadata.
+Existing imported shapes keep their provenance and use their original
+replacement API. See [native mesh examples](tests/native-mesh.flex) and
+[parametric patches and perforated panels](solid-tools.md#editable-surface-generators).
 
 `cad_project_add_revolve(project, sketch_id, profile, a, b, angle, operation)`
 returns a rebuilt copy. The profile number starts at one. Supply the directed
@@ -314,6 +393,14 @@ insertion gets a distinct instance ID and keeps its source part ID. The
 first instance starts at the origin. Subsequent instances start with a 10 mm
 gap along X from the assembled geometry. Both operations return a new tree
 on success or zero on failure, leaving the source available for undo.
+
+`cad_project_insert_instances(project, part_id, placements)` creates many
+occurrences on one project copy. Each entry in the nonempty JSON array
+needs a unique `id`. Optional `name` and `transform` fields use the usual
+v4 instance format. Omitted transforms are identity. The source part is
+shared and each occurrence remains individually selectable and mateable.
+Insertion validates the assembly in batches. For a result that exceeds
+one mesh budget, read the geometry with `cad_project_mesh_cursor`.
 
 For a selected v4 assembly, `cad_project_mesh` evaluates the referenced parts
 and places one mesh object per instance. Free instances use the saved XYZ

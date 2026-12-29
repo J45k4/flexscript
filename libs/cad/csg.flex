@@ -27,6 +27,29 @@ fn cg_crossing_point(a,b,da,db) {
         cg_lerp_nm(load64(a+8),load64(b+8),da,den),
         cg_lerp_nm(load64(a+16),load64(b+16),da,den));
 }
+// Classify in nm, but keep six extra places for the intersection ratio.
+// Rounding both distances before interpolating an oblique cut can move a
+// common face across a mating surface. An authored offset plane without
+// a ring and the legacy exchange path retain their original distances.
+fn cg_plane_weight(n,p) {
+    return (load64(n)*load64(p)+load64(n+8)*load64(p+8)+load64(n+16)*load64(p+16))/1000;
+}
+// A clipped vertex ring retains an original point on its generating
+// plane. A rounded endpoint of the clip is only an approximation to it.
+fn cg_plane_anchor(ring) {
+    if load64(ring+24) {return load64(ring+24);}
+    return cg_at(ring,0);
+}
+fn cg_plane_crossing(plane,a,b,da,db) {
+    let n=load64(plane+8);let ring=load64(plane);
+    let oblique=(load64(n) && (load64(n+8) || load64(n+16))) || (load64(n+8) && load64(n+16));
+    if !cg_exchange_facets && oblique && cg_count(ring) {
+        let origin=cg_plane_weight(n,cg_plane_anchor(ring));
+        let u=cg_plane_weight(n,a)-origin;let v=cg_plane_weight(n,b)-origin;
+        if (da>0 && u>0 && v<0) || (da<0 && u<0 && v>0) {return cg_crossing_point(a,b,u,v);}
+    }
+    return cg_crossing_point(a,b,da,db);
+}
 fn cg_split(plane,poly,coplanar_front,coplanar_back,front,back) {
     if !cg_step() {
         return 0;
@@ -37,8 +60,8 @@ fn cg_split(plane,poly,coplanar_front,coplanar_back,front,back) {
     // move a nearly degenerate vertex a few nm off that plane; re-splitting the
     // defining polygon then makes no progress and can exhaust the depth limit.
     if vertices==load64(plane) {
-        if cg_dot(normal,load64(poly+8))>0 {cg_push(coplanar_front,poly);}
-        else {cg_push(coplanar_back,poly);}
+        if cg_dot(normal,load64(poly+8))>0 {cg_push_face(coplanar_front,poly);}
+        else {cg_push_face(coplanar_back,poly);}
         return 0;
     }
     let count=cg_count(vertices);let points=load64(vertices+16);
@@ -55,17 +78,17 @@ fn cg_split(plane,poly,coplanar_front,coplanar_back,front,back) {
     if cg_error {return 0;}
     if type==0 {
         if cg_dot(normal,load64(poly+8))>0 {
-            cg_push(coplanar_front,poly);
+            cg_push_face(coplanar_front,poly);
         }
         else {
-            cg_push(coplanar_back,poly);
+            cg_push_face(coplanar_back,poly);
         }
     }
     else if type==1 {
-        cg_push(front,poly);
+        cg_push_face(front,poly);
     }
     else if type==2 {
-        cg_push(back,poly);
+        cg_push_face(back,poly);
     }
     else {
         // Only polygons crossing the plane need per-edge distances. Each end
@@ -78,7 +101,7 @@ fn cg_split(plane,poly,coplanar_front,coplanar_back,front,back) {
             if da>= -2 {cg_push(f,a);}
             if da<=2 {cg_push(b,a);}
             if (da>2 && db< -2) || (da< -2 && db>2) {
-                let v=cg_crossing_point(a,z,da,db);
+                let v=cg_plane_crossing(plane,a,z,da,db);
                 cg_push(f,v);
                 cg_push(b,v);
             }
@@ -86,8 +109,9 @@ fn cg_split(plane,poly,coplanar_front,coplanar_back,front,back) {
         }
         // Preserve the generating plane. Rounding intersection coordinates
         // to nm must not tilt the plane of a narrow fragment.
-        if load64(f)>=3 {cg_push(front,cg_v(f,load64(poly+8),load64(poly+16)));}
-        if load64(b)>=3 {cg_push(back,cg_v(b,load64(poly+8),load64(poly+16)));}
+        let anchor=cg_plane_anchor(vertices);store64(f+24,anchor);store64(b+24,anchor);
+        if load64(f)>=3 {cg_push_face(front,cg_v(f,load64(poly+8),load64(poly+16)));}
+        if load64(b)>=3 {cg_push_face(back,cg_v(b,load64(poly+8),load64(poly+16)));}
     }
     return 0;
 }
@@ -151,7 +175,7 @@ fn cg_clip(node,polys,depth) {
     else {
         back=cg_array();
     }
-    return cg_join(front,back);
+    return cg_join_faces(front,back);
 }
 fn cg_clip_to(node,other) {
     if !node || cg_error {
@@ -192,7 +216,7 @@ fn cg_collect(node,out) {
     if !node || cg_error {
         return out;
     }
-    cg_join(out,load64(node+8));
+    cg_join_faces(out,load64(node+8));
     cg_collect(load64(node+16),out);
     cg_collect(load64(node+24),out);
     return out;
@@ -303,6 +327,7 @@ fn cg_clip_cell(face,box) {
         }
         plane=plane+1;
     }
+    if ring!=load64(face) {store64(ring+24,cg_plane_anchor(load64(face)));}
     return cg_v(ring,load64(face+8),load64(face+16));
 }
 // A read-only BSP needs just one plane and two children per node. The
@@ -336,22 +361,22 @@ fn cg_classify(node,polys,inside,side,out) {
     let left=load64(node+8);let right=load64(node+16);
     if cg_count(on) && left && right {
         let clipped=cg_array();cg_classify(left,on,inside,0,clipped);
-        cg_join(back,clipped);
+        cg_join_faces(back,clipped);
     }else if cg_count(on) {
-        if !left && !inside {cg_join(back,on);}
-        else if !right && inside {cg_join(front,on);}
+        if !left && !inside {cg_join_faces(back,on);}
+        else if !right && inside {cg_join_faces(front,on);}
     }
     if left {cg_classify(left,front,inside,side,out);}
-    else if !inside {cg_join(out,front);}
+    else if !inside {cg_join_faces(out,front);}
     if right {cg_classify(right,back,inside,side,out);}
-    else if inside {cg_join(out,back);}
+    else if inside {cg_join_faces(out,back);}
     return 0;
 }
 fn cg_classify_tree(shape,candidates,box) {
     if cg_count(candidates)==cg_count(shape) {return cg_classifier(shape,0);}
     let local=cg_array();let i=0;
     while i<cg_count(candidates) && !cg_error {
-        cg_push(local,cg_clip_cell(cg_at(candidates,i),box));i=i+1;
+        cg_push_face(local,cg_clip_cell(cg_at(candidates,i),box));i=i+1;
     }
     // A region entirely inside or outside the solid has no local boundary.
     // The full tree disambiguates those two cases.
@@ -362,8 +387,8 @@ fn cg_partition_faces(shape,box,near,kept) {
     let i=0;
     while i<cg_count(shape) && !cg_error {
         let face=cg_at(shape,i);
-        if !cg_face_outside(load64(face),box) {cg_push(near,face);}
-        else if kept {cg_push(kept,face);}
+        if !cg_face_outside(load64(face),box) {cg_push_face(near,face);}
+        else if kept {cg_push_face(kept,face);}
         i=i+1;
     }
 }
@@ -419,7 +444,7 @@ fn cg_boolean(a,b,operation) {
     let box_a=cg_shape_bounds(a);let box_b=cg_shape_bounds(b);
     if cg_error {return cg_array();}
     if cg_separate_bounds(box_a,box_b) {
-        if add {return cg_join(cg_copy(a),cg_copy(b));}
+        if add {return cg_join_faces(cg_copy(a),cg_copy(b));}
         if cut {return cg_copy(a);}
         return cg_array();
     }
@@ -437,7 +462,7 @@ fn cg_boolean(a,b,operation) {
         let walls=cg_array();
         cg_classify_operand(a,near,box_b,tools,!add,0,walls);
         if cut {walls=cg_flip_all(cg_copy(walls));}
-        cg_join(out,walls);
+        cg_join_faces(out,walls);
     }
     return out;
 }

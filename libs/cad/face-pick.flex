@@ -103,7 +103,10 @@ fn cad_project_surface_hit_in(project,eye,direction,id) {
     let item=cad_project_item(project);let bodies=0;
     if cad_project_is_studio(project) {bodies=pcm_evaluate(j_parse(j_encode(project)),1);}
     else if m_eq(j_string(item,"type"),"assembly") {bodies=pc_assembly_bodies(project,item);}
-    else {bodies=pc_part_bodies(item);}
+    else {
+        if !pc_assembly_budget(j_get(item,"data")) {return 0;}
+        bodies=pc_part_bodies(item);
+    }
     if cg_error {return 0;}return pc_visible_hit(pc_visible_bodies(bodies,id),eye,ray);
 }
 fn cad_project_pick_face(project,eye,direction) {
@@ -111,7 +114,8 @@ fn cad_project_pick_face(project,eye,direction) {
 }
 fn cad_project_pick_face_in(project,eye,direction,id) {
     cg_begin();let ray=pc_pick_direction(eye,direction);if !ray {return 0;}
-    let part=cad_project_part(project);let sources=cg_array();let bodies=pc_evaluate_part(part,sources);
+    let part=cad_project_part(project);if !pc_assembly_budget(j_get(part,"data")) {return 0;}
+    let sources=cg_array();let bodies=pc_evaluate_part(part,sources);
     if cg_error {return 0;}
     let hit=pc_visible_hit(pc_visible_bodies(bodies,id),eye,ray);if !hit {return cg_fail("Click a visible extrusion face");}
     let nodes=pc_nodes(part);let i=cg_count(sources);
@@ -133,6 +137,7 @@ fn cad_project_pick_face_in(project,eye,direction,id) {
 
 fn cad_project_sketch_face_loops(project,sketch) {
     cg_begin();let part=cad_project_part(project);let face=pc_find(pc_nodes(part),j_string(sketch,"targetId"));
+    if !pc_assembly_budget(j_get(part,"data")) {return 0;}
     let sources=cg_array();pc_evaluate_part(part,sources);if cg_error {return 0;}
     let i=0;while i<cg_count(sources) {
         let source=cg_at(sources,i);
@@ -168,7 +173,8 @@ fn cad_project_pick_edge_in(project,eye,direction,tolerance,id) {
     cg_begin();
     let ray=pc_pick_direction(eye,direction);if !ray {return 0;}
     if tolerance<=0 || tolerance>5000000000 {return cg_fail("Invalid edge pick tolerance");}
-    let bodies=pc_visible_bodies(pc_part_bodies(cad_project_part(project)),id);
+    let part=cad_project_part(project);if !pc_assembly_budget(j_get(part,"data")) {return 0;}
+    let bodies=pc_visible_bodies(pc_part_bodies(part),id);
     let limit=(tolerance/1000)*(tolerance/1000);let depth=20000001;let best=0;let best_body=0;let i=0;
     while i<cg_count(bodies) && !cg_error {
         let body=cg_at(bodies,i);let edges=pc_body_edges(load64(body+24));let j=0;

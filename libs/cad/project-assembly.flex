@@ -1,6 +1,7 @@
 // PuppyCAD v4 uses three.js intrinsic XYZ Euler frames and named connectors.
 // The pose matrices and polygon placement are shared with the Biscuit evaluator.
 import "assembly.flex";
+import "assembly-seams.flex";
 import "free-mates.flex";
 
 import "project-number.flex";
@@ -46,7 +47,7 @@ fn pc_connector(data,ref) {
 // append-only inside a solve. A local index can therefore check duplicates
 // and find both endpoints without rescanning all earlier rows for each mate.
 fn pc_pose_index(n) {
-    if n<32 || n>65536 {return 0;}
+    if n<32 || (n>65536 && n>cg_vertex_limit) || n>524288 {return 0;}
     let slots=n*2+1;
     let index=m_take(16+slots*8);store64(index,slots);
     let at=index+8;let end=index+16+slots*8;
@@ -243,23 +244,8 @@ fn pc_instance_row(instance) {
     store64(row+72,load64(row+16));store64(row+24,0);store64(row+32,0);store64(row+40,pc_pose_vector(j_get(transform,"scale"),1000000));return row;
 }
 fn pc_assembly_budget(data) {
-    // Bound a detailed assembly separately from any one part. The existing
-    // vertex, polygon and elapsed-time limits still apply to this evaluation.
-    let mb=j_string(data,"meshBudget");
-    if m_eq(mb,"large") {
-        cg_work_limit=40000000;
-        cg_triangle_limit=100000;
-        if pc_circle_smooth_render {cg_triangle_limit=131072;}
-        cg_vertex_limit=65536;
-        cg_deadline=m_now()+15000;
-    }else if m_eq(mb,"xl") {
-        cg_work_limit=100000000;
-        cg_triangle_limit=393216;
-        cg_vertex_limit=196608;
-        cg_deadline=m_now()+30000;
-    }
-    if pc_circle_smooth_render && cg_vertex_limit<65536 {cg_vertex_limit=65536;}
-    return 0;
+    if j_get(data,"meshBudget") && j_kind(j_get(data,"meshBudget"))!=2 {return cg_fail("Expected a mesh budget name");}
+    return cg_mesh_budget(j_string(data,"meshBudget"),pc_circle_smooth_render);
 }
 fn pc_assembly_poses(data) {
     if j_get(data,"mates") && j_kind(j_get(data,"mates"))!=3 {return cg_fail("Expected an array of assembly mates");}
@@ -267,46 +253,124 @@ fn pc_assembly_poses(data) {
     if j_get(data,"actuators") && j_kind(j_get(data,"actuators"))!=3 {return cg_fail("Expected an array of assembly actuators");}
     let instance=pc_first(j_get(data,"instances"));let rows=cg_array();
     if !instance {return cg_fail("Assembly has no instances");}
+    pc_assembly_budget(data);
     let instance_ids=pc_pose_index(cg_j_count(j_get(data,"instances")));
     while instance && !cg_error {
         let id=j_string(instance,"id");if !m_len(id) || pc_pose_find(instance_ids,rows,id) {return cg_fail("Duplicate or empty assembly instance ID");}
         cg_push(rows,pc_instance_row(instance));instance=load64(instance+24);
     }
     let world=pc_instance_row(0);store64(world+24,load64(world+16));
-    pc_assembly_budget(data);
     if !pc_solve_instances(data,rows,world) {return 0;}
     return rows;
 }
-fn pc_place_scaled_bodies(parts,frame,scale) {
+fn pc_scaled_frame(frame,scale) {
     let pose=ca_product(ca_identity(),frame);
     let k=0;let mirror=0;
     while k<3 {
         let factor=load64(scale+k*8);if !factor {return cg_fail("Assembly scale must be nonzero");}if factor<0 {mirror=!mirror;}
         let j=k;while j<9 {store64(pose+j*8,load64(pose+j*8)*factor/1000000);j=j+3;}k=k+1;
     }
+    return cg_v(pose,mirror,0);
+}
+fn pc_place_scaled_bodies(parts,frame,scale) {
+    let scaled=pc_scaled_frame(frame,scale);if !scaled {return 0;}
+    let pose=load64(scaled);let mirror=load64(scaled+8);
     let polygons=cg_array();let j=0;
     while j<cg_count(parts) && !cg_error {
-        cg_join(polygons,ca_place(load64(cg_at(parts,j)+24),pose));j=j+1;
+        let placed=ca_place(load64(cg_at(parts,j)+24),pose);
+        if !j {polygons=placed;}
+        else {
+            let k=0;
+            while k<cg_count(placed) && !cg_error {cg_push_face(polygons,cg_at(placed,k));k=k+1;}
+        }
+        j=j+1;
     }
     if mirror {j=0;while j<cg_count(polygons) {cg_flip(cg_at(polygons,j));j=j+1;}}
     return polygons;
 }
-fn pc_assembly_bodies(project,item) {
-    let rows=pc_assembly_poses(j_get(item,"data"));let bodies=cg_array();let cache=cg_array();let i=0;
+// An assembly cursor owns the solved transforms and one immutable prototype
+// per referenced part. All mates are solved together, even across batches.
+fn pc_geometry_cursor(project,item) {
+    let data=j_get(item,"data");let rows=pc_assembly_poses(data);
+    if cg_error || !rows {return 0;}
+    let cache=cg_array();let indexed=pc_pose_index(cg_count(rows));let i=0;
+    let placed=cg_reserve(cg_count(rows));
     while i<cg_count(rows) && !cg_error {
         let row=cg_at(rows,i);let instance=load64(row+8);let id=j_string(instance,"partId");
-        let prototype=ca_find(cache,id);
+        let prototype=pc_pose_find(indexed,cache,id);
         if !prototype {
             let part=pc_find(j_get(project,"items"),id);
             if !m_eq(j_string(part,"type"),"part") {return cg_fail("Assembly instance references a missing part");}
             prototype=cg_v(id,pc_part_bodies(part),0);cg_push(cache,prototype);
         }
-        let polygons=pc_place_scaled_bodies(load64(prototype+8),load64(row+24),load64(row+40));
-        if cg_error {return 0;}
         let name=j_string(instance,"name");if !m_len(name) {name=load64(row);}
-        cad_part(bodies,polygons,load64(row),name,"#82b38e");i=i+1;
+        cg_push(placed,cg_v(row,load64(prototype+8),name));i=i+1;
+    }
+    if cg_error {return 0;}
+    let cursor=m_take(32);store64(cursor,placed);store64(cursor+8,0);
+    store64(cursor+16,data);store64(cursor+24,0);return cursor;
+}
+fn pc_cursor_bodies(cursor,count) {
+    let bodies=cg_reserve(count);let i=load64(cursor+8);let end=i+count;
+    while i<end && !cg_error {
+        let entry=cg_at(load64(cursor),i);let row=load64(entry);
+        let polygons=pc_place_scaled_bodies(load64(entry+8),load64(row+24),load64(row+40));
+        if cg_error {return 0;}
+        if load64(cursor+24) && !pc_weld_occurrence(load64(cursor+24),polygons) {return 0;}
+        cad_part(bodies,polygons,load64(row),load64(entry+16),"#82b38e");i=i+1;
     }
     return bodies;
+}
+fn pc_assembly_bodies(project,item) {
+    let cursor=pc_geometry_cursor(project,item);if !cursor {return 0;}
+    return pc_cursor_bodies(cursor,cg_count(load64(cursor)));
+}
+fn cad_project_mesh_cursor(project) {
+    cg_begin();let item=cad_project_item(project);
+    if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select a v4 assembly");}
+    let cursor=pc_geometry_cursor(project,item);if !cursor {return 0;}
+    if cg_count(load64(cursor))>1 {store64(cursor+24,pc_assembly_seams(load64(cursor)));}
+    if cg_error {return 0;}return cursor;
+}
+fn cad_project_mesh_remaining(cursor) {
+    if !cursor {return 0;}
+    return cg_count(load64(cursor))-load64(cursor+8);
+}
+// The caller may release the mesh after consuming a batch. All memory
+// retained by the cursor was allocated at creation. Local mesh indices
+// restart at zero. Failure leaves the next occurrence unchanged for retry.
+fn cad_project_mesh_next(cursor,count) {
+    cg_begin();
+    if !cursor || count<1 {return cg_fail("Expected an assembly cursor and a positive batch size");}
+    let left=cad_project_mesh_remaining(cursor);if !left {return 0;}
+    if count>left {count=left;}
+    pc_assembly_budget(load64(cursor+16));
+    let bodies=pc_cursor_bodies(cursor,count);if cg_error {return 0;}
+    let mesh=cg_tessellate(bodies);if cg_error || j_get(mesh,"error") {return 0;}
+    store64(cursor+8,load64(cursor+8)+count);return mesh;
+}
+
+// Validate a bulk edit within the same limits used to read it. Estimate
+// batch size from prototype face counts before allocating any world rings.
+// Triangulation can add subdivisions, so a failed batch may need a retry.
+fn pc_check_instance_batches(project) {
+    let saved=ct_scratch_begin();let cursor=cad_project_mesh_cursor(project);if !cursor {return 0;}
+    let placed=load64(cursor);let target=cg_triangle_limit/2;if target>16384 {target=16384;}
+    while cad_project_mesh_remaining(cursor) {
+        let start=load64(cursor+8);let count=0;let faces=0;
+        while start+count<cg_count(placed) && count<512 && faces<target {
+            let parts=load64(cg_at(placed,start+count)+8);let i=0;
+            while i<cg_count(parts) {faces=faces+cg_count(load64(cg_at(parts,i)+24));i=i+1;}
+            if !count || faces<=target {count=count+1;}
+        }
+        let mark=m_mark();
+        while !cad_project_mesh_next(cursor,count) {
+            if count==1 {return 0;}
+            m_reset(mark);count=count/2;
+        }
+        m_reset(mark);
+    }
+    ct_scratch_end(saved);return 1;
 }
 
 fn pc_pose_json(x,y,z) {
@@ -346,7 +410,7 @@ fn cad_project_instance_transform(project,id) {
 }
 fn cad_project_replace_instance_part(project,id,part_id) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let instance=pc_find(j_get(j_get(item,"data"),"instances"),id);
     if !m_len(id) || !instance {return cg_fail("Select an existing instance");}
@@ -365,7 +429,7 @@ fn cad_project_set_instance_component(project,id,group,axis,value) {
     if !m_eq(axis,"x") && !m_eq(axis,"y") && !m_eq(axis,"z") {return cg_fail("Unknown transform axis");}
     if value< -5000000000 || value>5000000000 {return cg_fail("Transform component exceeds supported range");}
     let scaling=m_eq(group,"scale");if scaling && !value {return cg_fail("Assembly scale must be nonzero");}
-    let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let data=j_get(item,"data");let instance=pc_find(j_get(data,"instances"),id);
     if !instance {return cg_fail("Select an existing instance");}
@@ -427,7 +491,7 @@ fn pc_connector_owner_set(row,owner) {
 fn cad_project_reassign_connector(project,owner,id,next_owner,next_id) {
     cg_begin();
     if !m_len(next_id) {return cg_fail("Enter a connector ID");}
-    let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let data=j_get(item,"data");let connector=pc_editable_connector(data,owner,id);
     if !connector {return 0;}
@@ -470,7 +534,7 @@ fn cad_project_set_connector_component(project,owner,id,group,axis,value) {
     if !m_eq(group,"position") && !m_eq(group,"rotation") {return cg_fail("Unknown connector frame field");}
     if !m_eq(axis,"x") && !m_eq(axis,"y") && !m_eq(axis,"z") {return cg_fail("Unknown connector frame axis");}
     if value< -5000000000 || value>5000000000 {return cg_fail("Connector frame component exceeds supported range");}
-    let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let data=j_get(item,"data");let connector=pc_editable_connector(data,owner,id);
     if !connector {return 0;}
@@ -493,7 +557,7 @@ fn cad_project_set_connector_component(project,owner,id,group,axis,value) {
 // the original home angle, instance placements and unknown fields intact.
 fn cad_project_servo_angle(project,mate_id,degrees) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let item=cad_project_item(updated);let data=j_get(item,"data");
+    let updated=cg_json_copy(project);let item=cad_project_item(updated);let data=j_get(item,"data");
     let mate=pc_find(j_get(data,"mates"),mate_id);let servo=pc_mate_servo(data,mate_id);
     if !servo || !m_eq(j_string(mate,"type"),"revolute") {return cg_fail("Select a servo-driven revolute mate");}
     return pc_set_servo_angle(updated,data,servo,degrees);
@@ -512,7 +576,7 @@ fn pc_set_servo_angle(updated,data,servo,degrees) {
 }
 fn cad_project_solve_assembly(project) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     return pc_apply_assembly(updated,j_get(item,"data"));
 }

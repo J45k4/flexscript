@@ -57,7 +57,7 @@ fn pc_revolve_cap_outline(rings) {
             }
             i=i+1;
         }
-        if best<0 {return cg_fail("Cannot triangulate the revolved profile holes");}
+        if best<0 {return cg_fail("Cannot triangulate the profile holes");}
         let combined=cg_array();i=0;
         while i<cg_count(outline) {
             cg_push(combined,cg_at(outline,i));

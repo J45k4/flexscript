@@ -64,12 +64,8 @@ fn ct_json_indices(mesh,order) {
     let triangles=cg_json_array();let at=load64(mesh+16);let left=load64(mesh)*3;
     while left {
         let n=left;if n>1362 {n=1362;}
-        let first=m_take(n*48);let row=first;let stop=first+n*48;
-        while row<stop {
-            store64(row,1);store64(row+8,load64(load64(at)+24));store64(row+16,0);
-            store64(row+24,row+48);store64(row+32,0);store64(row+40,0);
-            row=row+48;at=at+8;
-        }
+        let first=m_take(n*48);let stop=first+n*48;
+        ct_dense_indices(first,at,n,order);at=at+8*n;
         store64(stop-24,0);cg_json_push(triangles,first);store64(triangles+40,stop-48);
         left=left-n;
     }
@@ -92,6 +88,7 @@ fn ct_output_order(mesh,n,order) {
     }
     store64(points,used);return points;
 }
+
 fn cg_tessellate_faces(solids,map_faces) {
     let output=j_object();let parts=cg_json_array();let all_closed=1;
     let total=0;let i=0;let size=0;
@@ -247,11 +244,11 @@ fn ct_stl_facets(mesh,bytes,total) {
     let part=load64(parts+16);let done=0;
     while part && !cg_error {
         let indices=j_get(part,"triangles");let count=cg_j_count(indices);
-        if j_kind(indices)!=3 || count<12 || count%3 || count/3>total-done || count>16777215/8 {return 0;}
+        if j_kind(indices)!=3 || count<12 || count%3 || count/3>total-done || count>3145728 {return 0;}
         let triangle=load64(indices+16);
         // Store the triples used by the fan check contiguously, so the
         // overlap pass can also read them in the original facet order.
-        let rows=m_take(count*8);let tri=rows;
+        let rows=ct_storage(count*8);let tri=rows;
         while triangle && cg_charge(3) {
             let b_row=load64(triangle+24);let c_row=load64(b_row+24);
             if j_kind(triangle)!=1 || j_kind(b_row)!=1 || j_kind(c_row)!=1 {return 0;}

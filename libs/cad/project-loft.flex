@@ -1,32 +1,43 @@
-// Two-section ruled loft. Both sections contribute their original corners
-// to a shared sequence of normalized perimeter distances.
-import "profile.flex";
+// Section order follows the feature history. Each closed profile supplies
+// its outer contour and the same number of ordered, continuous hole loops.
+import "project-revolve.flex";
+import "surface-crossings.flex";
+import "project-loft-rails.flex";
 
 fn pc_loft_section(nodes,ref,sources) {
     let sketch=pc_find(nodes,j_string(ref,"sketchId"));
-    let frame=pc_profile_frame(nodes,sketch,sources);
-    if !frame {return 0;}
-    let region=cad_project_profile(nodes,sketch,ref);
-    if !region {return 0;}
-    if cg_count(region)!=1 {return cg_fail("Loft profiles cannot have holes");}
-    let points=load64(cg_at(region,0));let ring=cg_array();
-    let center=cg_v(0,0,0);let i=0;
-    while i<cg_count(points) && !cg_error {
-        let uv=cg_at(points,i);
-        let world=pc_world(frame,load64(uv),load64(uv+8),0);
-        cg_push(ring,cg_v(world,uv,0));let k=0;
-        while k<24 {store64(center+k,load64(center+k)+load64(world+k));k=k+8;}
-        i=i+1;
+    let frame=pc_profile_frame(nodes,sketch,sources);if !frame {return 0;}
+    let region=cad_project_profile(nodes,sketch,ref);if !region {return 0;}
+    if j_get(ref,"offset") {
+        let o=pc_world(frame,0,0,cg_number(j_get(ref,"offset")));
+        frame=pc_frame(o,load64(frame+8),load64(frame+16),load64(frame+24),load64(frame+32));
     }
-    if cg_error {return 0;}
-    let k=0;while k<24 {store64(center+k,load64(center+k)/cg_count(points));k=k+8;}
-    return cg_v(ring,frame,center);
+    let rings=cg_array();let center=cg_v(0,0,0);let h=0;
+    while h<cg_count(region) && !cg_error {
+        let points=load64(cg_at(region,h));let ring=cg_array();let i=0;
+        if cg_count(points)<3 {return cg_fail("Loft section needs a closed contour");}
+        while i<cg_count(points) && !cg_error {
+            let uv=cg_at(points,i);let world=pc_world(frame,load64(uv),load64(uv+8),0);
+            cg_push(ring,cg_v(world,uv,0));
+            if !h {
+                let k=0;
+                while k<24 {store64(center+k,load64(center+k)+load64(world+k));k=k+8;}
+            }
+            i=i+1;
+        }
+        cg_push(rings,ring);h=h+1;
+    }
+    if cg_error || !cg_count(rings) {return cg_fail("Loft profile is empty");}
+    let k=0;let count=cg_count(cg_at(rings,0));
+    while k<24 {store64(center+k,load64(center+k)/count);k=k+8;}
+    let section=m_take(40);store64(section,rings);store64(section+8,frame);store64(section+16,center);
+    store64(section+24,0);store64(section+32,ref);return section;
 }
 fn pc_loft_parameters(ring) {
     let total=0;let i=0;let count=cg_count(ring);
     while i<count {
         let a=cg_at(ring,i);let b=cg_at(ring,(i+1)%count);
-        store64(a+16,total);let length=cg_sqrt(cg_distance2(load64(a),load64(b)));
+        store64(a+16,total);let length=cg_distance(load64(a),load64(b));
         if !length {return cg_fail("Loft profile has a collapsed edge");}
         total=total+length;i=i+1;
     }
@@ -42,141 +53,173 @@ fn pc_loft_sample(ring,next,t) {
     if t-lower<1000 {return load64(a);}
     let p=load64(a);let q=load64(b);let out=cg_v(0,0,0);let k=0;
     while k<24 {
-        store64(out+k,load64(p+k)+(load64(q+k)-load64(p+k))*(t-lower)/(upper-lower));k=k+8;
+        store64(out+k,cl_mix_coord(load64(p+k),load64(q+k),t-lower,upper-lower));k=k+8;
     }
     return out;
 }
 fn pc_loft_cap(out,section,reverse) {
-    let ring=load64(section);let uv=cg_array();let i=0;
-    while i<cg_count(ring) {cg_push(uv,load64(cg_at(ring,i)+8));i=i+1;}
-    let triangles=cs_triangles(uv);let frame=load64(section+8);i=0;
+    let rings=load64(section);let outlines=cg_array();let h=0;
+    while h<cg_count(rings) && !cg_error {
+        let ring=cg_at(rings,h);let uv=cg_array();let i=0;
+        while i<cg_count(ring) && !cg_error {cg_push(uv,load64(cg_at(ring,i)+8));i=i+1;}
+        cg_push(outlines,uv);h=h+1;
+    }
+    let outline=pc_revolve_cap_outline(outlines);if !outline || cg_error {return 0;}
+    let triangles=cs_triangles(outline);let frame=load64(section+8);let i=0;
     while i<cg_count(triangles) && !cg_error {
         let tri=cg_at(triangles,i);let vertices=cg_array();let j=0;
         while j<3 {
             let k=j;if reverse {k=2-j;}
             let p=load64(tri+k*8);cg_push(vertices,pc_world(frame,load64(p),load64(p+8),0));j=j+1;
         }
-        cg_push(out,cg_poly(vertices));i=i+1;
+        cg_push_face(out,cg_poly(vertices));i=i+1;
     }
     return !cg_error;
 }
-// Each face stores its bounding box and its three inward edge half-planes.
-// Shared edges and vertices are allowed. Overlap in a face interior is not.
-fn pc_loft_face_info(poly) {
-    let info=m_take(104);store64(info,poly);let verts=load64(poly);let j=0;
-    while j<3 {
-        let p=cg_at(verts,j);let q=cg_at(verts,(j+1)%3);let k=0;
+fn pc_loft_validate(shape) {return ct_check_crossings(shape,"Loft surface intersects itself");}
+fn cl_direction(section,delta) {
+    let frame=load64(section+8);let d=cg_dot(load64(frame+24),delta);
+    if load64(frame+32) {d=-d;}
+    if !d {return cg_fail("Loft profile is edge-on to the loft direction");}
+    let sign=1;if d<0 {sign=-1;}
+    if load64(section+24) && sign!=load64(section+24) {return cg_fail("Loft reverses through an intermediate section");}
+    store64(section+24,sign);return 1;
+}
+// Match a section to the start seam of its predecessor. Preserve the
+// original two-section nearest-point convention, including mirrored frames.
+fn cl_orient(sections,h) {
+    let oriented=cg_array();let i=0;
+    while i<cg_count(sections) && !cg_error {
+        let s=cg_at(sections,i);let ring=cg_at(load64(s),h);let n=cg_count(ring);
+        let reverse=load64(s+24)!=load64(cg_at(sections,0)+24);
+        let seam=0;if !h {seam=j_get(load64(s+32),"startVertex");}
+        let start=0;
+        if seam {
+            start=j_value(seam);
+            if j_kind(seam)!=1 || start<0 || start>=n {return cg_fail("Loft startVertex is outside its profile");}
+        }else if i {
+            let from=load64(cg_at(cg_at(oriented,i-1),0));
+            let best=-1;let j=0;
+            while j<n && cg_step() {
+                let k=j;if reverse {k=n-1-j;}
+                let p=load64(cg_at(ring,k));
+                let dist=cg_distance(from,p);
+                if best<0 || dist<best {best=dist;start=k;}
+                j=j+1;
+            }
+        }
+        let ordered=cg_array();let j=0;
+        while j<n && !cg_error {
+            let k=(start+j)%n;if reverse {k=(start+n-j)%n;}
+            cg_push(ordered,cg_at(ring,k));j=j+1;
+        }
+        if !pc_loft_parameters(ordered) {return 0;}
+        cg_push(oriented,ordered);i=i+1;
+    }
+    return oriented;
+}
+// Merge the normalized perimeters once across every station. Adjacent spans
+// therefore use identical vertices at their common section, including when
+// the two outer profiles have completely different corner counts.
+fn cl_columns(rings,rails) {
+    let cols=cg_array();let n=cg_count(rings);let next=cg_zero_words(n);let r=0;
+    while !cg_error {
+        let pos=1000000000;let i=0;
+        if r<cg_count(rails) {pos=load64(cg_at(rails,r));}
+        while i<n && cg_step() {
+            let p=cg_at(cg_at(rings,i),load64(next+i*8));
+            if p && load64(p+16)<pos {pos=load64(p+16);}
+            i=i+1;
+        }
+        if cg_error {return 0;}
+        if pos==1000000000 {return cols;}
+        let column=cg_array();i=0;
+        while i<n && !cg_error {
+            let ring=cg_at(rings,i);let slot=next+8*i;let k=load64(slot);let p=cg_at(ring,k);
+            if p && load64(p+16)-pos<1000 {
+                cg_push(column,load64(p));store64(slot,k+1);
+            }else {cg_push(column,pc_loft_sample(ring,k,pos));}
+            i=i+1;
+        }
+        if r<cg_count(rails) && load64(cg_at(rails,r))-pos<1000 {
+            store64(cg_at(rails,r)+16,column);r=r+1;
+        }
+        cg_push(cols,cg_v(pos,column,0));
+    }
+    return 0;
+}
+fn cl_slice(cols,rails,span,t,smooth) {
+    let slice=cg_array();let offsets=0;let i=0;
+    if t && t!=1000000 && cg_count(rails) {offsets=cl_rail_offsets(rails,span,t,smooth);}
+    while i<cg_count(cols) && !cg_error {
+        let col=cg_at(cols,i);
+        let p=cl_station(load64(col+8),span,t,smooth);
+        if offsets {p=cl_guided(p,load64(col),offsets);}
+        let k=0;
         while k<24 {
-            let x=load64(p+k);
-            if !j || x<load64(info+8+k) {store64(info+8+k,x);}
-            if !j || x>load64(info+32+k) {store64(info+32+k,x);}
+            if cg_abs(load64(p+k))>5000000000 {return cg_fail("Loft exceeds +/-5000 mm");}
             k=k+8;
         }
-        let inward=cg_normal(cg_cross(load64(poly+8),cg_sub(q,p)));
-        if !inward {return cg_fail("Degenerate loft facet");}
-        store64(info+56+j*16,inward);store64(info+64+j*16,cg_dot(inward,p));j=j+1;
+        cg_push(slice,p);i=i+1;
     }
-    return info;
+    return slice;
 }
-fn pc_loft_inside(face,point,tolerance) {
-    let i=0;while i<3 {
-        if cg_dot(load64(face+56+i*16),point)-load64(face+64+i*16)<tolerance {return 0;}
+fn cl_band(out,left,right,forward) {
+    let i=0;let n=cg_count(left);
+    while i<n && !cg_error {
+        let j=(i+1)%n;let p=cg_at(left,i);let q=cg_at(left,j);
+        let r=cg_at(right,i);let s=cg_at(right,j);let before=cg_count(out);
+        if forward {cg_face(out,p,q,s,0);cg_face(out,p,s,r,0);}
+        else {cg_face(out,q,p,s,0);cg_face(out,s,p,r,0);}
+        if cg_count(out)!=before+2 {return cg_fail("Degenerate loft band");}
         i=i+1;
-    }
-    return 1;
-}
-fn pc_loft_separated(face,vertices) {
-    let i=0;
-    while i<3 {
-        let plane=face+56+i*16;let j=0;
-        while j<3 && cg_dot(load64(plane),cg_at(vertices,j))-load64(plane+8)<=4 {j=j+1;}
-        if j==3 {return 1;}i=i+1;
-    }
-    return 0;
-}
-fn pc_loft_face_crosses(face,other) {
-    let poly=load64(face);let verts=load64(load64(other));let normal=load64(poly+8);let offset=load64(poly+16);
-    let pos=0;let neg=0;let i=0;
-    while i<3 {
-        let a=cg_at(verts,i);let b=cg_at(verts,(i+1)%3);
-        let da=cg_dot(normal,a)-offset;let db=cg_dot(normal,b)-offset;
-        if da>4 {pos=1;}else if da< -4 {neg=1;}else if pc_loft_inside(face,a,5) {return 1;}
-        if (da>4 && db< -4) || (da< -4 && db>4) {
-            let t=da*1000000000/(da-db);let hit=cg_v(0,0,0);let k=0;
-            while k<24 {store64(hit+k,load64(a+k)+(load64(b+k)-load64(a+k))*t/1000000000);k=k+8;}
-            let corners=load64(poly);let j=0;
-            while j<3 && cg_distance2(hit,cg_at(corners,j))>64 {j=j+1;}
-            if j==3 && pc_loft_inside(face,hit,-3) {return 1;}
-        }
-        i=i+1;
-    }
-    if !pos && !neg {
-        return !pc_loft_separated(face,verts) && !pc_loft_separated(other,load64(poly));
-    }
-    return 0;
-}
-fn pc_loft_validate(shape) {
-    let infos=cg_array();let i=0;
-    while i<cg_count(shape) && !cg_error {
-        let face=pc_loft_face_info(cg_at(shape,i));if !face {return 0;}
-        let j=0;while j<i {
-            if !cg_step() {return 0;}
-            let other=cg_at(infos,j);let k=0;
-            while k<24 && load64(face+8+k)<=load64(other+32+k)+4 && load64(other+8+k)<=load64(face+32+k)+4 {k=k+8;}
-            if k==24 && (pc_loft_face_crosses(face,other) || pc_loft_face_crosses(other,face)) {
-                return cg_fail("Loft surface intersects itself");
-            }
-            j=j+1;
-        }
-        cg_push(infos,face);i=i+1;
     }
     return !cg_error;
 }
 fn pc_loft(nodes,feature,sources) {
-    let refs=j_get(feature,"profiles");
-    if j_kind(refs)!=3 || cg_j_count(refs)!=2 {return cg_fail("Loft needs exactly two profiles");}
+    let refs=j_get(feature,"profiles");let n=cg_j_count(refs);
+    if j_kind(refs)!=3 || n<2 || n>cg_vertex_limit {return cg_fail("Loft needs at least two profiles within the mesh budget");}
     let op=j_string(feature,"operation");
-    if !m_eq(op,"newBody") && !m_eq(op,"join") {return cg_fail("Loft operation must be newBody or join");}
-    let first=pc_loft_section(nodes,pc_first(refs),sources);if !first {return 0;}
-    let second=pc_loft_section(nodes,load64(pc_first(refs)+24),sources);if !second {return 0;}
-    let delta=cg_sub(load64(second+16),load64(first+16));
-    if cg_distance2(load64(first+16),load64(second+16))<10000 {return cg_fail("Loft profiles must not share a centre");}
-    let fa=load64(first+8);let fb=load64(second+8);
-    let da=cg_dot(load64(fa+24),delta);if load64(fa+32) {da=-da;}
-    let db=cg_dot(load64(fb+24),delta);if load64(fb+32) {db=-db;}
-    if !da || !db {return cg_fail("Loft profile is edge-on to the loft direction");}
-    let a=load64(first);let original=load64(second);let n=cg_count(original);
-    let b=cg_array();let best=-1;let start=0;let i=0;let reverse=(da>0)!=(db>0);
-    while i<n {
-        let k=i;if reverse {k=n-1-i;}
-        let d=cg_distance2(load64(cg_at(a,0)),load64(cg_at(original,k)));
-        if best<0 || d<best {best=d;start=k;}i=i+1;
+    if !m_eq(op,"newBody") && !m_eq(op,"join") && !m_eq(op,"cut") {return cg_fail("Loft operation must be newBody, join or cut");}
+    let mode=j_string(feature,"interpolation");let smooth=m_eq(mode,"smooth");
+    if j_get(feature,"interpolation") && !smooth && !m_eq(mode,"ruled") {return cg_fail("Choose ruled or smooth loft interpolation");}
+    let curved=smooth || cg_j_count(j_get(feature,"guides"));
+    let steps=1;if curved {steps=8;}
+    if j_get(feature,"steps") {steps=j_integer(feature,"steps");}
+    if steps<1 || (curved && steps<2) || steps>cg_triangle_limit/(6*(n-1)) {return cg_fail("Invalid loft step count for the mesh budget");}
+    let sections=cg_array();let ref=pc_first(refs);let prev=0;
+    while ref && !cg_error {
+        let section=pc_loft_section(nodes,ref,sources);if !section {return 0;}
+        if prev {
+            if cg_count(load64(prev))!=cg_count(load64(section)) {return cg_fail("Loft sections must have the same number of holes");}
+            let delta=cg_sub(load64(section+16),load64(prev+16));
+            if cg_distance2(load64(prev+16),load64(section+16))<10000 {return cg_fail("Adjacent loft profiles must not share a centre");}
+            if !cl_direction(prev,delta) || !cl_direction(section,delta) {return 0;}
+        }
+        cg_push(sections,section);prev=section;ref=load64(ref+24);
     }
-    i=0;while i<n {
-        let k=(start+i)%n;if reverse {k=(start+n-i)%n;}
-        cg_push(b,cg_at(original,k));i=i+1;
+    if cg_error {return 0;}
+    let first=cg_at(sections,0);let last=cg_at(sections,n-1);let loops=cg_count(load64(first));
+    let guides=cl_guides(feature,n,loops);if !guides || cg_error {return 0;}
+    let solid=cg_array();let h=0;
+    while h<loops && !cg_error {
+        let rails=cg_at(guides,h);let rings=cl_orient(sections,h);if !rings || cg_error {return 0;}
+        let cols=cl_columns(rings,rails);if !cols || cg_error {return 0;}
+        let faces=2*cg_count(cols)*steps*(n-1)+cg_count(solid);
+        if faces>cg_triangle_limit {return cg_fail("Loft exceeds the active mesh budget");}
+        let left=cl_slice(cols,rails,0,0,smooth);let span=0;
+        while span<n-1 && !cg_error {
+            let k=1;
+            while k<=steps && !cg_error {
+                let right=cl_slice(cols,rails,span,k*1000000/steps,smooth);
+                if !cl_band(solid,left,right,(load64(first+24)>0)==(h==0)) {return 0;}
+                left=right;k=k+1;
+            }
+            span=span+1;
+        }
+        h=h+1;
     }
-    if !pc_loft_parameters(a) || !pc_loft_parameters(b) {return 0;}
-    let left=cg_array();let right=cg_array();let ia=0;let ib=0;
-    while ia<cg_count(a) || ib<n {
-        let ta=1000000000;let tb=1000000000;
-        if ia<cg_count(a) {ta=load64(cg_at(a,ia)+16);}
-        if ib<n {tb=load64(cg_at(b,ib)+16);}
-        let t=ta;if tb<t {t=tb;}
-        if ia<cg_count(a) && ta-t<1000 {cg_push(left,load64(cg_at(a,ia)));ia=ia+1;}
-        else {cg_push(left,pc_loft_sample(a,ia,t));}
-        if ib<n && tb-t<1000 {cg_push(right,load64(cg_at(b,ib)));ib=ib+1;}
-        else {cg_push(right,pc_loft_sample(b,ib,t));}
-    }
-    let solid=cg_array();i=0;
-    while i<cg_count(left) && !cg_error {
-        let j=(i+1)%cg_count(left);let p=cg_at(left,i);let q=cg_at(left,j);
-        let r=cg_at(right,i);let s=cg_at(right,j);
-        if da>0 {cg_face(solid,p,q,s,0);cg_face(solid,p,s,r,0);}
-        else {cg_face(solid,q,p,r,0);cg_face(solid,q,r,s,0);}
-        i=i+1;
-    }
-    pc_loft_cap(solid,first,da>0);pc_loft_cap(solid,second,db<0);
+    if !pc_loft_cap(solid,first,load64(first+24)>0) || !pc_loft_cap(solid,last,load64(last+24)<0) {return 0;}
     if !pc_loft_validate(solid) {return 0;}
     return solid;
 }

@@ -69,16 +69,17 @@ fn cm_face(out,a,b,c,normal) {
     if !normal {return cg_fail("Degenerate surface triangle");}
     let ring=cg_reserve(3);store64(ring,3);let data=load64(ring+16);
     store64(data,a);store64(data+8,b);store64(data+16,c);
-    return cg_push(out,cg_v(ring,normal,cg_dot(normal,a)));
+    return cg_push_face(out,cg_v(ring,normal,cg_dot(normal,a)));
 }
 // Remove repeated triangles in either cyclic order. Opposite copies cancel
 // (an internal interface), repeated copies with the same winding coalesce.
 fn cm_deduplicate(mesh) {
     let n=load64(mesh);let bins=cg_table_size(n*2);
-    // Bound the contiguous rows by both the CAD and arena limits.
-    let capacity=n;if capacity>cg_vertex_limit {capacity=cg_vertex_limit;}
-    if capacity>16777215/40 {return cg_fail("Surface exceeds the face budget");}
-    let saved=m_state();let table=cg_zero_words(bins);let order=m_take(capacity*40);let count=0;
+    // The deduplication index has one row per face, including on an XL
+    // surface with many more triangles than distinct vertices.
+    if n>cg_triangle_limit {return cg_fail("Surface exceeds the face budget");}
+    let saved=m_state();let table=cg_zero_words(bins);let order=ct_storage(n*40);let count=0;
+    if !order {return 0;}
     let data=load64(mesh+16);let i=0;
     while i<n && cg_step() {
         let p=data+i*24;let a=load64(p);let b=load64(p+8);let c=load64(p+16);
@@ -92,7 +93,6 @@ fn cm_deduplicate(mesh) {
             let row=load64(slot);
             while row && load64(row)!=key && cg_step() {row=load64(row+32);}
             if !row {
-                if count>=capacity {return cg_fail("Geometry polygon/vertex limit exceeded");}
                 row=order+count*40;count=count+1;store64(row,key);store64(row+8,0);store64(row+16,0);
                 store64(row+24,0);store64(row+32,load64(slot));store64(slot,row);
             }
@@ -166,11 +166,12 @@ fn cm_collect_normals(job,mesh,clean) {
 fn cm_graph(mesh,normals) {
     if !mesh || cg_error {return 0;}
     let n=load64(mesh);let vertices=cg_count(cg_mesh_vertices);
-    if n<4 || n>cg_vertex_limit || n>16777215/56 {return cg_fail("Surface needs a closed solid within the face budget");}
+    if n<4 || n>cg_triangle_limit {return cg_fail("Surface needs a closed solid within the face budget");}
     let heads=cg_zero_words(vertices);let faces=cg_reserve(n);
     let p=load64(mesh+16);let i=0;
     // Keep only accepted faces in the packed prefix used by edge validation.
-    let rows=m_take(56*n);let edges=m_take(48*n);let f=rows;
+    let rows=ct_storage(56*n);let edges=ct_storage(48*n);let f=rows;
+    if !rows || !edges {return 0;}
     while i<n && cg_charge(3) {
         let a=load64(p);let b=load64(p+8);let c=load64(p+16);
         let normal=0;
@@ -181,7 +182,7 @@ fn cm_graph(mesh,normals) {
         if normal {
             let link=edges+i*48;
             store64(f,a);store64(f+8,b);store64(f+16,c);
-            store64(f+24,normal);store64(f+32,0);cg_push(faces,f);
+            store64(f+24,normal);store64(f+32,0);cg_push_face(faces,f);
             cm_link_face(heads,a,f,link);cm_link_face(heads,b,f,link+16);cm_link_face(heads,c,f,link+32);
             f=f+56;
         }

@@ -36,6 +36,20 @@ fn cg_begin() {
     cg_deadline=cg_now()+1500;
     return 0;
 }
+// Budgets apply to one evaluation. Only a selected project item or an
+// explicit imperative entry point can request the additional work.
+fn cg_mesh_budget(name,smooth) {
+    if m_eq(name,"large") {
+        cg_work_limit=40000000;cg_triangle_limit=100000;cg_vertex_limit=65536;
+        if smooth {cg_triangle_limit=131072;}
+        cg_deadline=cg_now()+15000;
+    }else if m_eq(name,"xl") {
+        cg_work_limit=100000000;cg_triangle_limit=1048576;cg_vertex_limit=524288;
+        cg_deadline=cg_now()+30000;
+    }else if m_len(name) && !m_eq(name,"default") {return cg_fail("Choose a default, large or xl mesh budget");}
+    if smooth && cg_vertex_limit<65536 {cg_vertex_limit=65536;}
+    return 1;
+}
 fn cg_fail(message) {
     if !cg_error {
         cg_error=message;
@@ -79,7 +93,8 @@ fn cg_zero_words(n) {
     while p<end {store64(p,0);p=p+8;}
     return data;
 }
-// Arrays hold length, capacity, data and optional packed vertex storage.
+// Arrays hold length, capacity, data and an optional tag. A shape may
+// retain packed mesh storage. A clipped vertex ring retains a plane point.
 // Reserve an exact number of entries for short rings. cg_push still checks
 // the current limit and grows the array for polygons split more than once.
 fn cg_reserve(n) {
@@ -152,20 +167,34 @@ fn cg_grow(a,n) {
     store64(a+8,size);store64(a+16,data);
     return 0;
 }
-fn cg_push(a,item) {
+fn cg_push_limit(a,item,limit) {
     if !cg_step() || !item {return 0;}
     let n=load64(a);
-    if n>=cg_vertex_limit {return cg_fail("Geometry polygon/vertex limit exceeded");}
+    if n>=limit {return cg_fail("Geometry polygon/vertex limit exceeded");}
     if n==load64(a+8) {cg_grow(a,n);}
     store64(a+24,0);store64(load64(a+16)+n*8,item);
     store64(a,n+1);
     return item;
+}
+fn cg_push(a,item) {return cg_push_limit(a,item,cg_vertex_limit);}
+// A closed triangular surface can have twice as many faces as points.
+// Face lists and face queues must not consume the vertex-count allowance.
+fn cg_push_face(a,item) {
+    let limit=cg_vertex_limit;if limit<cg_triangle_limit {limit=cg_triangle_limit;}
+    return cg_push_limit(a,item,limit);
 }
 fn cg_join(a,b) {
     let i=0;
     while i<cg_count(b) && !cg_error {
         cg_push(a,cg_at(b,i));
         i=i+1;
+    }
+    return a;
+}
+fn cg_join_faces(a,b) {
+    let i=0;
+    while i<cg_count(b) && !cg_error {
+        cg_push_face(a,cg_at(b,i));i=i+1;
     }
     return a;
 }
@@ -279,7 +308,7 @@ fn cg_face(out,a,b,c,d) {
     let vertices=cg_reserve(n);store64(vertices,n);
     store64(vertices+32,a);store64(vertices+40,b);store64(vertices+48,c);
     if d {store64(vertices+56,d);}
-    cg_push(out,cg_poly(vertices));
+    cg_push_face(out,cg_poly(vertices));
     return 0;
 }
 fn cg_flip(poly) {
@@ -288,6 +317,7 @@ fn cg_flip(poly) {
     let vertices=cg_reserve(count);store64(vertices,count);
     let at=vertices+32;let source=load64(old+16);let i=count;
     while i {i=i-1;store64(at,load64(source+i*8));at=at+8;}
+    store64(vertices+24,load64(old+24));
     let n=load64(poly+8);
     store64(poly,vertices);
     store64(poly+8,cg_v(-load64(n),-load64(n+8),-load64(n+16)));
@@ -295,15 +325,15 @@ fn cg_flip(poly) {
     return 0;
 }
 fn cg_copy(polys) {
-    let out=cg_array();
+    let out=cg_reserve(cg_count(polys));
     let i=0;
-    while i<cg_count(polys) {
+    while i<cg_count(polys) && !cg_error {
         let old=cg_at(polys,i);
         let p=m_take(24);
         store64(p,load64(old));
         store64(p+8,load64(old+8));
         store64(p+16,load64(old+16));
-        cg_push(out,p);
+        cg_push_face(out,p);
         i=i+1;
     }
     return out;
@@ -401,6 +431,17 @@ fn cg_json_number(n) {
 // Only pass arrays created here; parsed document arrays remain ordinary JSON.
 fn cg_json_array() {
     return j_new(3,0);
+}
+// Copy the node links directly. Formatting a dense edit as intermediate
+// JSON would couple the model size to the UI response buffer. Strings,
+// decimal spellings and field names are immutable.
+fn cg_json_copy(src) {
+    if !src {return 0;}
+    let dest=j_new(j_kind(src),j_value(src));let p=load64(src+16);
+    while p {
+        j_add(dest,load64(p+32),cg_json_copy(p));p=load64(p+24);
+    }
+    return dest;
 }
 fn cg_json_push(array,value) {
     store64(value+32,0);let tail=load64(array+40);

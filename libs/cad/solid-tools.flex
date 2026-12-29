@@ -1,9 +1,12 @@
 // Shared data-only dispatch for standalone CSG nodes and native v4 history.
 // Dimensions are decimal mm in documents, integer nm inside the kernel.
 import "implicit.flex";
+import "bezier-patch.flex";
+import "perforated-plate.flex";
 
 fn cg_tool_generator(kind) {
-    return m_eq(kind,"point-hull") || m_eq(kind,"implicit") || m_eq(kind,"repair-mesh");
+    return m_eq(kind,"point-hull") || m_eq(kind,"implicit") || m_eq(kind,"repair-mesh")
+        || m_eq(kind,"bezier-patch") || m_eq(kind,"perforated-plate");
 }
 fn cg_tool_unary(kind) {
     return m_eq(kind,"hull") || m_eq(kind,"cleanup") || m_eq(kind,"simplify")
@@ -51,6 +54,8 @@ fn cg_implicit_node(row) {
     return cg_isosurface(field,j_integer(row,"level"));
 }
 fn cg_tool_create(kind,row) {
+    if m_eq(kind,"bezier-patch") {return cg_bezier_patch(row);}
+    if m_eq(kind,"perforated-plate") {return cg_perforated_plate(row);}
     if m_eq(kind,"implicit") {return cg_implicit_node(row);}
     if m_eq(kind,"point-hull") {return cg_hull_points(cg_read_points(j_get(row,"points")));}
     if m_eq(kind,"repair-mesh") {
@@ -79,6 +84,6 @@ fn cg_tool_combine(kind,a,b) {
     if m_eq(kind,"union") || m_eq(kind,"subtract") || m_eq(kind,"intersect") {return cg_boolean(a,b,kind);}
     if m_eq(kind,"minkowski-sum") {return cg_minkowski_sum(a,b);}
     if m_eq(kind,"minkowski-difference") {return cg_minkowski_difference(a,b);}
-    if m_eq(kind,"hull-pair") {return cg_hull(cg_join(cg_copy(a),b));}
+    if m_eq(kind,"hull-pair") {return cg_hull(cg_join_faces(cg_copy(a),b));}
     return cg_fail("Unknown binary solid tool");
 }

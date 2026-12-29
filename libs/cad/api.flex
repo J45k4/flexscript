@@ -5,6 +5,13 @@ import "mesh-input.flex";
 fn cad_begin() {
     return cg_begin();
 }
+fn cad_begin_with_budget(name) {cg_begin();return cg_mesh_budget(name,0);}
+fn cad_bezier_patch(config) {return cg_bezier_patch(config);}
+fn cad_perforated_plate(config) {return cg_perforated_plate(config);}
+fn cad_indexed_mesh(vertices,triangles) {
+    let node=j_object();j_add(node,"vertices",cg_json_copy(vertices));j_add(node,"triangles",cg_json_copy(triangles));
+    return cf_solid(node);
+}
 fn cad_coordinate(value) {
     if value< -5000 || value>5000 {
         cg_fail("CAD coordinates must be within +/-5000");

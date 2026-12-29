@@ -32,6 +32,6 @@ fn main() {
     let slide=j_parse("{\"meshBudget\":\"xl\",\"instances\":[{\"id\":\"slide\",\"transform\":{\"translation\":{\"x\":0,\"y\":0,\"z\":9}}}],\"connectors\":[{\"id\":\"origin\",\"instanceId\":null},{\"id\":\"end\",\"instanceId\":\"slide\"}],\"mates\":[{\"id\":\"motion\",\"type\":\"prismatic\",\"electricDrive\":{\"positionMm\":3.5},\"a\":{\"connectorId\":\"origin\",\"instanceId\":null},\"b\":{\"instanceId\":\"slide\",\"connectorId\":\"end\"}}]}");
     let rows=pc_assembly_poses(slide);m_assert(rows && !cg_error,"world-driven slider");
     m_assert(load64(load64(cg_at(rows,0)+24)+88)==3500000,"world drive overrides saved pose");
-    m_assert(cg_triangle_limit==393216 && cg_vertex_limit==196608,"XL assembly limits");
+    m_assert(cg_triangle_limit==1048576 && cg_vertex_limit==524288,"XL assembly limits");
     return 0;
 }

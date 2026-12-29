@@ -1,6 +1,6 @@
 // Closed triangular faceted data in part-local millimetres. No exchange
 // parser or untrusted file access is needed by the native CAD evaluator.
-import "math.flex";
+import "topology.flex";
 
 fn cf_hex(text) {
     if m_len(text)!=64 {return 0;}
@@ -13,28 +13,30 @@ fn cf_hex(text) {
     return 1;
 }
 
-fn cf_points(rows) {
-    if j_kind(rows)!=3 || cg_j_count(rows)<4 || cg_j_count(rows)>4096 {
-        return cg_fail("A faceted body needs 4–4096 vertices");
+// Use the very same spatial hash and 100 nm weld cube as tessellation.
+// The indexed input must already have one distinct vertex per index.
+fn cf_cell(point) {
+    let before=cg_count(cg_mesh_vertices);
+    if !cg_weld(point) {return 0;}
+    if cg_count(cg_mesh_vertices)==before {
+        return cg_fail("Faceted vertices must be distinct at native weld tolerance");
     }
-    let points=cg_array();
+    return 1;
+}
+fn cf_points(rows) {
+    let n=cg_j_count(rows);
+    if j_kind(rows)!=3 || n<4 || n>cg_vertex_limit {
+        return cg_fail("Faceted vertex count outside the active mesh budget");
+    }
+    let old=cg_mesh_vertices;let bins=cg_mesh_bins;let mask=cg_mesh_bin_mask;
+    cg_vertex_index(cg_table_size(n*2));cg_mesh_vertices=cg_reserve(n);
     let row=load64(rows+16);
     while row && !cg_error {
-        let point=cg_vector(row,0);
-        let i=0;
-        while i<cg_count(points) && !cg_error {
-            cg_step();
-            let prior=cg_at(points,i);
-            if cg_abs(load64(point)-load64(prior))<=100
-                && cg_abs(load64(point+8)-load64(prior+8))<=100
-                && cg_abs(load64(point+16)-load64(prior+16))<=100 {
-                return cg_fail("Faceted vertices must be distinct at native weld tolerance");
-            }
-            i=i+1;
-        }
-        cg_push(points,point);
+        cf_cell(cg_vector(row,0));
         row=load64(row+24);
     }
+    let points=cg_mesh_vertices;
+    cg_mesh_vertices=old;cg_mesh_bins=bins;cg_mesh_bin_mask=mask;
     return points;
 }
 
@@ -43,26 +45,26 @@ fn cf_points(rows) {
 fn cf_pair(table,halves,half,a,b) {
     let lo=a;let hi=b;
     if a>b {lo=b;hi=a;}
-    let key=1+lo*65536+hi;
-    let index=(lo*73856093+hi*19349663)&32767;
-    let entry=table+index*16;
-    while load64(entry) && load64(entry)!=key && !cg_error {
-        cg_step();
-        index=(index+1)&32767;
-        entry=table+index*16;
+    // Chained buckets use full vertex indices. A packed 16-bit edge key
+    // would alias distinct edges in detailed bodies.
+    let h=lo*73856093+hi*19349663;
+    let slot=table+16+((h^(h>>16))&load64(table))*8;
+    let links=load64(table+8);let twin=load64(slot);
+    while twin && cg_step() {
+        let next=twin+1;if !(twin%3) {next=twin-2;}
+        let u=load64(halves+twin*16);let v=load64(halves+next*16);
+        if (u==a && v==b) || (u==b && v==a) {
+            if load64(halves+twin*16+8) || u==a {
+                return cg_fail("Faceted edges must pair once in opposite directions");
+            }
+            store64(halves+twin*16+8,half);
+            store64(halves+half*16+8,twin);
+            return 1;
+        }
+        twin=load64(links+twin*8);
     }
     if cg_error {return 0;}
-    if load64(entry) {
-        let twin=load64(entry+8);
-        if load64(halves+twin*16+8) || load64(halves+twin*16)==a {
-            return cg_fail("Faceted edges must pair once in opposite directions");
-        }
-        store64(halves+twin*16+8,half);
-        store64(halves+half*16+8,twin);
-    }else {
-        store64(entry,key);
-        store64(entry+8,half);
-    }
+    store64(links+half*8,load64(slot));store64(slot,half);
     return 1;
 }
 
@@ -97,28 +99,28 @@ fn cf_connected(halves,faces) {
     let queue=cg_array();
     let seen=m_take(faces*8);let i=0;
     while i<faces {store64(seen+i*8,0);i=i+1;}
-    cg_push(queue,1);store64(seen,1);i=0;
+    cg_push_face(queue,1);store64(seen,1);i=0;
     while i<cg_count(queue) && !cg_error {
         let face=cg_at(queue,i)-1;
         let edge=1;
         while edge<=3 && !cg_error {
             let twin=(load64(halves+(face*3+edge)*16+8)-1)/3;
-            if !load64(seen+twin*8) {store64(seen+twin*8,1);cg_push(queue,twin+1);}
+            if !load64(seen+twin*8) {store64(seen+twin*8,1);cg_push_face(queue,twin+1);}
             edge=edge+1;
         }
         i=i+1;
     }
-    if cg_count(queue)!=faces {return cg_fail("Import one connected faceted shell per shape");}
+    if cg_count(queue)!=faces {return cg_fail("Expected one connected faceted shell per shape");}
     return !cg_error;
 }
 
 fn cf_solid(node) {
     let out=cg_array();
     let source=j_get(node,"import");
-    if j_kind(source)!=4 || !m_eq(j_string(source,"format"),"step-faceted-v1") || !cf_hex(j_string(source,"sha256"))
+    if source && (j_kind(source)!=4 || !m_eq(j_string(source,"format"),"step-faceted-v1") || !cf_hex(j_string(source,"sha256"))
         || j_integer(source,"entity")<1 || j_integer(source,"entity")>999999999
         || !m_len(j_string(source,"file")) || m_len(j_string(source,"file"))>160
-        || !m_len(j_string(source,"name")) || m_len(j_string(source,"name"))>96 {
+        || !m_len(j_string(source,"name")) || m_len(j_string(source,"name"))>96) {
         cg_fail("A faceted import needs its STEP source name, entity and SHA-256");return out;
     }
     let points=cf_points(j_get(node,"vertices"));
@@ -126,17 +128,19 @@ fn cf_solid(node) {
     let count=cg_count(points);
     let triangles=j_get(node,"triangles");
     let half_count=cg_j_count(triangles);
-    if j_kind(triangles)!=3 || half_count<12 || half_count>24576 || half_count%3 {
-        cg_fail("A faceted import needs 4–8192 triangles");return out;
+    if j_kind(triangles)!=3 || half_count<12 || half_count%3
+        || half_count/3>cg_triangle_limit {
+        cg_fail("Expected flat triangle indices within the active mesh budget");return out;
     }
-    let halves=m_take((half_count+1)*16);
-    let table=m_take(32768*16);
-    let incidence=m_take(count*16);
-    let i=0;
-    while i<32768 {store64(table+i*16,0);i=i+1;}
-    i=0;while i<count {store64(incidence+i*16,0);store64(incidence+i*16+8,0);i=i+1;}
+    if !cg_charge(half_count) {return out;}
+    let mesh=ct_mesh(half_count/3,0);
+    let scratch=m_state();
+    let halves=ct_storage((half_count+1)*16);
+    let bins=cg_table_size(half_count);let table=cg_zero_words(bins+2);
+    store64(table,bins-1);store64(table+8,ct_storage((half_count+1)*8));
+    let incidence=cg_zero_words(count*2);
     let row=load64(triangles+16);
-    i=1;
+    let i=1;
     while row && !cg_error {
         let point=j_value(row);
         if j_kind(row)!=1 || point<0 || point>=count {cg_fail("Faceted triangle indices must name existing vertices");return out;}
@@ -145,7 +149,6 @@ fn cf_solid(node) {
         store64(slot,i);store64(slot+8,load64(slot+8)+1);
         i=i+1;row=load64(row+24);
     }
-    let origin=cg_at(points,0);let volume=0;
     i=1;
     while i<=half_count && !cg_error {
         let a=load64(halves+i*16);let b=load64(halves+(i+1)*16);let c=load64(halves+(i+2)*16);
@@ -154,13 +157,25 @@ fn cf_solid(node) {
         cf_pair(table,halves,i+1,b,c);
         cf_pair(table,halves,i+2,c,a);
         let u=cg_at(points,a);let v=cg_at(points,b);let w=cg_at(points,c);
-        let before=cg_count(out);
-        cg_face(out,u,v,w,0);
-        if !cg_error && cg_count(out)==before {cg_fail("Faceted triangle is degenerate");return out;}
-        volume=volume+cg_volume(cg_sub(u,origin),cg_sub(v,origin),cg_sub(w,origin));
+        if !ct_triangle(mesh,u,v,w) {return out;}
         i=i+3;
     }
     if cg_error || !cf_links(halves,incidence,count,half_count) || !cf_connected(halves,half_count/3) {return out;}
-    if volume<=0 {cg_fail("Faceted body needs positive outward volume");}
+    cg_release(scratch);
+    out=cg_reserve(half_count/3);
+    let data=load64(mesh+16);let end=data+half_count*8;
+    while data<end && !cg_error {
+        let before=cg_count(out);
+        cg_face(out,load64(data),load64(data+8),load64(data+16),0);
+        if cg_count(out)==before {cg_fail("Faceted triangle is degenerate");return out;}
+        data=data+24;
+    }
+    if cg_error {return out;}
+    let box=cg_shape_bounds(out);let volume=ct_volume(mesh,box);
+    if volume<=0 {cg_fail("Faceted body needs positive outward volume");return out;}
+    store64(mesh+24,1);store64(mesh+32,box);store64(mesh+40,volume);
+    let saved=cg_mesh_vertices;cg_mesh_vertices=points;
+    ct_snapshot(mesh);cg_mesh_vertices=saved;
+    store64(out+24,cg_v(0,count,mesh));
     return out;
 }

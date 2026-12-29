@@ -66,7 +66,7 @@ fn pc_append_sketch_entity(project,nodes,entity) {
     let tail=nodes+16;let has_solid=0;
     while load64(tail) {
         let row=load64(tail);let type=j_string(row,"type");
-        if m_eq(type,"extrude") || m_eq(type,"revolve") || m_eq(type,"loft") || m_eq(type,"edgeFinish") || m_eq(type,"solidTool") {has_solid=1;}
+        if m_eq(type,"extrude") || m_eq(type,"revolve") || m_eq(type,"loft") || m_eq(type,"edgeFinish") || m_eq(type,"solidTool") || m_eq(type,"faceted") {has_solid=1;}
         tail=row+24;
     }
     j_add(nodes,0,entity);
@@ -241,7 +241,7 @@ fn pc_add_profile_feature(project,sketch_id,profile,operation,value,axis,options
 }
 fn pc_add_profile_offset(project,sketch_id,profile,operation,value,axis,options,offset) {
     if !m_eq(operation,"newBody") && !m_eq(operation,"join") && !m_eq(operation,"cut") {return cg_fail("Unknown solid operation");}
-    let result=j_parse(j_encode(project));let part=cad_project_part(result);let nodes=pc_nodes(part);
+    let result=cg_json_copy(project);let part=cad_project_part(result);let nodes=pc_nodes(part);
     let profile_id=m_cat(sketch_id,m_cat("-profile-",m_int(profile)));let row=pc_first(nodes);
     while row && !axis {
         if m_eq(j_string(row,"type"),"extrude") && m_eq(j_string(row,"sketchId"),sketch_id)
@@ -264,18 +264,112 @@ fn pc_profile_ref(sketch,index) {
     let ref=j_object();cg_j_text(ref,"sketchId",sketch);
     cg_j_text(ref,"profileId",m_cat(sketch,m_cat("-profile-",m_int(index))));return ref;
 }
+// Sketch profile numbers are one-based. Offset is signed nm along the
+// sketch normal. The saved feature stores decimal millimetres.
+fn cad_project_loft_profile(sketch,index,offset) {
+    if !m_len(sketch) || index<1 || index>cg_vertex_limit || offset< -5000000000 || offset>5000000000 {
+        return cg_fail("Invalid loft profile or offset");
+    }
+    let ref=pc_profile_ref(sketch,index);
+    if offset {j_add(ref,"offset",cg_json_number(offset));}
+    return ref;
+}
+fn pc_write_loft(feature,refs,options,op) {
+    if j_kind(refs)!=3 || cg_j_count(refs)<2 {return cg_fail("Select at least two closed profiles");}
+    if options && j_kind(options)!=4 {return cg_fail("Expected loft options");}
+    let option=0;if options {option=load64(options+16);}
+    while option {
+        let key=load64(option+32);
+        if !m_eq(key,"interpolation") && !m_eq(key,"steps") && !m_eq(key,"guides") {
+            return cg_fail(m_cat("Unknown loft option ",key));
+        }
+        option=load64(option+24);
+    }
+    pc_remove_field(feature,"interpolation");pc_remove_field(feature,"steps");pc_remove_field(feature,"guides");
+    if options {option=load64(options+16);}
+    while option {cg_j_set(feature,load64(option+32),cg_json_copy(option));option=load64(option+24);}
+    cg_j_text(feature,"operation",op);cg_j_set(feature,"profiles",cg_json_copy(refs));return 1;
+}
+fn cad_project_add_loft_sections(project,refs,options,op) {
+    cg_begin();
+    let result=cg_json_copy(project);let nodes=pc_nodes(cad_project_part(result));
+    if !nodes {return cg_fail("Select a native part for the loft");}
+    let index=pc_free_index(nodes,"native-loft-");let feature=j_object();
+    cg_j_text(feature,"id",m_cat("native-loft-",m_int(index)));cg_j_text(feature,"name",m_cat("Loft ",m_int(index)));
+    cg_j_text(feature,"type","loft");
+    if !pc_write_loft(feature,refs,options,op) {return 0;}
+    return pc_append_feature(result,feature);
+}
+fn cad_project_set_loft_sections(project,id,refs,options) {
+    cg_begin();let result=cg_json_copy(project);let node=pc_find(pc_nodes(cad_project_part(result)),id);
+    if !m_eq(j_string(node,"type"),"loft") {return cg_fail("Select an existing loft");}
+    if !pc_write_loft(node,refs,options,j_string(node,"operation")) {return 0;}
+    return pc_validate_solid_edit(result,node);
+}
 fn cad_project_add_loft(project,first,first_profile,second,second_profile,op) {
     cg_begin();
     if m_eq(first,second) {return cg_fail("Select the second profile on a different sketch");}
     if first_profile<1 || second_profile<1 {return cg_fail("Select two closed profiles");}
-    let result=j_parse(j_encode(project));let part=cad_project_part(result);
-    let nodes=pc_nodes(part);let from=pc_find(nodes,first);let to=pc_find(nodes,second);
-    if !m_eq(j_string(from,"type"),"sketch") || !m_eq(j_string(to,"type"),"sketch") {return cg_fail("Loft sketch is missing");}
-    let index=pc_free_index(nodes,"native-loft-");let feature=j_object();
-    cg_j_text(feature,"id",m_cat("native-loft-",m_int(index)));cg_j_text(feature,"name",m_cat("Loft ",m_int(index)));
-    cg_j_text(feature,"type","loft");cg_j_text(feature,"operation",op);
-    let refs=j_array();j_add(refs,0,pc_profile_ref(j_string(from,"id"),first_profile));j_add(refs,0,pc_profile_ref(j_string(to,"id"),second_profile));
-    j_add(feature,"profiles",refs);return pc_append_feature(result,feature);
+    let refs=j_array();j_add(refs,0,pc_profile_ref(first,first_profile));j_add(refs,0,pc_profile_ref(second,second_profile));
+    return cad_project_add_loft_sections(project,refs,0,op);
+}
+// The selected top-level item owns the budget. A part placed into an
+// assembly never silently increases its owner's work or time limits.
+fn cad_project_set_mesh_budget(project,budget) {
+    cg_begin();
+    if !m_eq(budget,"default") && !m_eq(budget,"large") && !m_eq(budget,"xl") {
+        return cg_fail("Choose a default, large or xl mesh budget");
+    }
+    let result=cg_json_copy(project);let item=cad_project_item(result);
+    if !m_eq(j_string(item,"type"),"part") && !m_eq(j_string(item,"type"),"assembly") {
+        return cg_fail("Select a native part or assembly");
+    }
+    let data=j_get(item,"data");if j_kind(data)!=4 {return cg_fail("Missing item data");}
+    cg_j_text(data,"meshBudget",budget);return result;
+}
+// Native, strict indexed mesh. No inferred import provenance, welding or
+// triangle deletion. The user's arrays are independent of the saved graph.
+fn cad_project_add_mesh(project,vertices,triangles,op) {
+    cg_begin();
+    if !m_eq(op,"newBody") && !m_eq(op,"join") && !m_eq(op,"cut") {return cg_fail("Unknown mesh operation");}
+    if j_kind(vertices)!=3 || j_kind(triangles)!=3 {return cg_fail("Expected vertex and triangle arrays");}
+    let result=cg_json_copy(project);let nodes=pc_nodes(cad_project_part(result));
+    if !nodes {return cg_fail("Select a native part for the mesh");}
+    let index=pc_free_index(nodes,"native-mesh-");let feature=j_object();
+    cg_j_text(feature,"id",m_cat("native-mesh-",m_int(index)));cg_j_text(feature,"type","faceted");
+    cg_j_text(feature,"name",m_cat("Mesh ",m_int(index)));cg_j_text(feature,"operation",op);
+    j_add(feature,"vertices",cg_json_copy(vertices));j_add(feature,"triangles",cg_json_copy(triangles));
+    return pc_append_feature(result,feature);
+}
+fn cad_project_set_mesh(project,id,vertices,triangles) {
+    cg_begin();
+    let result=cg_json_copy(project);let node=pc_find(pc_nodes(cad_project_part(result)),id);
+    if !m_eq(j_string(node,"type"),"faceted") || j_get(node,"import") {
+        return cg_fail("Select a native mesh without import provenance");
+    }
+    if j_kind(vertices)!=3 || j_kind(triangles)!=3 {return cg_fail("Expected vertex and triangle arrays");}
+    cg_j_set(node,"vertices",cg_json_copy(vertices));cg_j_set(node,"triangles",cg_json_copy(triangles));
+    return pc_validate_solid_edit(result,node);
+}
+fn pc_validate_solid_edit(result,node) {
+    if j_value(j_get(node,"suppressed")) {return cg_fail("Unsuppress the feature before editing");}
+    let part=cad_project_part(result);let bar=j_get(j_get(j_get(part,"data"),"tree"),"rollbackIndex");
+    if bar {
+        let row=pc_first(pc_nodes(part));let i=0;
+        while row && row!=node {if pc_model_feature(row) {i=i+1;}row=load64(row+24);}
+        if i>=j_value(bar) {return cg_fail("Move the rollback bar past the feature before editing");}
+    }
+    return pc_check_feature_mesh(result,1);
+}
+// An XL preview can be much larger than the editable feature graph.
+// Retain the graph and any diagnostic, recycling the validation mesh.
+fn pc_check_feature_mesh(result,strict) {
+    let scratch=ct_scratch_begin();let mesh=cad_project_mesh(result);
+    if !mesh || j_get(mesh,"error") || cg_error {return 0;}
+    if strict && (!j_value(j_get(mesh,"closed")) || !cg_stl_valid(mesh)) {
+        return cg_fail("Feature did not produce a closed manifold mesh");
+    }
+    ct_scratch_end(scratch);return result;
 }
 // Append a data-only solid operation to a copy of the current native part.
 // Preserve the model on invalid dimensions, topology or references.
@@ -283,9 +377,9 @@ fn cad_project_add_solid_tool(project,config) {
     cg_begin();
     let kind=j_string(config,"kind");let generator=cg_tool_generator(kind);
     if !generator && !cg_tool_unary(kind) && !cg_tool_binary(kind) {return cg_fail("Unknown solid tool kind");}
-    let result=j_parse(j_encode(project));let part=cad_project_part(result);let nodes=pc_nodes(part);
+    let result=cg_json_copy(project);let part=cad_project_part(result);let nodes=pc_nodes(part);
     if !nodes || !m_eq(j_string(part,"type"),"part") {return cg_fail("Select a native part for the solid tool");}
-    let index=pc_free_index(nodes,"native-tool-");let feature=j_parse(j_encode(config));
+    let index=pc_free_index(nodes,"native-tool-");let feature=cg_json_copy(config);
     pc_remove_field(feature,"op");
     cg_j_text(feature,"id",m_cat("native-tool-",m_int(index)));cg_j_text(feature,"type","solidTool");
     if !m_len(j_string(feature,"name")) {cg_j_text(feature,"name",m_cat(kind,m_cat(" ",m_int(index))));}
@@ -302,11 +396,32 @@ fn cad_project_add_solid_tool(project,config) {
     if j_get(feature,"suppressed") {return cg_fail("Add the feature before suppressing it");}
     return pc_append_feature(result,feature);
 }
+// Edit generator parameters in place on a private copy. Operation, identity
+// and history ordering stay fixed. JSON null removes an optional field.
+fn cad_project_set_generator(project,id,changes) {
+    cg_begin();let result=cg_json_copy(project);
+    let node=pc_find(pc_nodes(cad_project_part(result)),id);
+    if !m_eq(j_string(node,"type"),"solidTool") || !cg_tool_generator(j_string(node,"kind")) {
+        return cg_fail("Select a solid generator");
+    }
+    if j_kind(changes)!=4 {return cg_fail("Expected generator parameter changes");}
+    let p=load64(changes+16);
+    while p {
+        let key=load64(p+32);
+        if m_eq(key,"id") || m_eq(key,"type") || m_eq(key,"kind") || m_eq(key,"operation") || m_eq(key,"suppressed") {
+            return cg_fail("Cannot change generator identity or operation");
+        }
+        if !j_kind(p) {pc_remove_field(node,key);}
+        else {cg_j_set(node,key,cg_json_copy(p));}
+        p=load64(p+24);
+    }
+    return pc_validate_solid_edit(result,node);
+}
 fn cad_project_add_edge_finish(project,kind,size,references) {
     cg_begin();
     if !m_eq(kind,"fillet") && !m_eq(kind,"chamfer") {return cg_fail("Choose chamfer or fillet");}
     if size<=0 || size>5000000000 || !pc_first(references) {return cg_fail("Choose a positive size and at least one edge");}
-    let result=j_parse(j_encode(project));let nodes=pc_nodes(cad_project_part(result));
+    let result=cg_json_copy(project);let nodes=pc_nodes(cad_project_part(result));
     let index=pc_free_index(nodes,"native-edge-finish-");let node=j_object();
     cg_j_text(node,"id",m_cat("native-edge-finish-",m_int(index)));cg_j_text(node,"type","edgeFinish");
     let label="Chamfer ";if m_eq(kind,"fillet") {label="Fillet ";}
@@ -322,17 +437,13 @@ fn pc_append_feature(result,feature) {
     j_add(nodes,0,feature);j_add(roots,0,j_text(id));j_add(ordered,0,j_text(id));
     // The new feature belongs below all existing features.
     pc_remove_field(tree,"rollbackIndex");
-    let mesh=cad_project_mesh(result);
-    if j_get(mesh,"error") {return 0;}
-    if m_eq(j_string(feature,"type"),"solidTool") && (!j_value(j_get(mesh,"closed")) || !cg_stl_valid(mesh)) {
-        return cg_fail("Solid tool did not produce a closed manifold mesh");
-    }
-    return result;
+    let type=j_string(feature,"type");
+    return pc_check_feature_mesh(result,m_eq(type,"solidTool") || m_eq(type,"faceted") || m_eq(type,"loft"));
 }
 // A mixed selection becomes construction. An all-construction selection becomes profile geometry.
 fn cad_project_toggle_construction(project,sketch_id,ids) {
     cg_begin();
-    let result=j_parse(j_encode(project));let nodes=pc_nodes(cad_project_part(result));
+    let result=cg_json_copy(project);let nodes=pc_nodes(cad_project_part(result));
     let selected=pc_first(ids);
     if !m_eq(j_string(pc_find(nodes,sketch_id),"type"),"sketch") || j_kind(ids)!=3 || !selected {
         return cg_fail("Select sketch geometry");
@@ -415,6 +526,7 @@ fn cad_project_world_sketch_paths(project,ids) {
             frame=pc_reference_frame(j_string(target,"plane"));
         }else if m_eq(kind,"face") {
             if !sources {
+                if !pc_assembly_budget(j_get(part,"data")) {return 0;}
                 sources=cg_array();pc_walk_features(part,sources,j_array());
                 if cg_error {return 0;}
             }
@@ -452,7 +564,7 @@ fn pc_item_path_json(items,target_id) {
 }
 fn cad_project_add_folder(project,parent_id) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let root=j_get(updated,"items");
+    let updated=cg_json_copy(project);let root=j_get(updated,"items");
     if j_kind(root)!=3 {return cg_fail("Expected project items");}
     let container=root;
     if parent_id && m_len(parent_id) {
@@ -474,7 +586,7 @@ fn cad_project_add_folder(project,parent_id) {
 }
 fn cad_project_add_item_in(project,kind,parent_id) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let root=j_get(updated,"items");
+    let updated=cg_json_copy(project);let root=j_get(updated,"items");
     if j_kind(root)!=3 {return cg_fail("Expected project items");}
     let container=root;
     if parent_id && m_len(parent_id) {
@@ -512,11 +624,11 @@ fn pc_extract_item(parent_obj,field,target_id) {
     if found {
         let kept=j_array();row=pc_first(items);
         while row {
-            if row!=found {j_add(kept,0,j_parse(j_encode(row)));}
+            if row!=found {j_add(kept,0,cg_json_copy(row));}
             row=load64(row+24);
         }
         cg_j_set(parent_obj,field,kept);
-        return j_parse(j_encode(found));
+        return cg_json_copy(found);
     }
     row=pc_first(items);
     while row {
@@ -530,7 +642,7 @@ fn pc_extract_item(parent_obj,field,target_id) {
 }
 fn cad_project_move_to_folder(project,item_id,folder_id) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let root=j_get(updated,"items");
+    let updated=cg_json_copy(project);let root=j_get(updated,"items");
     if j_kind(root)!=3 {return cg_fail("Expected project items");}
     let active=cad_project_item(updated);
     let active_id="";if active {active_id=j_string(active,"id");}
@@ -570,14 +682,40 @@ fn pc_bodies_x_limit(bodies,maximum) {
     }
     return x;
 }
+// Add repeated occurrences with one project copy and a shared set of prototypes.
+// Each placement remains a normal instance with a stable ID for later mates.
+fn cad_project_insert_instances(project,part_id,placements) {
+    cg_begin();let updated=cg_json_copy(project);let item=cad_project_item(updated);
+    if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
+    let part=pc_find(j_get(updated,"items"),part_id);
+    if !m_eq(j_string(part,"type"),"part") {return cg_fail("Select a part in this file");}
+    let data=j_get(item,"data");let instances=j_get(data,"instances");pc_assembly_budget(data);
+    let p=pc_first(placements);
+    if j_kind(instances)!=3 || j_kind(placements)!=3 || !p || cg_j_count(placements)+cg_j_count(instances)>cg_vertex_limit {
+        return cg_fail("Expected a nonempty array of placements within the mesh budget");
+    }
+    while p && cg_step() {
+        let id=j_string(p,"id");
+        if j_kind(p)!=4 || !m_len(id) || (j_get(p,"partId") && !m_eq(part_id,j_string(p,"partId"))) {
+            return cg_fail("Each placement needs an ID and the selected part");
+        }
+        let instance=cg_json_copy(p);cg_j_text(instance,"partId",part_id);
+        if !m_len(j_string(instance,"name")) {cg_j_text(instance,"name",id);}
+        j_add(instances,0,instance);p=load64(p+24);
+    }
+    if cg_error || !pc_record_poses(data) {return 0;}
+    if !pc_check_instance_batches(updated) {return 0;}
+    return updated;
+}
 fn cad_project_insert_instance(project,part_id) {
     cg_begin();
-    let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let part=pc_find(j_get(updated,"items"),part_id);
     if !m_eq(j_string(part,"type"),"part") {return cg_fail("Select a part in this file");}
     let data=j_get(item,"data");let instances=j_get(data,"instances");
     if j_kind(instances)!=3 {return cg_fail("Expected assembly instances");}
+    if !pc_assembly_budget(data) {return 0;}
     let bodies=pc_part_bodies(part);if cg_error {return 0;}
     let x=0;
     if pc_first(instances) {
@@ -633,7 +771,7 @@ fn pc_sketch_face_target(nodes,face) {
 
 // Start a sketch on a standard plane, reusing the document's existing plane ID.
 fn cad_project_add_plane_sketch(project,plane) {
-    cg_begin();let updated=j_parse(j_encode(project));let part=cad_project_part(updated);
+    cg_begin();let updated=cg_json_copy(project);let part=cad_project_part(updated);
     let data=j_get(part,"data");let nodes=pc_nodes(part);let roots=j_get(j_get(data,"cad"),"rootNodeIds");
     let ordered=j_get(j_get(data,"tree"),"orderedNodeIds");
     if j_kind(nodes)!=3 || j_kind(roots)!=3 || j_kind(ordered)!=3 {return cg_fail("Invalid part feature tree");}
@@ -645,7 +783,8 @@ fn cad_project_add_plane_sketch(project,plane) {
 // The face descriptor comes from cad_project_pick_face. Resolve it against
 // the current feature tree again before saving the persistent attachment.
 fn cad_project_add_face_sketch(project,face) {
-    cg_begin();let updated=j_parse(j_encode(project));let part=cad_project_part(updated);
+    cg_begin();let updated=cg_json_copy(project);let part=cad_project_part(updated);
+    if !pc_assembly_budget(j_get(part,"data")) {return 0;}
     let sources=cg_array();pc_evaluate_part(part,sources);
     if cg_error || !pc_face_frame(face,sources) {return 0;}
     let data=j_get(part,"data");let nodes=pc_nodes(part);let roots=j_get(j_get(data,"cad"),"rootNodeIds");
@@ -692,7 +831,7 @@ fn cad_project_set_sketch_support(project,sketch_id,plane,face) {
     cg_begin();
     if j_integer(project,"version")!=4 || !cad_project_part(project) {return cg_fail("Select a v4 part");}
     if face && m_len(plane) {return cg_fail("Choose one sketch support");}
-    let updated=j_parse(j_encode(project));let part=cad_project_part(updated);let nodes=pc_nodes(part);
+    let updated=cg_json_copy(project);let part=cad_project_part(updated);let nodes=pc_nodes(part);
     let sketch=pc_find(nodes,sketch_id);
     if !m_eq(j_string(sketch,"type"),"sketch") {return cg_fail("Sketch is missing");}
     let roots=j_get(j_get(j_get(part,"data"),"cad"),"rootNodeIds");

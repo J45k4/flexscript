@@ -13,7 +13,10 @@ fn ca_identity() {
     return t;
 }
 fn ca_point(t,p) {
-    let out=cg_v(0,0,0);let axis=0;
+    return ca_point_into(t,p,m_take(24));
+}
+fn ca_point_into(t,p,out) {
+    let axis=0;
     let x=load64(p);let y=load64(p+8);let z=load64(p+16);
     while axis<3 {
         let row=t+axis*24;
@@ -382,17 +385,33 @@ fn ca_motion(mate,pose) {
     return t;
 }
 fn ca_place(shape,t) {
-    let out=cg_array();let i=0;
+    let out=cg_reserve(cg_count(shape));let i=0;
+    // Faces of a prototype generally share points. Keep a direct-mapped
+    // cache local to this occurrence, including the scale in t. A collision
+    // only costs a transform. Never weld distinct source coordinates here.
+    let table=0;let mask=0;
+    if cg_count(shape)>=16 {
+        let bins=cg_table_size(cg_count(shape));if bins>4096 {bins=4096;}
+        table=cg_zero_words(bins*2);mask=bins-1;
+    }
     while i<cg_count(shape) && !cg_error {
-        let vertices=cg_array();let old=load64(cg_at(shape,i));let j=0;
+        let old=load64(cg_at(shape,i));let vertices=cg_reserve(cg_count(old));let j=0;
         while j<cg_count(old) && !cg_error {
-            let v=ca_point(t,cg_at(old,j));let k=0;
-            while k<3 {if cg_abs(load64(v+k*8))>5000000000 {cg_fail("Assembly pose exceeds +/-5000 mm");}k=k+1;}
+            let p=cg_at(old,j);let slot=0;let v=0;
+            if table {
+                slot=table+(((p>>3)^(p>>15))&mask)*16;
+                if load64(slot)==p {v=load64(slot+8);}
+            }
+            if !v {
+                v=ca_point(t,p);let k=0;
+                while k<3 {if cg_abs(load64(v+k*8))>5000000000 {cg_fail("Assembly pose exceeds +/-5000 mm");}k=k+1;}
+                if slot {store64(slot,p);store64(slot+8,v);}
+            }
             cg_push(vertices,v);j=j+1;
         }
         // Preserve convex polygon faces for BSP checks. Tessellation happens
         // once at the output boundary, rather than multiplying coplanar faces.
-        cg_push(out,cg_poly(vertices));
+        cg_push_face(out,cg_poly(vertices));
         i=i+1;
     }
     return out;

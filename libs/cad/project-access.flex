@@ -222,7 +222,7 @@ fn cad_project_read_only_mesh(report) {
         return cad_project_mesh(doc);
     }
     if j_integer(doc,"version")!=4 {return 0;}
-    let preview=j_parse(j_encode(doc));let item=cad_project_item(preview);let prefix=j_get(report,"prefixCount");
+    let preview=cg_json_copy(doc);let item=cad_project_item(preview);let prefix=j_get(report,"prefixCount");
     if prefix && m_eq(j_string(item,"id"),j_string(report,"itemId")) {
         let tree=j_get(j_get(item,"data"),"tree");if j_kind(tree)!=4 {return 0;}
         let bar=j_get(tree,"rollbackIndex");

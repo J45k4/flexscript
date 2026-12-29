@@ -69,7 +69,7 @@ fn cad_project_add_mate(project,kind,a,b) {
     if !m_eq(j_string(cad_project_item(project),"type"),"assembly") {return cg_fail("Select an assembly");}
     if !m_eq(kind,"fasten") && !m_eq(kind,"revolute") && !m_eq(kind,"prismatic") && !m_eq(kind,"planar") && !m_eq(kind,"ball") {return cg_fail("Unknown assembly mate type");}
     if m_eq(j_string(a,"instanceId"),j_string(b,"instanceId")) {return cg_fail("Mate needs distinct instances");}
-    let updated=j_parse(j_encode(project));let data=j_get(cad_project_item(updated),"data");
+    let updated=cg_json_copy(project);let data=j_get(cad_project_item(updated),"data");
     let connectors=j_get(data,"connectors");if !connectors {connectors=j_array();j_add(data,"connectors",connectors);}
     let mates=j_get(data,"mates");if !mates {mates=j_array();j_add(data,"mates",mates);}
     if j_kind(connectors)!=3 || j_kind(mates)!=3 {return cg_fail("Expected connector and mate arrays");}
@@ -120,7 +120,7 @@ fn pm_release_connector(data,ref) {
     return pm_delete_rows(j_get(data,"connectors"),"id",id,owner);
 }
 fn cad_project_remove_mate(project,id) {
-    cg_begin();let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    cg_begin();let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let data=j_get(item,"data");let mates=j_get(data,"mates");let mate=pc_find(mates,id);
     if !mate {return cg_fail("Select an existing mate");}
@@ -131,7 +131,7 @@ fn cad_project_remove_mate(project,id) {
     return pc_apply_assembly(updated,data);
 }
 fn cad_project_remove_instance(project,id) {
-    cg_begin();let updated=j_parse(j_encode(project));let item=cad_project_item(updated);
+    cg_begin();let updated=cg_json_copy(project);let item=cad_project_item(updated);
     if !m_eq(j_string(item,"type"),"assembly") {return cg_fail("Select an assembly");}
     let data=j_get(item,"data");let instances=j_get(data,"instances");
     if !m_len(id) || !pc_find(instances,id) {return cg_fail("Select an existing instance");}
@@ -157,7 +157,7 @@ fn cad_project_remove_instance(project,id) {
     return pc_apply_assembly(updated,data);
 }
 fn cad_project_drive_mate(project,id,degrees) {
-    cg_begin();let updated=j_parse(j_encode(project));let item=cad_project_item(updated);let data=j_get(item,"data");
+    cg_begin();let updated=cg_json_copy(project);let item=cad_project_item(updated);let data=j_get(item,"data");
     if !m_eq(j_string(item,"type"),"assembly") || !m_eq(j_string(pc_find(j_get(data,"mates"),id),"type"),"revolute") {
         return cg_fail("Select a revolute mate");
     }

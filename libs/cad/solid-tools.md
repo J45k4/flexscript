@@ -228,12 +228,69 @@ fn sample_ball() {
 }
 ```
 
+## Editable surface generators
+
+Import `cad/author.flex` and pass the configuration to
+`cad_project_add_solid_tool(project, config)`. The returned v4 feature
+keeps its controls or pattern parameters. Use
+`cad_project_set_generator(project, id, changes)` to change those values
+on a copy. JSON `null` removes an optional field. The operation, feature
+ID and type remain fixed. Unsuppress the feature and move the rollback
+bar past it before editing. A failed edit leaves the input intact.
+
+### Bicubic Bézier solid
+
+Set `kind` to `bezier-patch`. Supply `controls` as four rows of four
+XYZ control points in millimetres. Columns run along u and rows along v.
+Use either a positive `thickness` measured vertically in local Z, or
+a separate `bottom` control net with the same orientation. The generator
+samples both surfaces, connects matching boundaries, checks the triangles
+for intersections and orients the shell outward. The result is a
+tessellated solid. `uSegments` and `vSegments` default to 16 each. A
+grid of u by v cells produces 4 × (uv + u + v) triangles including the
+side walls. The [patch test](tests/bezier-patch.flex) shows both styles.
+
+### Perforated plate
+
+The generator builds one continuous panel. Adjacent cells share borders
+and only the exterior perimeter and aperture rims receive side walls.
+This example has 30 slots because two of the 32 cells are left solid.
+
+```json
+{
+  "kind": "perforated-plate",
+  "size": [120, 80, 2],
+  "columns": 8, "rows": 4,
+  "diameter": 4, "slotLength": 14, "axis": "y",
+  "pitchX": 12, "pitchY": 18,
+  "segments": 16, "omit": [0, 31]
+}
+```
+
+`size` gives width, depth and thickness in millimetres from the local
+origin. Omit `slotLength` for circular holes. Slot length includes the
+rounded ends. `axis` defaults to `x` and `segments` must be a positive
+multiple of four. Default spacing divides each axis into equal cells.
+An explicit pitch centers the array. For uneven spacing use `xCenters`
+or `yCenters` in increasing millimetres from the minimum edge in place
+of that axis's pitch. Omitted cell numbers start at zero with X changing
+fastest. See [the 176-slot example](tests/perforated-plate.flex).
+
+For imperative geometry, call `cad_bezier_patch(config)` or
+`cad_perforated_plate(config)`. Use `cad_indexed_mesh(vertices, triangles)`
+for a prevalidated, outward-wound shell, or `cad_repair` for triangle
+soup. Calling `cad_begin_with_budget("large")` or
+`cad_begin_with_budget("xl")` raises the
+[evaluation limits](README.md#evaluation-budgets-and-assemblies) for
+the current build. Numeric indexed input uses this same budget.
+
 ## Data-only input
 
 Standalone `cg_mesh` nodes use the operation as `type`. A unary operation
 uses `source`, and a binary operation uses `a` and `b`. References point to
-earlier nodes. Generator types are `point-hull`, `repair-mesh` and `implicit`.
-The latter accepts `field` set to `sphere`, `gyroid`, `gyroid_clipped` or `grid`.
+earlier nodes. Generator types are `point-hull`, `repair-mesh`,
+`bezier-patch`, `perforated-plate` and `implicit`.
+The `implicit` type accepts `field` set to `sphere`, `gyroid`, `gyroid_clipped` or `grid`.
 A grid uses
 XYZ `min` and `max`, `nx`, `ny`, `nz`, a flat integer `values` array with
 X varying fastest and an optional integer `level`. The standalone document

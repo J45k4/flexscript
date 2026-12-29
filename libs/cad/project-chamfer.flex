@@ -521,7 +521,7 @@ fn pc_apply_source_chamfers(plan,nodes,sources,shape,tolerant) {
             }else {candidate=pc_chamfer_numbered_edge(shape,source,profile,number,dimensions);}
         }
         if candidate {shape=candidate;}
-        else if tolerant && cg_work<=2000000 && m_now()<=cg_deadline && !m_eq(cg_error,"Geometry polygon/vertex limit exceeded") {
+        else if tolerant && cg_work<=cg_work_limit && cg_now()<=cg_deadline && !m_eq(cg_error,"Geometry polygon/vertex limit exceeded") {
             cg_j_text(load64(plan+8),j_string(row,"id"),cg_error);cg_error=0;
         }
         i=i+1;

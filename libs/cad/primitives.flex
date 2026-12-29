@@ -113,7 +113,7 @@ fn cg_transform_point(point,offset,angles) {
     return cg_v(x,y,z);
 }
 fn cg_transform(polys,offset,angles) {
-    let out=cg_array();
+    let out=cg_reserve(cg_count(polys));
     let i=0;
     while i<cg_count(polys) && !cg_error {
         let original=load64(cg_at(polys,i));
@@ -123,7 +123,7 @@ fn cg_transform(polys,offset,angles) {
             cg_push(vertices,cg_transform_point(cg_at(original,j),offset,angles));
             j=j+1;
         }
-        cg_push(out,cg_poly(vertices));
+        cg_push_face(out,cg_poly(vertices));
         i=i+1;
     }
     return out;
