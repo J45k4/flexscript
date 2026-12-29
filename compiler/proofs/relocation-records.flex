@@ -42,6 +42,12 @@ fn elf_prove_resolution(record,end,base,size,dynamic) {
     if symbol>=0 {
         assert symbol<=2147483647;
         if base+symbol>=size {assert target==0;return target;}
+        // Establish the low bytes incrementally before the full-width sum.
+        let expected=base+symbol;
+        assert (target&0xff)==(expected&0xff);
+        assert (target&0xffff)==(expected&0xffff);
+        assert (target&0xffffff)==(expected&0xffffff);
+        assert (target&0xffffffff)==(expected&0xffffffff);
         assert target==base+symbol;
         assert target>=base && target<size;
         proof {elf_address_span(end,base,target,size,size);}

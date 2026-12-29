@@ -92,15 +92,32 @@ requires readable_bytes(ph,168);
 modifies nothing;
 ensures result==1;
 fn elf_prove_load_decision(ph,size,entry) {
+    // Separate the two geometry rejections before comparing all 21 fields.
+    // This leaves a single, unguarded page offset for the file-size checks.
     let n=load64(ph+88);
-    let at=nv_rw_offset(size,n,entry);
+    if n<=0 || n>size-4096 || entry<4096 || entry>=4096+n {
+        let invalid=nv_loads(ph,size,entry);
+        assert !invalid;
+        return 1;
+    }
+    let at=(4096+n+4095)&-4096;
+    if at>size-8 {
+        let short_file=nv_loads(ph,size,entry);
+        assert !short_file;
+        return 1;
+    }
+    assert at>=8192;
     let rw=nv_loads(ph,size,entry);
-    if !at {assert !rw;return 1;}
     let data=size-at;
     let extent=nv_rw_memory(data);
     let matches=elf_check_load_records(ph,n,at,data,extent);
-    if matches {assert rw==at;}
-    else {assert !rw;}
+    if matches {
+        assert rw==at;
+        // Check the two writable sizes while the field comparisons and
+        // the page calculation are both available on this path.
+        assert load64(ph+144)==size-at;
+        assert load64(ph+152)==(((size-at+4095)&-4096)+4096);
+    }else {assert !rw;}
     return 1;
 }
 
@@ -122,13 +139,7 @@ fn nv_check_loads(ph,size,entry) {
     let n=load64(ph+88);
     let at=nv_rw_offset(size,n,entry);
     let rw=nv_loads(ph,size,entry);
-    if rw {
-        proof {
-            assert rw==at;
-            assert load64(ph+144)==size-at;
-            assert load64(ph+152)==(((size-at+4095)&-4096)+4096);
-        }
-    }
+    if rw {assert rw==at;}
     return rw;
 }
 
