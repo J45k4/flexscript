@@ -221,7 +221,7 @@ def positional(client, key, encrypted):
     # on fd 3. Read one line there, leaving the command input on stdin.
     peer = client.peer
     target = [peer.address, str(peer.port), peer.known, peer.user]
-    client.run(*target, "key", key, "exec", "cat", data=DATA, out=DATA)
+    client.raw_run(*target, "key", key, "exec", "cat", data=DATA, out=DATA)
     args = ["/bin/sh", "-c", 'exec "$@" 3<&0', "test", *client.command,
             *target, "protected", encrypted, "exec", "cat"]
     result = subprocess.run(args, env=client.env, cwd=client.home, start_new_session=True,

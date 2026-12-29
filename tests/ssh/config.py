@@ -510,6 +510,10 @@ def check_system(tmp, default, check):
     syspath.write_text("ProxyCommand unsupported\n")
     check(path="", ok=False)
     check(path=default, user="file", identities=["first"])
+    # A peer fixture using -F must be independent of distro-wide defaults.
+    syspath.write_text("Host *\n SendEnv LANG LC_*\n HashKnownHosts yes\n GSSAPIAuthentication yes\n")
+    check(path="", ok=False)
+    check(path=default, user="file", identities=["first"])
     syspath.write_text("Include ~/unsafe\n")
     check(path="", ok=False)
     syspath.write_text("Include ssh_config.d/*.conf\n")

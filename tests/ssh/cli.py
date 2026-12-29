@@ -42,7 +42,12 @@ class Client:
         self.key.chmod(0o600)
         self.count = 0
 
-    def run(self, *args, data=b"", out=b"", err=b"", code=0, env=None):
+    def run(self, *args, **kwargs):
+        # A private HOME alone still loads the runner's /etc/ssh/ssh_config.
+        # config.py exercises implicit user and system files in isolation.
+        return self.raw_run("-F", self.config, *args, **kwargs)
+
+    def raw_run(self, *args, data=b"", out=b"", err=b"", code=0, env=None):
         p = subprocess.run([*self.command, *args], input=data, capture_output=True, timeout=30,
                            env=self.env if env is None else env, cwd=self.home, start_new_session=True)
         if p.returncode != code or (out is not None and p.stdout != out) or (err is not None and p.stderr != err):
@@ -51,8 +56,8 @@ class Client:
         return p
 
     def options(self):
-        self.run("--help", out=None)
-        self.run("-V", out=b"flexssh SSH-2.0\n")
+        self.raw_run("--help", out=None)
+        self.raw_run("-V", out=b"flexssh SSH-2.0\n")
         self.run("-G", "--auth", "agent", "box", out=None)
         # A non-login action must not try to find an agent. An actual
         # login without a socket still fails before opening a connection.
@@ -60,18 +65,18 @@ class Client:
         self.run("--auth", "agent", "box", "true", code=2, err=None,
                  env=dict(self.env, SSH_AUTH_SOCK=""))
         with open("/dev/full", "wb") as full:
-            for args in (("-G", "box"), ("--help",), ("-V",)):
+            for args in (("-G", "-F", self.config, "box"), ("--help",), ("-V",)):
                 p = subprocess.run([*self.command, *args], env=self.env, stdout=full,
                                    stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5)
                 assert p.returncode == 255, (args, p)
                 self.count += 1
         for fd in range(3):
-            p = subprocess.run([*self.command, "-G", "box"], env=self.env,
+            p = subprocess.run([*self.command, "-G", "-F", self.config, "box"], env=self.env,
                                preexec_fn=lambda: os.close(fd), stdin=subprocess.DEVNULL,
                                capture_output=True, timeout=5)
             assert p.returncode == 255, (fd, p)
             self.count += 1
-        p = self.run("-G", "-F", self.config, "-p2431", "-l", "override", "-oConnectTimeout=1m5s",
+        p = self.run("-G", "-p2431", "-l", "override", "-oConnectTimeout=1m5s",
                      "-oServerAliveCountMax=9", "-J", "gateway", "ignored@box", out=None)
         fields = dict(line.split(" ", 1) for line in p.stdout.decode().splitlines())
         assert fields == {"hostname": self.peer.address, "port": "2431", "user": "override",
@@ -85,7 +90,7 @@ class Client:
                           "ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,"
                           "rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,"
                           "rsa-sha2-512,rsa-sha2-256"}, fields
-        p = self.run("-GC", "-F", self.config, "-oCompression=no", "-oControlMaster=auto",
+        p = self.run("-GC", "-oCompression=no", "-oControlMaster=auto",
                      "-oControlPersist=1m30s", "-oIdentityAgent=none", "-oIdentitiesOnly=yes",
                      "-oRequestTTY=force", "-oCertificateFile=~/.ssh/cert.pub", "-S~/.ssh/%h-%p",
                      "-oKexAlgorithms=curve25519-sha256", "-oHostKeyAlgorithms=ssh-ed25519", "box", out=None)
@@ -97,8 +102,9 @@ class Client:
                 "hostkeyalgorithms": "ssh-ed25519"}.items() <= fields.items(), fields
         self.run("-S", self.home / "missing", "box", code=255, err=None)
         # These must fail before network I/O, even on a working alias.
+        self.raw_run("-F", self.home / "missing", "box", code=2, err=None)
         for args in (("-oStrictHostKeyChecking=no",), ("-oProxyCommand=echo",), ("-oBadOption=yes",),
-                     ("-F", self.home / "missing"), ("-p0",), ("-p65536",), ("-D", "0.0.0.0:0"),
+                     ("-p0",), ("-p65536",), ("-D", "0.0.0.0:0"),
                      ("-L", "127.0.0.1:99:host:0"), ("-R", "9:[::1:22"), ("-N",),
                      ("-M",), ("-O", "exit"), ("--pin",),
                      ("--get",), ("--put", "--get"), ("--pipeline", "17"), ("--resume",),
@@ -107,17 +113,17 @@ class Client:
         self.run("box", "z" * 32769, code=2, err=None)
         self.run("box", "x" * 32767, "y", code=2, err=None)
         self.run("-G", "box", "command", code=2, err=None)
-        self.run("-Fnone", "-G", "-oBatchMode=yes", "-oIdentityFile=none", "[::1]", out=None)
+        self.raw_run("-Fnone", "-G", "-oBatchMode=yes", "-oIdentityFile=none", "[::1]", out=None)
         # A malformed form must not become command text on the configured
         # host or authenticate before rejecting its action.
-        self.run("box", "22", code=2, err=None)
-        self.run("box", "22", "known", code=2, err=None)
+        self.raw_run("box", "22", code=2, err=None)
+        self.raw_run("box", "22", "known", code=2, err=None)
         for port, identity, action in (
                 ("0", "key", ("exec", "greet")), ("65536", "key", ("exec", "greet")),
                 ("bad", "protected", ("exec", "greet")), ("22", "keey", ("exec", "greet")),
                 ("22", "key", ()), ("22", "agent", ("pub",)), ("22", "key", ("exec",)),
                 ("22", "key", ("get", "one")), ("22", "key", ("exce", "greet"))):
-            self.run("box", port, "known", "local", identity, "file", *action, code=2, err=None)
+            self.raw_run("box", port, "known", "local", identity, "file", *action, code=2, err=None)
         self.config.chmod(0o666)
         try:
             self.run("-G", "box", code=2, err=None)
@@ -126,7 +132,7 @@ class Client:
 
     @contextmanager
     def process(self, *args, **kw):
-        with subprocess.Popen([*self.command, *args], env=self.env, cwd=self.home, bufsize=0,
+        with subprocess.Popen([*self.command, "-F", self.config, *args], env=self.env, cwd=self.home, bufsize=0,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, **kw) as proc:
             try:
@@ -328,7 +334,7 @@ class Client:
         f = self.peer
         direct = ("-F", "none", "-o", f"UserKnownHostsFile={f.known}", "-p", str(f.port),
                   "-i", f.client, f"{f.user}@{f.address}")
-        self.run(*direct, "printf", "hello", out=b"hello", env={"PATH": ""})
+        self.raw_run(*direct, "printf", "hello", out=b"hello", env={"PATH": ""})
         self.run("--", "box", "printf", "%s", "old", "key", out=b"oldkey")
         self.run("box", "cat; printf side >&2; exit 17", data=DATA, out=DATA, err=b"side", code=17)
         p = self.run("-vT", "--", "box", "printf", "yes", out=b"yes", err=None)
@@ -380,9 +386,9 @@ class Client:
         port = listener.getsockname()[1]
         with f.server(port, limit="128K", allow_remote=True):
             if arm:
-                self.run("-F", "none", f"-oUserKnownHostsFile={f.known}",
-                         "-i", f.client, "-p", str(f.port), f"{f.user}@{f.address}",
-                         "printf out; printf err >&2; exit 23", code=23, out=b"out", err=b"err")
+                self.raw_run("-F", "none", f"-oUserKnownHostsFile={f.known}",
+                             "-i", f.client, "-p", str(f.port), f"{f.user}@{f.address}",
+                             "printf out; printf err >&2; exit 23", code=23, out=b"out", err=b"err")
             self.options()
             self.basic()
             self.prompts()
