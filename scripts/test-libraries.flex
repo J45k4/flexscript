@@ -92,6 +92,12 @@ fn suite(compiler) {
     h_ok(h_args(agent_tests,"--compiler",sdk,"--mode","all",h_join(share,"libs/agent/tests")));t_checks=t_checks+1;
     h_save(source,h_read(h_join(share,"libs/agent/examples/offline.flex")));
     h_check(h_run(h_args(sdk,"run","--restricted",source,0,0)),0,"The product is 42\n");t_checks=t_checks+1;
+    // Both native Codex entry points resolve from the installed bundle.
+    // No credential file or external service is needed for this smoke test.
+    h_save(source,h_read(h_join(share,"libs/agent/examples/codex.flex")));
+    h_compile(sdk,source,t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
+    h_save(source,"import \"agent/codex/host.flex\"; fn main(){let c=codex_client(\"fixture\",\"account\",\"auto\");if !c {return 1;}return codex_free(c);}");
+    tl_compile(sdk,source,t_binary,0);
     t_assert(h_exists(h_join(share,"docs/game-multiplayer.md")),"multiplayer guide bundled");
     t_assert(h_exists(h_join(share,"libs/game/net/host.js")) && h_exists(h_join(share,"libs/game/net/client.js")),"game socket adapters bundled");
     h_save(source,"import \"game\"; import \"game/socket.flex\"; fn main(){return !game_client(1,1,0) || !game_server(1,1,1,1,0,0);}");

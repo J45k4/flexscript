@@ -5,6 +5,8 @@ low-level adapters in `lib/` remain available and can be imported directly.
 
 - [`agent`](agent/README.md) runs resumable model and tool loops for Responses
   and Chat Completions, with host-controlled transport, permissions and storage.
+  The optional [Codex backend](agent/codex/README.md) supports verified
+  WebSockets and streaming HTTPS.
 - [`cad`](cad/README.md) provides headless constructive geometry, STL export,
   assembly evaluation and sampled motion.
 - [`json`](json/README.md): bounded, nonfatal JSON parsing and encoding with

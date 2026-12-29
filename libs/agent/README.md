@@ -5,6 +5,10 @@ Responses and Chat Completions. Each call to `agent_next` returns one command.
 The host supplies the model reply or tool result and asks for the next command.
 There is no polling interval, socket, database, clock or executor inside the loop.
 
+For a ChatGPT Codex account, use [`import "agent/codex";`](codex/README.md)
+or `agent/codex/host.flex`. The optional native backend handles verified
+WebSockets, HTTPS streaming, cancellation and account-bound request delivery.
+
 Try the [offline example](examples/offline.flex) from the SDK checkout.
 
 ```sh
@@ -119,10 +123,11 @@ retry. Retrying a model request can incur another provider charge.
 `agent_cancel(state,reason)` stops further dispatch. The host remains
 responsible for interrupting or reconciling any external work.
 
-The host owns HTTP, WebSocket and SSE framing, deadlines, authentication,
-live authorization and usage accounting. Send only `command.request` to the
-provider. The host may add transport fields or resolve attachment references
-on that copy. Stream previews separately and feed only a completed response
+The host owns live authorization and usage accounting. For custom providers
+it also handles HTTP, WebSocket and SSE framing, deadlines and authentication.
+Send only `command.request` to the provider. The host may add transport fields
+or resolve attachment references on that copy. Stream previews separately
+and feed only a completed response
 or a `response.completed` event to `agent_reply`. Chat accepts a single
 completed choice. A Responses commentary-only reply produces `state.progress`
 and continues the loop. A final message or refusal produces `answer`.

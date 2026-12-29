@@ -66,6 +66,8 @@ fn http_client_wait(r) {
     }return result;
 }
 fn http_client_data(r) {return load64(r+56);}
+// A step in this phase may write request bytes, including to a TLS buffer.
+fn http_client_sending(r) {return r && load64(r)==4;}
 fn http_client_size(r) {return load64(r+64);}
 fn http_client_status(r) {return load64(r+48);}
 fn http_client_url(r) {return load64(r+96);}

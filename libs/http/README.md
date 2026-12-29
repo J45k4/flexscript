@@ -42,7 +42,8 @@ to restricted guests, and does not replace the older `lib/http.flex` downloader.
 returns an owned request, or zero with `http_client_message` on validation or
 startup failure. `body` is a pointer and `size` is an explicit byte count: uploads
 can contain NUL bytes. A nonzero body pointer sends Content-Length even for an
-empty body. Methods are case-sensitive tokens; CONNECT/upgrades are unsupported.
+empty body. Methods are case-sensitive tokens. This request API excludes
+CONNECT and protocol upgrades.
 
 `headers` is a string of `Name: value` lines separated by CRLF, with an optional
 final CRLF. Empty lines, folded lines, control bytes and invalid names are rejected.
@@ -72,6 +73,9 @@ rejected. IPv4, bracketed IPv6, DNS names, explicit ports and fragments work.
 No request is automatically retried after a failed write or connection.
 
 ## Streaming and ownership
+
+`http_client_sending(request)` indicates that the next step may write request
+bytes. An adapter can use this to avoid replaying a request after a failed write.
 
 `http_client_step(request)` performs one bounded scheduling quantum and returns
 0 while pending, 1 on completion, or -1 on failure. Call it for **each** active
@@ -126,6 +130,25 @@ private local HTTP/TLS peers, including fragmented framing, binary POST, streams
 redirect policies, verification failures, cancellation, peer resets and cleanup.
 It runs the fixture through both native pipelines and checks descriptor/child
 ownership. No live provider or production login is used.
+
+## Nonblocking HTTPS upgrades
+
+The optional [upgrade adapter](upgrade.flex) shares the client's resolver,
+connect and certificate verification stages. Use it when the application
+owns the HTTP upgrade handshake and the subsequent protocol, as in the
+[Codex WebSocket client](../agent/codex/socket.flex).
+
+Call `http_upgrade_open(https_url,timeout_ms)` and drive the resulting handle
+with `http_upgrade_step(r)` until it returns 1 for verified TLS or -1 for
+failure. Zero means pending. The handshake uses `http_upgrade_authority(r)`
+and `http_upgrade_target(r)`. Never drive this handle with `http_client_step`.
+After TLS verification the caller supplies the deadline and all wire bytes.
+
+`http_upgrade_io(r,write,buffer,size)` uses a nonzero write flag to send and
+zero to receive. A positive result counts transferred bytes, 0 indicates EOF,
+-1 means failure and -2 requests another attempt with the same arguments.
+`http_upgrade_quiet(r)` checks for pending TLS and socket input before reuse.
+Release the connection with `http_client_free(r)` on all paths.
 
 ## Opt-in live Responses test
 

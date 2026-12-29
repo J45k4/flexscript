@@ -21,6 +21,10 @@ fn websocket_close_code(w) {return load64(w+88);}
 fn websocket_output(w) {return load64(w+96);}
 fn websocket_output_size(w) {return load64(w+104);}
 fn websocket_input_capacity(w) {return load64(w+8)+14-load64(w+24);}
+// True only at a clean message boundary, with no partial or queued frames.
+fn websocket_idle(w) {
+    return w && !load64(w+24) && !load64(w+48) && !load64(w+80) && !load64(w+112) && !load64(w+120);
+}
 // Returns bytes accepted (possibly less than n); drain next() before feeding more.
 fn websocket_feed(w,p,n) {if !w || load64(w+80) || n<0 || (n && !p) || load64(w+112) {return -1;}let room=load64(w+8)+14-load64(w+24);if n>room {n=room;}net_copy(load64(w+16)+load64(w+24),p,n);store64(w+24,load64(w+24)+n);return n;}
 fn ws_consume(w,n) {let remaining=load64(w+24)-n;net_copy(load64(w+16),load64(w+16)+n,remaining);store64(w+24,remaining);return 0;}

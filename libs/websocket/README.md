@@ -68,6 +68,9 @@ limit, allocated once and freed by `websocket_free`.
   supplied. Feed remaining input after draining events. Negative means failure.
 - `websocket_input_capacity(codec)` gives remaining input capacity for bounded
   reads into an event loop. Drain buffered events before requesting more input.
+- `websocket_idle(codec)` checks for a clean message boundary without pending
+  frames, fragments, errors or close events. Check the underlying transport
+  separately before reusing a connection.
 - `websocket_next(codec)` returns the next complete text/binary/control opcode,
   zero when more input is needed or after close, and -1 on protocol failure.
 - `websocket_data` and `websocket_size` expose event bytes until the next `next`
