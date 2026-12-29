@@ -132,12 +132,26 @@ an exact matching report; it checks coverage and hashes before copying assets:
 build/tools/package
 ```
 
-CI downloads and checks the released 0.0.5 tool-building compiler and frozen
-0.0.1 seed, builds the bootstrap tool with Flexscript, then runs the same stages,
-tests, application drivers and packaging. Tagged releases build the signer with
-the verified compiler and sign version-bound checksums through OpenSSL FFI.
-The CI private key stays in memory. Branch and pull-request tests use disposable
-keys and never receive the release secret.
+## GitHub Actions
+
+The [compiler workflow](../.github/workflows/compiler.yml) runs on pushes and
+pull requests to `master`, version tags and manual dispatches. The bootstrap job
+checks the released 0.0.5 tool-building compiler and frozen 0.0.1 seed, runs the
+three stages above and builds the test tools. It puts the binaries in a tar
+archive so every runner gets the same executables with their permissions intact.
+
+Verification jobs depend only on bootstrap. A failed Z3 cross-check leaves
+the native proof, HTTPS, SSH and other jobs free to finish. Jobs that produce
+reports upload them as `reports-<job>`, including partial results on failure.
+Use **Re-run failed jobs** to retry a failed suite with the same toolchain.
+
+The **Bootstrap and test Linux x86-64** check requires every suite to succeed.
+It collects the reports, verifies the source manifest and stage hashes, and
+uploads `flexscript-linux-x86_64`. Only a pushed tag matching `VERSION` can
+publish a release. That job builds the signer with the verified compiler and
+signs version-bound checksums through OpenSSL FFI. The CI private key stays in
+memory. Branch and pull-request tests use disposable keys and never receive
+the release secret.
 
 The VM/JIT live in `vm/runtime.flex` and `vm/jit.flex`; native compilation remains
 available. Resolved word IR passes through the shared

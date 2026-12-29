@@ -16,47 +16,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Bootstrap and test Linux x86-64
+  bootstrap:
+    name: Bootstrap compiler and test tools
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Install verification dependencies
-        run: |
-          # The Azure mirror can stream large font packages too slowly to fit
-          # this job's deadline. Keep the same signed Ubuntu repositories and
-          # packages, using the main archive on runners with mirrorlist sources.
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-          fi
-          sudo apt-get update
-          sudo apt-get install --yes z3 bubblewrap openssl libsodium-dev tzdata ca-certificates gcc g++ clang unzip xvfb xauth libx11-dev qemu-system-x86 libsdl2-dev libsdl2-ttf-dev libfontconfig1 fonts-dejavu-core fonts-noto-core fonts-noto-cjk libxtst6 libgl1-mesa-dri libglx-mesa0 glslang-tools libegl1 libegl-mesa0 libsqlite3-0 libzstd1 python3 python3-pil qemu-user lld libglib2.0-0t64
-          sudo apt-get install --yes pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
-          # Ubuntu's default unconfined user-namespace policy denies the
-          # network setup needed by --unshare-all. Permit namespaces for this
-          # verifier alone on the disposable runner, without a global sysctl.
-          if [ -f /sys/module/apparmor/parameters/enabled ] && \
-             grep -q Y /sys/module/apparmor/parameters/enabled; then
-            for profile in /etc/apparmor.d/bwrap /etc/apparmor.d/bwrap-userns-restrict; do
-              if [ -f "$profile" ]; then
-                sudo apparmor_parser --remove "$profile"
-              fi
-            done
-            sudo tee /etc/apparmor.d/flexscript-bwrap >/dev/null <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile flexscript-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-            sudo apparmor_parser --replace /etc/apparmor.d/flexscript-bwrap
-          fi
-
+      - name: Install bootstrap dependencies
+        run: bash .github/install-deps.sh bubblewrap openssl ca-certificates gcc tzdata
       - name: Download and verify the original bootstrap compiler
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,21 +48,68 @@ jobs:
           chmod +x build/tools-seed/flexscript-0.0.5-linux-x86_64
           test "$(build/tools-seed/flexscript-0.0.5-linux-x86_64 --version)" = 'flexscript 0.0.5'
           build/tools-seed/flexscript-0.0.5-linux-x86_64 scripts/bootstrap.flex -o build/bootstrap
-
       - name: Build three stages and verify self-hosting, imports, FFI, networking, signatures, upgrades and VM/JIT
         run: build/bootstrap --compiler build/seed/flexscript-0.0.1-linux-x86_64
-
-      - name: Test native application examples
+      - name: Build test and packaging tools once
         run: |
           build/stage2 scripts/build-tools.flex -o build/build-tools
           build/build-tools --compiler build/stage2
-          build/tools/test-tetris --compiler build/stage2
-          xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24 -nolisten tcp' \
-            build/tools/test-todo --compiler build/stage2 --gui
-          build/tools/test-http --compiler build/stage2
-          xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24 -nolisten tcp' \
-            build/tools/test-gui build/stage2 --gui --report build/gui-report.json
 
+      # Artifact ZIPs discard execute bits. Carry only the required binaries
+      # in a tar file, including the two original seeds for the ELF validator.
+      - name: Archive the verified toolchain
+        run: |
+          tar -cf "$RUNNER_TEMP/toolchain.tar" build/stage2 build/core build/tools \
+            build/seed/flexscript-0.0.1-linux-x86_64 build/tools-seed/flexscript-0.0.5-linux-x86_64
+      - name: Share the toolchain with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler-toolchain
+          path: ${{ runner.temp }}/toolchain.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      # Each job owns distinct report filenames. Preserve partial reports on
+      # failures and replace just this job's artifact on a retry.
+      - &reports
+        name: Save verification reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ github.job }}
+          path: |
+            build/*-tests.json
+            build/*-report.json
+            build/tests.json
+            build/clean-room.json
+            build/gpu-features.json
+            build/ui-desktop-*.png
+            build/ui-permissions-browser.png
+            build/monolith-*.png
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
+          overwrite: true
+          retention-days: 30
+
+  native:
+    name: Native executables, runtime safety and ARM64
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - &download
+        name: Download the verified toolchain
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler-toolchain
+          path: ${{ runner.temp }}
+      - &unpack
+        name: Restore compiler and tool permissions
+        run: tar -xf "$RUNNER_TEMP/toolchain.tar"
+      - &arm
+        name: Install ARM64 tools
+        run: bash .github/install-deps.sh qemu-user clang lld
       - name: Check native PIE layouts, stack guards and the checked runtime
         run: |
           build/tools/test-native-elf build/stage2 --report build/native-elf-tests.json
@@ -103,7 +121,17 @@ jobs:
           build/stage2 tests/elf-validator/main.flex -o build/test-elf-validator
           build/test-elf-validator build/seed/flexscript-0.0.1-linux-x86_64 \
             build/tools-seed/flexscript-0.0.5-linux-x86_64 build/core build/stage2
+      - *reports
 
+  proofs:
+    name: Flexscript proof engines
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
       - name: Test all-Flexscript proof engines and exact word circuits
         run: |
           build/tools/test-proof
@@ -124,51 +152,107 @@ jobs:
           build/tools/test-proof-functions build/stage2
           build/tools/test-proof-trusted build/stage2
 
+  models:
+    name: Z3 model and counterexample cross-checks
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh z3 python3
       - name: Cross-check generated model proofs and counterexamples
         run: python3 scripts/test-model-crosscheck.py --compiler build/stage2
 
-      - name: Verify production ELF and VM proof obligations
-        env:
-          FLEXSCRIPT_PROOF_TIMEOUT_MS: '3600000'
+  native-proofs:
+    name: Native ELF, memory, control flow and semantics
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      FLEXSCRIPT_PROOF_TIMEOUT_MS: '3600000'
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - *arm
+      - name: Verify ELF, memory, loops, calls and seccomp
         run: |
-          # Keep two verifier processes at most. Each suite uses private fixtures.
-          (
-            set -e
-            build/tools/test-proof-elf build/stage2 --report build/proof-elf-tests.json
-            build/tools/test-proof-native-safety build/stage2 --report build/proof-native-safety-tests.json
-            build/tools/test-proof-native-memory build/stage2 --report build/proof-native-memory-tests.json
-            build/tools/test-proof-native-loops build/stage2 --report build/proof-native-loops-tests.json
-            build/tools/test-proof-native-calls build/stage2 --report build/proof-native-calls-tests.json
-            build/tools/test-proof-native-seccomp build/stage2 --report build/proof-native-seccomp-tests.json
-            build/tools/test-arm64-proof build/stage2 --report build/proof-arm64-tests.json
-            build/tools/test-arm64-checked-proof build/stage2 --report build/proof-arm64-checked-tests.json
-            build/tools/test-arm64-semantics build/stage2 --report build/proof-arm64-semantics-tests.json
-            build/tools/test-proof-native-semantics build/stage2 --report build/proof-native-semantics-tests.json
-            build/tools/test-proof-native-semantics --checked build/stage2 --report build/proof-checked-semantics-tests.json
-          ) &
-          native_pid=$!
-          status=0
-          build/tools/test-proof-vm build/stage2 --report build/proof-vm-tests.json || status=$?
-          wait "$native_pid" || status=$?
-          exit "$status"
-
-      - name: Install the WebAssembly test host
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.3.11
-
-      - name: Test WebAssembly output and compiler self-hosting
-        run: build/tools/test-wasm build/stage2 --report build/wasm-tests.json
-
-      - name: Test the game engine on native and Wasm
-        run: build/tools/test-game --compiler build/stage2
-
-      - name: Verify and test web service libraries
+          build/tools/test-proof-elf build/stage2 --report build/proof-elf-tests.json
+          build/tools/test-proof-native-safety build/stage2 --report build/proof-native-safety-tests.json
+          build/tools/test-proof-native-memory build/stage2 --report build/proof-native-memory-tests.json
+          build/tools/test-proof-native-loops build/stage2 --report build/proof-native-loops-tests.json
+          build/tools/test-proof-native-calls build/stage2 --report build/proof-native-calls-tests.json
+          build/tools/test-proof-native-seccomp build/stage2 --report build/proof-native-seccomp-tests.json
+      - name: Verify native and checked execution semantics
         run: |
-          Z3=z3 sh scripts/verify-web.sh build/stage2
-          python3 scripts/test-web.py --compiler build/stage2
-          bun test ./tests/web-services/sync.test.js
+          build/tools/test-proof-native-semantics build/stage2 --report build/proof-native-semantics-tests.json
+          build/tools/test-proof-native-semantics --checked build/stage2 --report build/proof-checked-semantics-tests.json
+      - *reports
 
+  arm64-proofs:
+    name: ARM64 proofs and execution semantics
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      FLEXSCRIPT_PROOF_TIMEOUT_MS: '3600000'
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - *arm
+      - name: Verify ARM64 images and checked execution
+        run: |
+          build/tools/test-arm64-proof build/stage2 --report build/proof-arm64-tests.json
+          build/tools/test-arm64-checked-proof build/stage2 --report build/proof-arm64-checked-tests.json
+          build/tools/test-arm64-semantics build/stage2 --report build/proof-arm64-semantics-tests.json
+      - *reports
+
+  vm-proofs:
+    name: VM proof obligations
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      FLEXSCRIPT_PROOF_TIMEOUT_MS: '3600000'
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh gcc
+      - name: Verify production VM contracts
+        run: |
+          build/tools/test-proof-vm build/stage2 --report build/proof-vm-tests.json
+      - *reports
+
+  applications:
+    name: Native examples, installed libraries and Monolith
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - &desktop
+        name: Install desktop and browser dependencies
+        run: |
+          bash .github/install-deps.sh gcc pkg-config xvfb xauth libx11-dev libxtst6 libsdl2-dev libsdl2-ttf-dev \
+            fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin \
+            fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk libgl1-mesa-dri libglx-mesa0 \
+            libsqlite3-0 libsodium-dev libzstd1 openssl tzdata python3 python3-pil
+      - name: Test native application examples
+        run: |
+          build/tools/test-tetris --compiler build/stage2
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24 -nolisten tcp' \
+            build/tools/test-todo --compiler build/stage2 --gui
+          build/tools/test-http --compiler build/stage2
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24 -nolisten tcp' \
+            build/tools/test-gui build/stage2 --gui --report build/gui-report.json
       - name: Test installed libraries and Monolith native and browser apps
         run: |
           build/tools/test-cdp-http --compiler build/stage2
@@ -178,7 +262,18 @@ jobs:
           build/test-monolith-integration build/stage2 --source
           build/test-monolith-browser build/stage2 google-chrome --source
           build/test-monolith-browser build/monolith-todo google-chrome
+      - *reports
 
+  ui:
+    name: Desktop widgets, browser UI and text input
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - *desktop
       - name: Test portable UI AST, native widgets and DOM adapter
         run: |
           build/tools/ui-assets --check
@@ -187,55 +282,6 @@ jobs:
           build/stage2 examples/ui/counter.flex -o build/ui-counter
           build/stage2 tests/ui/browser.flex -o build/test-ui-browser
           build/test-ui-browser build/ui-counter google-chrome
-
-      - name: Test native Zstd format and mixed-backend FlexDB files
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-zstd.py
-
-      - name: Test native crypto, TLS interoperability and checked contracts
-        run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/crypto/run.sh
-
-      - name: Test native TLS and HTTPS clients and servers and verify their contracts
-        run: CLEAN_ROOM=1 FLEXSCRIPT=build/stage2 tests/https/run.sh
-
-      - name: Test native SSH peers and verify SSH contracts
-        run: |
-          interop=0
-          if [ -x /usr/sbin/sshd ] && command -v ssh-agent >/dev/null; then interop=1; fi
-          INTEROP="$interop" FLEXSCRIPT=build/stage2 tests/ssh/run.sh
-
-      - name: Test native image codecs, vision, restoration and video enhancement
-        run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/image/run.sh
-
-      - name: Test native word expression optimizations against an independent oracle
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-native-constants.py --checked
-
-      - name: Test native reachability and compact calling conventions
-        run: build/tools/test-native-size build/stage2 --report build/native-size-tests.json
-
-      - name: Test short branch encodings and signed-distance boundaries
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-short-branches.py
-
-      - name: Test direct comparison branches and short-circuit values
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-condition-branches.py
-
-      - name: Test shared IR optimization across execution backends
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-opt.py
-
-      - name: Test common subexpression elimination
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-cse.py
-
-      - name: Test shared function effects and call barriers
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-effects.py
-
-      - name: Test CFG liveness and native register preservation
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-liveness.py
-
-      - name: Test the default native IR pipeline and direct reference path
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-native-pipeline.py
-
-      - name: Test native Linux threads, atomics and futex mutexes
-        run: python3 scripts/test-thread.py --compiler build/stage2
-
       - name: Test native callbacks, stack argument adapter, text and keyboard libraries
         run: |
           python3 scripts/test-native-callback.py --compiler build/stage2
@@ -303,45 +349,193 @@ jobs:
           SDL_VIDEODRIVER=dummy build/test-grapheme-editor
           build/stage2 --native-pipeline direct tests/ui/grapheme-editor.flex -o build/test-grapheme-editor-direct
           SDL_VIDEODRIVER=dummy build/test-grapheme-editor-direct
+      - name: Test compact desktop UI specialization
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ui-desktop-profile.py
+      - *reports
 
+  wasm:
+    name: WebAssembly, games and language frontends
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh unzip
+      - &bun
+        name: Install the WebAssembly test host
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.11
+      - name: Test WebAssembly output and compiler self-hosting
+        run: build/tools/test-wasm build/stage2 --report build/wasm-tests.json
+      - name: Test the game engine on native and Wasm
+        run: build/tools/test-game --compiler build/stage2
+      - name: Test frontend extensions across interpreter, JIT, native and WebAssembly
+        run: build/tools/test-extensions build/stage2 --report build/extensions-tests.json
+      - name: Test large SetaScript function graphs across native, Wasm and VM/JIT
+        run: build/tools/test-seta-functions build/stage2 --report build/seta-functions-tests.json
+      - *reports
+
+  web:
+    name: Web services and sync proofs
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh z3 python3 libsodium-dev libsqlite3-0 openssl tzdata unzip
+      - *bun
+      - name: Verify and test web service libraries
+        run: |
+          Z3=z3 sh scripts/verify-web.sh build/stage2
+          python3 scripts/test-web.py --compiler build/stage2
+          bun test ./tests/web-services/sync.test.js
+
+  crypto:
+    name: Cryptography and TLS interoperability
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh openssl python3
+      - name: Test native crypto, TLS interoperability and checked contracts
+        run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/crypto/run.sh
+
+  https:
+    name: Isolated TLS and HTTPS clients and servers
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh bubblewrap
+      - name: Test native TLS and HTTPS clients and servers and verify their contracts
+        run: CLEAN_ROOM=1 FLEXSCRIPT=build/stage2 tests/https/run.sh
+
+  ssh:
+    name: SSH peers and contracts
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh openssh-client python3 openssl
+      - name: Test native SSH peers and verify SSH contracts
+        run: |
+          interop=0
+          if [ -x /usr/sbin/sshd ] && command -v ssh-agent >/dev/null; then interop=1; fi
+          INTEROP="$interop" FLEXSCRIPT=build/stage2 tests/ssh/run.sh
+
+  clients:
+    name: HTTP client, Codex agent and streaming I/O
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh openssl python3
+      - name: Test native HTTP client framing, TLS, streaming and cancellation
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-http-client.py
+      - name: Test Codex agent over local HTTPS and WebSocket peers
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-agent-codex.py
+      - name: Test buffered native word I/O and failure recovery
+        run: python3 tests/word-io/check.py build/stage2
+
+  codecs:
+    name: FlexDB, compression, images and video
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh libzstd1 python3 python3-pil
+      - name: Test native Zstd format and mixed-backend FlexDB files
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-zstd.py
+      - name: Test native image codecs, vision, restoration and video enhancement
+        run: INTEROP=1 FLEXSCRIPT=build/stage2 tests/image/run.sh
+
+  optimizer:
+    name: Native and IR optimizations, threads and atomics
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh gcc g++ python3 unzip
+      - *bun
+      - name: Test native word expression optimizations against an independent oracle
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-native-constants.py --checked
+      - name: Test native reachability and compact calling conventions
+        run: build/tools/test-native-size build/stage2 --report build/native-size-tests.json
+      - name: Test short branch encodings and signed-distance boundaries
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-short-branches.py
+      - name: Test direct comparison branches and short-circuit values
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-condition-branches.py
+      - name: Test shared IR optimization across execution backends
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-opt.py
+      - name: Test common subexpression elimination
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-cse.py
+      - name: Test shared function effects and call barriers
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-effects.py
+      - name: Test CFG liveness and native register preservation
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ir-liveness.py
+      - name: Test the default native IR pipeline and direct reference path
+        run: FLEX_COMPILER=build/stage2 python3 scripts/test-native-pipeline.py
+      - name: Test native Linux threads, atomics and futex mutexes
+        run: python3 scripts/test-thread.py --compiler build/stage2
       - name: Test native writable and shared literal pools
         run: FLEX_COMPILER=build/stage2 python3 scripts/test-native-literals.py
+      - *reports
 
+  gpu:
+    name: GPU code generation, OpenGL and WebGPU
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh clang glslang-tools libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 unzip
+      - *bun
       - name: Test preserved offline GPU code-object support
         run: |
           build/stage2 scripts/test-gpu-codeobject.flex -o build/test-gpu-codeobject
           build/test-gpu-codeobject build/stage2
-
-      - name: Test compact desktop UI specialization
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-ui-desktop-profile.py
-
-      - name: Test native HTTP client framing, TLS, streaming and cancellation
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-http-client.py
-
-      - name: Test Codex agent over local HTTPS and WebSocket peers
-        run: FLEX_COMPILER=build/stage2 python3 scripts/test-agent-codex.py
-
-      - name: Test buffered native word I/O and failure recovery
-        run: python3 tests/word-io/check.py build/stage2
-
       - name: Test experimental GPU compilation without a device
         run: build/tools/test-gpu --compiler build/stage2 --report build/gpu-tests.json
-
       - name: Test direct Turing machine-code emission without CUDA tooling
         run: build/tools/test-sass --compiler build/stage2 --report build/sass-tests.json
-
       - name: Test GPU feature lowering without a device
         run: build/tools/test-gpu-features --compiler build/stage2 --report build/gpu-features.json
-
       - name: Test direct floating-point divide and square-root emission
         run: build/tools/test-sass-float --compiler build/stage2 --report build/sass-float-tests.json
-
-      - name: Test frontend extensions across interpreter, JIT, native and WebAssembly
-        run: build/tools/test-extensions build/stage2 --report build/extensions-tests.json
-
-      - name: Test large SetaScript function graphs across native, Wasm and VM/JIT
-        run: build/tools/test-seta-functions build/stage2 --report build/seta-functions-tests.json
-
       - name: Test SetaScript shader targets, OpenGL and WebGPU execution
         run: |
           build/tools/test-shaders build/stage2 --report build/shader-tests.json
@@ -353,38 +547,99 @@ jobs:
           done
           build/tools/shader-gpu-run --dir build/shaders
           bun scripts/shader-webgpu-test.js --dir build/shaders --browser google-chrome
+      - *reports
 
+  numerics:
+    name: Autodiff, ML, CPU kernels and floating point
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh clang g++ unzip
+      - *bun
       - name: Test compile-time program transformations and autodiff
         run: build/tools/test-transforms --compiler build/stage2 --report build/transform-tests.json
-
       - name: Test ML tensors, reverse-mode gradients and training
         run: build/tools/test-ml --compiler build/stage2 --report build/ml-tests.json
-
       - name: Test Pup graphs and source frontend kernel compilation
         run: build/tools/test-pup --compiler build/stage2 --report build/pup-tests.json
-
       - name: Test optimizing CPU kernels and word semantics
         run: build/tools/test-cpu-cxx build/stage2 --report build/cpu-cxx-tests.json
-
       - name: Test explicit lowering hooks and native floating point
         run: build/tools/test-lowering build/stage2 --report build/lowering-tests.json
-
       - name: Test portable binary64 arithmetic against preserved Rust bit patterns
         run: build/tools/test-f64 build/stage2 --report build/f64-tests.json
-
       - name: Test portable libm helpers against original result bits
         run: build/tools/test-f64-math build/stage2 --report build/f64-math-tests.json
+      - *reports
 
+  systems:
+    name: Freestanding x86-64 and KVM
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *download
+      - *unpack
+      - name: Install test dependencies
+        run: bash .github/install-deps.sh qemu-system-x86 gcc python3 libsdl2-dev libglib2.0-0t64
       - name: Test the freestanding x86-64 backend in QEMU
         run: |
           build/stage2 scripts/test-baremetal.flex -o build/test-baremetal
           build/test-baremetal --compiler build/stage2 --report build/baremetal-tests.json
-
       - name: Test KVM ABI and loaders, and hardware guests when available
         run: |
           build/stage2 scripts/test-kvm.flex -o build/test-kvm
           build/test-kvm --compiler build/stage2
+      - *reports
 
+  # Keep the existing check name as the single required status. An upstream
+  # failure must fail this check, even when GitHub would normally skip it.
+  build:
+    name: Bootstrap and test Linux x86-64
+    needs:
+      - bootstrap
+      - native
+      - proofs
+      - models
+      - native-proofs
+      - arm64-proofs
+      - vm-proofs
+      - applications
+      - ui
+      - wasm
+      - web
+      - crypto
+      - https
+      - ssh
+      - clients
+      - codecs
+      - optimizer
+      - gpu
+      - numerics
+      - systems
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Require every verification job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
+      - *checkout
+      - *download
+      - *unpack
+      - name: Collect verification reports from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reports-*
+          merge-multiple: true
+          path: build
       - name: Check release tag and package the verified compiler
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -395,61 +650,16 @@ jobs:
           fi
           build/tools/package
           (cd dist && sha256sum --check SHA256SUMS)
-
       - name: Upload compiler, checksums, release notes and verification reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flexscript-linux-x86_64
           path: |
             dist/
-            build/bootstrap-report.json
-            build/tests.json
-            build/import-tests.json
-            build/url-imports-tests.json
-            build/upgrade-tests.json
-            build/signature-tests.json
-            build/ffi-tests.json
-            build/network-tests.json
-            build/vm-tests.json
-            build/native-size-tests.json
-            build/native-elf-tests.json
-            build/native-guard-tests.json
-            build/native-safety-tests.json
-            build/arm64-tests.json
-            build/arm64-checked-tests.json
-            build/proof-elf-tests.json
-            build/proof-native-safety-tests.json
-            build/proof-native-memory-tests.json
-            build/proof-native-loops-tests.json
-            build/proof-native-calls-tests.json
-            build/proof-native-seccomp-tests.json
-            build/proof-arm64-tests.json
-            build/proof-arm64-checked-tests.json
-            build/proof-arm64-semantics-tests.json
-            build/proof-native-semantics-tests.json
-            build/proof-checked-semantics-tests.json
-            build/proof-vm-tests.json
-            build/wasm-tests.json
-            build/gpu-tests.json
-            build/sass-tests.json
-            build/sass-float-tests.json
-            build/gpu-features.json
-            build/extensions-tests.json
-            build/seta-functions-tests.json
-            build/shader-tests.json
-            build/transform-tests.json
-            build/ml-tests.json
-            build/pup-tests.json
-            build/clean-room.json
-            build/harness-tests.json
-            build/gui-report.json
-            build/library-tests.json
-            build/ui-tests.json
-            build/ui-desktop-report.json
-            build/ui-desktop-*.png
-            build/ui-permissions-browser.png
-            build/monolith-*.png
+            build/*.json
+            build/*.png
           if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
   release:

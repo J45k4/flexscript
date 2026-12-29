@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 
 
-HEADER = "(set-logic QF_AUFNIA)\n(set-option :timeout 3000)\n"
+TIMEOUT = "(set-option :timeout 3000)\n"
+HEADER = "(set-logic QF_AUFNIA)\n" + TIMEOUT
 DECLARATIONS = """(declare-const x Int)
 (declare-const y Int)
 (declare-const z Int)
@@ -172,8 +173,13 @@ def check_batch(options, path, cases, alternating=False):
         raise RuntimeError(native.stdout)
     for name in replay:
         expected.extend((name, "sat", "sat"))
-    with path.open("a") as out:
-        out.writelines(replay.values())
+    if replay:
+        with path.open("a") as out:
+            # Z3 4.8.12 rejects (as const ...) under QF_AUFNIA.
+            # Keep the original queries in their declared logic, then start
+            # a fresh context for the exact array assignments from bindings().
+            out.write("(reset)\n(set-logic ALL)\n" + TIMEOUT)
+            out.writelines(replay.values())
     oracle = subprocess.run([options.z3, path], text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=60)
     if oracle.returncode or oracle.stdout.splitlines() != expected:

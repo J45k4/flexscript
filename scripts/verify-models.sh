@@ -81,10 +81,14 @@ else
                 if (!(name in value)) exit 1
                 value[name]="(store " value[name] " " numeral(key) " " numeral($3) ")"
             } else if ($3=="constant") {
+                has_map=1
                 value[name]="((as const (Array Int Int)) " numeral($5) ")"
             } else value[name]=numeral($3)
             next
         }
+        # Z3 4.8.12 needs its constant-array extension for exact map
+        # assignments. Only the replay copy uses the extended logic.
+        has_map && $1=="(set-logic" {sub(/QF_AUF[NL]IA/, "ALL")}
         $0=="(echo \"" target "\")" {active=1}
         active && $1=="(declare-const" {
             if (!($2 in value)) exit 1
