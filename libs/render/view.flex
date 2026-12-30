@@ -592,13 +592,42 @@ fn render_orbit_shift_pan(o,axis_byte,shift_nm) {
     return 1;
 }
 
+// Orthographic distance sets the on-screen scale. Keep the eye halfway
+// through the scene depth allowance shared with the studio and sketch shaders
+// so the near plane and the pick ray stay in front even at maximum zoom.
+fn render__orbit_eye_distance(o) {
+    if render_orbit_ortho(o) {return (render_orbit_radius(o)*3+10)/2;}
+    return render_orbit_distance(o);
+}
+
+// Orbiting around an off-centre hit can put part of the pan along the new
+// sight line. In a parallel projection that component only shifts clipping.
+// Remove it from the view copy, leaving the saved orbit pivot intact.
+fn render__ortho_screen_pan(view) {
+    let pan=render_view_pan(view);let f=render_view_forward(view);
+    let dot=0;let norm=0;let k=0;
+    while k<24 {
+        let a=load64(f+k);
+        dot=dot+load64(pan+k)*a;
+        norm=norm+a*a;
+        k=k+8;
+    }
+    let axial=dot/(norm/1000000);
+    k=0;while k<24 {
+        store64(pan+k,load64(pan+k)-axial*load64(f+k)/1000000);
+        k=k+8;
+    }
+    return 1;
+}
+
 fn render_orbit_sync_view(o,view,w,h) {
     if !o || !view || w<1 || h<1 {return 0;}
     let dist=render_orbit_distance(o);
-    if !render_orbit_eye(o+352,o+72,o,dist) {return 0;}
+    if !render_orbit_eye(o+352,o+72,o,render__orbit_eye_distance(o)) {return 0;}
     let far=dist+load64(o+120)*3+10;
     if far>1000000000 {far=1000000000;}
     if !render_view_from_orbit(view,o+352,o+72,o,o+96,w,h,load64(o+152),1,far,dist,load64(o+136)) {return 0;}
+    if render_orbit_ortho(o) {render__ortho_screen_pan(view);}
     store64(view+288,load64(o+144));
     return 1;
 }
@@ -622,7 +651,7 @@ fn render_orbit_begin(o,view,mode,x,y,hit_nm_or_0,w,h) {
                 store64(o+288,(load64(o+264+axis)-load64(o+376+axis))*1000/load64(dir+axis));
             }
         }else if mode==RENDER_DRAG_PAN {
-            let depth=render_orbit_distance(o)*1000;
+            let depth=render__orbit_eye_distance(o)*1000;
             store64(o+288,depth);
             render_ray_point(o+264,o+376,o+400,depth);
         }
@@ -661,7 +690,8 @@ fn render_orbit_move(o,view,x,y,w,h) {
         render_ray_point(o+424,o+376,o+400,depth);
         let k=0;
         while k<24 {
-            render_orbit_shift_pan(o,k,load64(o+264+k)-load64(o+424+k));
+            let shift=load64(o+264+k)-load64(o+424+k);
+            render_orbit_shift_pan(o,k,shift+load64(render_view_pan(view)+k)-load64(o+96+k));
             k=k+8;
         }
     }
@@ -690,10 +720,10 @@ fn render_orbit_zoom_wheel(o,view,dy,cursor_x,cursor_y,w,h,anchor_to_cursor) {
         let d0=rad*old_zoom/100+2;
         let d1=rad*new_zoom/100+2;
         if d0>0 && d1!=d0 {
-            render_ray_point(o+424,o+376,o+400,d0*1000);
+            render_ray_point(o+424,o+376,o+400,render__orbit_eye_distance(o)*1000);
             let k=0;
             while k<24 {
-                let focal=load64(o+72+k)*1000000+load64(o+96+k);
+                let focal=load64(o+72+k)*1000000+load64(render_view_pan(view)+k);
                 let off=load64(o+424+k)-focal;
                 render_orbit_shift_pan(o,k,off*(d0-d1)/d0);
                 k=k+8;

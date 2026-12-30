@@ -7,7 +7,11 @@ build/flex-publish compiler/main.flex -o build/flex-wasm
 build/flex-wasm --target wasm32 examples/wasm/hello.flex -o examples/wasm/hello.wasm
 ```
 
-Applications that import the native GUI or `cad/hybrid.flex` can stage the
+With a [project manifest](projects.md), `flexscript build --target wasm32`
+builds the named target and applies the browser overlay automatically when
+its backend is `wasm32`.
+
+Applications that import the native GUI or `cad/hybrid.flex` can also stage the
 SDK's browser modules in a private directory. Use the SDK root as the
 working directory. The source bundle and installer include `platform/wasm`.
 
@@ -38,9 +42,14 @@ are i64 values, represented by JavaScript `BigInt`. The module also exports:
 
 | Export | Interface |
 | --- | --- |
-| `memory` | WASM32 linear memory, initially enough pages for static data, maximum 1 GiB |
+| `memory` | WASM32 linear memory, initially enough pages for static data, default maximum 1 GiB |
 | `__flex_alloc` | `(size: i64) -> i64`; returns an aligned pointer, `-22` for zero size, `-12` on failure |
 | `main` | `() -> i64` or `(argc: i64, argv: i64) -> i64` |
+
+Use `--target wasm32 --wasm-max-pages N` or the target's `wasmMaxPages` field
+to set both the module maximum and the allocator limit. Each page is 64 KiB.
+The default is 16,384 pages. The compiler accepts 1 through 32,767 pages
+and rejects limits smaller than the static data image.
 
 `memory` and `__flex_alloc` are reserved function export names for this target.
 Globals and writable zero-terminated UTF-8 strings live in linear memory.

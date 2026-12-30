@@ -3,6 +3,7 @@
 // zero HIP runtime, zero LLVM, zero external C shim.
 import "ffi.flex";
 import "ffi-words.flex";
+import "hsa-callbacks.flex";
 
 global hsa_library = 0;
 global hsa_status = 0;
@@ -204,18 +205,16 @@ fn hsa_open() {
     hsa_last_pidx = -1;
     hsa_pending_sync = 0;
 
+    // Stop before opening a native runtime on targets without callbacks.
+    if !hsa_prepare_callbacks() {
+        hsa_status = -10003;
+        hsa_error_text = "HSA callbacks unavailable on this target";
+        return 0;
+    }
     if !hsa_ffi_ctx { hsa_ffi_ctx = ffi_words_context(); }
     if !hsa_ffi_ctx { hsa_status = -10003; hsa_error_text = "ffi_words_context failed"; return 0; }
 
     if hsa_call("hsa_init", 0, 0, 0, 0, 0, 0) { return 0; }
-    hsa_cb_agent = native_callback(hsa_agent_cb);
-    hsa_cb_pool = native_callback(hsa_pool_cb);
-    if !hsa_cb_agent || !hsa_cb_pool {
-        hsa_status = -10003;
-        hsa_error_text = "HSA callbacks unavailable on this target";
-        hsa_call("hsa_shut_down", 0, 0, 0, 0, 0, 0);
-        return 0;
-    }
     if hsa_call("hsa_iterate_agents", hsa_cb_agent, 0, 0, 0, 0, 0) {
         hsa_call("hsa_shut_down", 0, 0, 0, 0, 0, 0);
         return 0;

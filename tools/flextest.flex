@@ -64,6 +64,8 @@ fn fx_usage() {
     fx_print("  -v, --verbose                Show passing test output\n");
     fx_print("  --json                       Emit machine-readable JSON report\n");
     fx_print("  --list                       List discovered tests without running\n");
+    fx_print("  --default-root <dir>         Discover under this directory when no paths are given\n");
+    fx_print("  --plan-file <file>           Write the selected suite paths as JSON and stop\n");
     fx_print("  --keep-temp                  Preserve temporary build directory\n");
     fx_print("  -h, --help                   Show this help\n");
     return 0;
@@ -480,6 +482,8 @@ fn main(argc, argv) {
     fx_mode = "native";
 
     let inputs = ft_vec_new();
+    let default_root = 0;
+    let plan_file = 0;
     let i = 1;
     while i < argc {
         let arg = load64(argv + i * 8);
@@ -496,6 +500,14 @@ fn main(argc, argv) {
             fx_fail_fast = 1;
         } else if ft_p_streq(arg, "--keep-temp") {
             fx_keep_temp = 1;
+        } else if ft_p_streq(arg, "--plan-file") {
+            i = i + 1;
+            if i >= argc { fx_eprint("flextest: --plan-file requires a path\n"); return 2; }
+            plan_file = load64(argv + i * 8);
+        } else if ft_p_streq(arg, "--default-root") {
+            i = i + 1;
+            if i >= argc { fx_eprint("flextest: --default-root requires a directory\n"); return 2; }
+            default_root = load64(argv + i * 8);
         } else if ft_p_streq(arg, "--compiler") {
             i = i + 1;
             if i >= argc { fx_eprint("flextest: --compiler requires a path\n"); return 2; }
@@ -536,9 +548,9 @@ fn main(argc, argv) {
         return 2;
     }
 
-    if ft_vec_len(inputs) == 0 {
-        ft_vec_push(inputs, ".");
-    }
+    let project_tests = !ft_vec_len(inputs) && default_root;
+    if project_tests { ft_vec_push(inputs, default_root); }
+    else if !ft_vec_len(inputs) { ft_vec_push(inputs, "."); }
 
     fx_setup_libs();
 
@@ -551,7 +563,7 @@ fn main(argc, argv) {
             return 2;
         }
         if ft_isdir(p) {
-            fx_walk(p, fx_path_in_tests(p), discovered);
+            fx_walk(p, project_tests || fx_path_in_tests(p), discovered);
         } else if ft_isreg(p) {
             ft_vec_push(discovered, fx_item_new(p, 1));
         } else {
@@ -644,6 +656,25 @@ fn main(argc, argv) {
             }
             fx_print("\n");
             i = i + 1;
+        }
+        return 0;
+    }
+
+    // The build driver needs the same selection as the actual run. Keep
+    // filtering here and let --list and --help take precedence over a plan.
+    if plan_file {
+        let b = ft_buf_new();
+        ft_buf_str(b, "[");
+        i = 0;
+        while i < ft_vec_len(plan) {
+            if i { ft_buf_str(b, ","); }
+            ft_buf_json_str(b, load64(ft_vec_get(plan, i)));
+            i = i + 1;
+        }
+        ft_buf_str(b, "]\n");
+        if ft_write_file(plan_file, ft_buf_data(b), ft_buf_len(b), 384) != 0 {
+            fx_eprint("flextest: cannot write plan file\n");
+            return 2;
         }
         return 0;
     }

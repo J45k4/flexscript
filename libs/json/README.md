@@ -22,6 +22,13 @@ booleans write as `true` or `false`, and raw nodes write their source text.
 Raw byte payloads (kind 7) require an explicit transport encoding and are
 rejected by the writer.
 
+`j_encode` uses the ordinary 8 MiB buffer by default. To export a large
+local document, save `j_large_documents`, set it to `1` while encoding and
+restore the previous value. The file buffer grows to 32 MiB on demand,
+including when one escaped string crosses the ordinary limit. Both
+capacities include the final zero byte. For an explicit per-write choice,
+pass `m_file_buffer()` to `j_write` and retrieve the text with `m_data`.
+
 From the repository root, build and run the parse regression with the
 source libraries selected.
 

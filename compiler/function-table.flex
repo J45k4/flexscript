@@ -12,7 +12,7 @@ ensures output<0 || functions<0 || disjoint_bytes(output,code_capacity,functions
 fn compiler_allocate_code_and_records(code_capacity,function_capacity) {
     output = alloc(code_capacity);
     proof {if output>=0 {assert writable_bytes(output,code_capacity);}}
-    globals = alloc(2048 * 32);
+    globals = alloc(4096 * 32);
     proof {if output>=0 {assert writable_bytes(output,code_capacity);}}
     // Portable FIR functions plus the existing 2,048 platform functions.
     functions = alloc((function_capacity + 2048) * 32);

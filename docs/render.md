@@ -149,6 +149,11 @@ bases (`render_basis_orthonormalize`, `render_basis_roll`, `render_basis_angles`
 `render_basis_standard_view`, `render_basis_standard_view_up`, `render_orbit_eye`,
 `render_unproject_ray_into`, `render_ray_point`).
 
+For orthographic orbits, zoom sets the image scale while the model radius
+sets the eye distance. `render_orbit_sync_view` removes pan along the sight
+line from the active view and keeps the saved pivot intact. This keeps the
+near plane and picking rays in front of the model when zooming in.
+
 `libs/render/orbit.flex` adds the convenience allocator `render_unproject_ray`
 and 3D picking helpers (`render_ray_plane_hit` and `render_ray_segment_hit`).
 
@@ -159,6 +164,11 @@ highlight, and depth-biased/point-sprite overlays `lineOverlay` `1..6`),
 `render_studio_draw_overlay`. `libs/render/ui.flex` includes
 `render_view_cube_draw` for rendering the six view-cube faces from a texture
 atlas.
+
+In the studio vertex shader, `sel_mode.z = 3` rotates each position and
+normal by the unit quaternion in `axis` (x, y, z, w), then adds `pivot.xyz`
+to the position. The desktop GLSL, GLSL ES and WGSL versions share the
+same SetaScript source.
 
 `libs/render/capture.flex` supplies `render_write_png_rgba`, `render_capture_png`,
 and `render_capture_ppm` for swap-free OpenGL framebuffer readback to uncompressed
@@ -218,8 +228,10 @@ flexscript scripts/test-render.flex -o /tmp/test-render
 SDL_VIDEODRIVER=offscreen /tmp/test-render --compiler /absolute/path/to/flexscript --gpu
 ```
 
-The tests compile the eight demo/shared effect modules for all three shader
-targets. Device checks exercise actual GL pixels, shadow/no-shadow differences,
+The tests compile eight demo and shared effect modules and compare the eight
+embedded shaders against fresh builds for all three targets. To refresh the
+embedded sources, run `FLEXSCRIPT=/path/to/flexscript python3 scripts/gen-render-shaders.py`.
+Device checks exercise actual GL pixels, shadow/no-shadow differences,
 camera movement, invalid draw ranges, shader failure recovery, multiple contexts,
 resource closure and externally owned window generations. `offscreen` may use
 software rendering; use the desktop X11 driver for a physical GPU acceptance run.

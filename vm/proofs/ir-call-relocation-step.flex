@@ -129,7 +129,7 @@ fn net_copy_call_record(to,from,n,observe) {
     return 0;
 }
 
-requires index>=0 && index<131072;
+requires index>=0 && index<262144;
 requires prior>=0 && prior<=index;
 requires live==0 || live==1;
 ensures prior+live>=prior;
@@ -167,7 +167,7 @@ lemma fn call_record_non_pc_byte_separate(record,observe) {
     assert record+observe>0;
 }
 
-requires call_count>=1 && call_count<=131072;
+requires call_count>=1 && call_count<=262144;
 requires i>=0 && i<call_count;
 requires calls_used>=0 && calls_used<=i;
 requires pc>=0 && pc<=268435440 && (pc&15)==0;

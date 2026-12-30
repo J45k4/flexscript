@@ -1,9 +1,30 @@
 import "lib/build.flex";
+import "../libs/render/shaders-compiled.flex";
 fn main(argc,argv) {
     h_environment(argc,argv);let compiler=b_option(argc,argv,"--compiler","flexscript");h_mkdir("build/render");
     let names=h_args("custom-vertex","custom-fragment","depth-vertex","depth-fragment",0,0);
     let effects=h_args("water-vertex","water-fragment","atmosphere-vertex","atmosphere-fragment",0,0);
     let targets=h_args("glsl","glsl-es","wgsl",0,0,0);let i=0;
+    // Keep every shipped shader in sync with its versioned SetaScript source.
+    let builtins=h_args("studio-vertex","studio-fragment","ui-quad-vertex","ui-quad-fragment","atlas-quad-vertex","atlas-quad-fragment");
+    h_add(builtins,"sketch-vertex");h_add(builtins,"sketch-fragment");
+    while i<h_count(builtins) {
+        let name=h_at(builtins,i);
+        let source=h_cat3("libs/render/shaders/",name,".seta");
+        let j=0;
+        while j<h_count(targets) {
+            let target=h_at(targets,j);
+            let path=h_cat3("build/render/",name,h_cat(".",target));
+            h_ok(h_args(compiler,"--target",target,source,"-o",path));
+            let embedded=render_shader_glsl(i);
+            if j==1 {embedded=render_shader_gles(i);}
+            if j==2 {embedded=render_shader_wgsl(i);}
+            h_assert(h_equal(h_read(path),embedded),h_cat("stale embedded shader: ",path));
+            j=j+1;
+        }
+        i=i+1;
+    }
+    i=0;
     while i<8 {
         let name=0;let source=0;
         if i>=4 {name=h_at(effects,i-4);source=h_cat3("libs/render/shaders/",name,".seta");}

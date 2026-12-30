@@ -26,7 +26,7 @@ fn check_call_fetch(prior_count,caller,callee,index,arity,depth,steps) {
 fn main() {
     output_limit=268435456;
     output=alloc(output_limit);
-    calls=alloc(131072*32);
+    calls=alloc(262144*32);
     function_count=18432;
     functions=alloc(function_count*32);
     if output<=0 || calls<=0 || functions<=0 {return 1;}
@@ -35,7 +35,7 @@ fn main() {
         let prior_count=i;
         if i==3 {prior_count=65535;}
         if i==4 {prior_count=65536;}
-        if i==5 {prior_count=131071;}
+        if i==5 {prior_count=262143;}
         let j=0;
         while j<3 {
             let caller=32+j*16;

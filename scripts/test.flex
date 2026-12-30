@@ -55,11 +55,16 @@ fn suite(compiler) {
     h_add(limits,h_cat3("fn main(){",h_repeat("if 0 {} else ",130),"{} return 0;}"));
     h_add(messages,"conditional nesting");
     let b=h_buffer();
+    let global_limit=4096;if legacy_seed {global_limit=2048;}
     i=0;
-    while i<2049 {
+    while i<global_limit {
         h_text(b,h_cat3("global x",h_int(i),"=0;"));
         i=i+1;
     }
+    let last=h_cat3("fn main(){return x",h_int(global_limit-1),";}");
+    t_native(h_cat(h_data(b),last),0,"");
+    if !legacy_seed {t_native(h_cat3(h_data(b),"ensures result==0;\n",last),0,"");}
+    h_text(b,"global beyond_limit=0;");
     h_text(b,"fn main(){return 0;}");
     h_add(limits,h_data(b));
     h_add(messages,"too many globals");
@@ -86,8 +91,10 @@ fn suite(compiler) {
     h_text(b,"fn beyond_limit(){}");
     h_add(limits,h_data(b));
     h_add(messages,"too many functions");
-    let call_limit=131072;if legacy_seed {call_limit=65536;}
-    h_add(limits,h_cat3("fn main(){",h_repeat("f();",call_limit+1),"} fn f(){}"));
+    let call_limit=262144;if legacy_seed {call_limit=65536;}
+    let calls=h_cat("fn main(){",h_repeat("f();",call_limit));
+    t_native(h_cat(calls,"return 42;} fn f(){}"),42,"");
+    h_add(limits,h_cat(calls,"f();} fn f(){}"));
     h_add(messages,"too many calls");
     i=0;
     while i<h_count(limits) {

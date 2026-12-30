@@ -31,7 +31,7 @@ global pf_has_helpers=0;
 // Node: kind,a,b,c,byte offset,module,next,extra. Function: name,size,module,
 // fn offset,body offset,end,parameters,arity,contracts,flags,body AST,slots,
 // read frame (96), assertion marker (104), write frame (112), frame flags (120).
-fn pf_node_capacity() {return 262144;}
+fn pf_node_capacity() {return 1048576;}
 fn pf_node(kind,a,b,c,site) {
     if pf_used>=pf_node_capacity() {fail("proof syntax capacity exceeded");}let p=pf_nodes+pf_used*64;pf_used=pf_used+1;
     store64(p,kind);store64(p+8,a);store64(p+16,b);store64(p+24,c);store64(p+32,site);store64(p+40,pf_module);store64(p+48,0);store64(p+56,0);return p;
@@ -263,7 +263,9 @@ fn pf_scan() {
         }else {
             if head {fail("function contract must attach to the next function in this file");}
             if is("global") {
-                if seen_function || pf_gcount>=2048 {fail("globals must precede functions");}next();if token!=256 {fail("expected global name");}
+                if seen_function {fail("globals must precede functions");}
+                if pf_gcount>=4096 {fail("too many globals");}
+                next();if token!=256 {fail("expected global name");}
                 let name=source+token_start;let size=token_size;if reserved(name,size) || pf_function(name,size) || pf_global(name,size)>=0 {fail("invalid or duplicate global");}
                 next();expect(61);let sign=1;if token==45 {sign= -1;next();}if token!=257 {fail("global initializer must be an integer literal");}
                 let g=pf_globals+pf_gcount*32;store64(g,name);store64(g+8,size);store64(g+16,token_value*sign);store64(g+24,pf_module);pf_gcount=pf_gcount+1;next();expect(59);
@@ -277,7 +279,7 @@ fn pf_prepare() {
     while i<module_count && !found {select_module(i);pos=load64(modules+i*64+48);next();
         while token && !found {if token==256 && (is("requires") || is("ensures") || is("verify") || is("assert") || is("modifies") || is("reads") || is("releases") || is("trusted") || is("terminates") || is("pure") || is("invariant") || is("decreases") || is("ghost") || is("proof") || is("spec") || is("lemma")) {found=1;}next();}i=i+1;
     }if !found {return 0;}
-    pf_functions=alloc(source_function_capacity*128);pf_globals=alloc(2048*32);pf_copies=alloc(256*8);pf_nodes=alloc(pf_node_capacity()*64);pf_spans=alloc(16384*24);pf_locals=alloc(4096*32);pf_ghost_slots=alloc(4096*8);
+    pf_functions=alloc(source_function_capacity*128);pf_globals=alloc(4096*32);pf_copies=alloc(256*8);pf_nodes=alloc(pf_node_capacity()*64);pf_spans=alloc(16384*24);pf_locals=alloc(4096*32);pf_ghost_slots=alloc(4096*8);
     if pf_functions<0 || pf_globals<0 || pf_copies<0 || pf_nodes<0 || pf_spans<0 || pf_locals<0 || pf_ghost_slots<0 {fail("cannot allocate verifier syntax");}
     pf_count=0;pf_gcount=0;pf_used=0;pf_span_count=0;pf_lowerings=0;pf_has_helpers=0;i=0;
     while i<module_count {let m=modules+i*64;let copy=alloc(load64(m+16)+1);if copy<0 {fail("cannot retain verifier source");}net_copy(copy,load64(m+8),load64(m+16));store64(pf_copies+i*8,copy);i=i+1;}

@@ -1,8 +1,11 @@
 # FlexScript
 
-See [what changed in 0.2.0](docs/releases/0.2.0.md) and
-[install the signed compiler and libraries](docs/upgrade.md#installing-020).
-From 0.1.0, `flexscript upgrade` updates the compiler alone. Use the signed
+Use [project commands](docs/projects.md) to build native and WebAssembly
+targets, compile GPU kernels and run tests from a `flexscript.json` file.
+
+See [what changed in 0.3.0](docs/releases/0.3.0.md) and
+[install the signed compiler and libraries](docs/upgrade.md#installing-030).
+From 0.1.0 or 0.2.0, `flexscript upgrade` updates the compiler alone. Use the signed
 bundle for the matching libraries or to upgrade from 0.0.8 or earlier.
 
 The [native Linux x86-64 compiler](docs/native-elf.md) emits position-independent

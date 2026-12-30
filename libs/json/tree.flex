@@ -4,6 +4,8 @@ global j_source=0;
 global j_pos=0;
 global j_size=0;
 global j_error=0;
+// Large local documents opt in separately from bounded UI response buffers.
+global j_large_documents=0;
 
 fn j_new(kind,value) {let p=m_take(48);store64(p,kind);store64(p+8,value);store64(p+16,0);store64(p+24,0);store64(p+32,0);store64(p+40,0);return p;}
 fn j_kind(p) {if !p {return -1;}return load64(p);}
@@ -99,4 +101,9 @@ fn j_write(b,p) {
     else if kind==5 {let v="false";if j_value(p) {v="true";}m_text(b,v);}else if kind==6 {m_text(b,j_value(p));}
     else {let open="[";let close="]";if kind==4 {open="{";close="}";}m_text(b,open);let child=load64(p+16);let count=0;while child {if count {m_text(b,",");}if kind==4 {m_escape(b,load64(child+32),1);m_text(b,":");}j_write(b,child);child=load64(child+24);count=count+1;}m_text(b,close);}return 0;
 }
-fn j_encode(p) {let b=m_buffer();j_write(b,p);return m_data(b);}
+fn j_encode(p) {
+    let b=0;
+    if j_large_documents {b=m_file_buffer();}else {b=m_buffer();}
+    j_write(b,p);
+    return m_data(b);
+}

@@ -2,7 +2,7 @@
 // The resolver projection starts with a matching function index and arity.
 requires output_limit>=16 && output_limit<=268435456;
 requires output_size>=0 && output_size<=output_limit-16 && (output_size&15)==0;
-requires call_count>=0 && call_count<131072;
+requires call_count>=0 && call_count<262144;
 requires writable_bytes(calls+call_count*32,32);
 requires writable_bytes(output+output_size,16);
 requires disjoint_bytes(calls+call_count*32,32,output+output_size,16);
@@ -90,7 +90,7 @@ fn vm_resolve_internal_record_at(site,index,expected_pc) {
 
 requires output_limit>=16 && output_limit<=268435456;
 requires output_size>=0 && output_size<=output_limit-16 && (output_size&15)==0;
-requires call_count>=0 && call_count<131072;
+requires call_count>=0 && call_count<262144;
 requires writable_bytes(calls+call_count*32,32);
 requires writable_bytes(output+output_size,16);
 requires disjoint_bytes(calls+call_count*32,32,output+output_size,16);

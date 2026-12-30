@@ -7,12 +7,12 @@ fn check_bad_call_record(value) {
     return 0;
 }
 fn main() {
-    calls=alloc(131072*32);
+    calls=alloc(262144*32);
     io_flags=alloc(2);
     io_map=alloc(24);
     if calls<=0 || io_flags<=0 || io_map<=0 {return 3;}
     output_size=37;
-    call_count=131072;
+    call_count=262144;
     let i=0;
     while i<call_count {
         store64(calls+i*32+16,24);
@@ -28,8 +28,8 @@ fn main() {
         i=i+1;
     }
     store8(io_flags+1,1);
-    if io_relocate_guarded_calls(2)!=131072 {return 6;}
-    if output_size!=37 || call_count!=131072 {return 7;}
+    if io_relocate_guarded_calls(2)!=262144 {return 6;}
+    if output_size!=37 || call_count!=262144 {return 7;}
     i=0;
     while i<call_count {
         if load64(calls+i*32+16)!=8 || load64(calls+i*32+24)!=i {return 8;}

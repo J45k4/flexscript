@@ -32,6 +32,31 @@ fn tw_reject(source,message) {
     t_assert(t_location(h_err(p)),"WebAssembly diagnostic source location");
     t_assert(h_equal(before,h_sha(t_binary)),"invalid source changed existing module");return 0;
 }
+fn tw_limited_args(pages) {
+    let args=h_args(t_compiler,"--target","wasm32","--wasm-max-pages",pages,t_fixture);
+    h_add(args,"-o");h_add(args,t_binary);
+    return args;
+}
+fn tw_memory_limit() {
+    t_program("fn main(){return 0;}");
+    h_ok(tw_limited_args("1"));
+    let probe=j_object();j_set(probe,"probe",j_string("alloc"));
+    let result=tw_run(probe);tw_success(result);
+    t_assert(j_n(result,"pages")==1,"one-page memory maximum");
+    t_assert(h_equal(j_value(j_at(j_need(result,"values"),4)),"-12"),"allocator respects configured memory limit");
+    let before=h_sha(t_binary);
+    let invalid=h_args("0","32768","-1","1x",0,0);
+    let i=0;
+    while i<h_count(invalid) {
+        h_check(h_run(tw_limited_args(h_at(invalid,i))),1,0);i=i+1;
+    }
+    h_check(h_run(h_args(t_compiler,"--wasm-max-pages","2",t_fixture,"-o",t_binary)),1,0);
+    t_program(h_cat3("fn main(){return \"",h_repeat("abcdefgh",8192),"\";}"));
+    let too_large=h_run(tw_limited_args("1"));h_check(too_large,1,0);
+    t_assert(h_has(h_err(too_large),"static data exceeds --wasm-max-pages"),h_err(too_large));
+    t_assert(h_equal(before,h_sha(t_binary)),"invalid memory limit preserves output");
+    return 0;
+}
 // Exercise the exact SDK layout used by a cross-platform browser application.
 // The test host echoes argument 0 of ffi_call when the other arguments are zero.
 fn tw_browser_sdk() {
@@ -39,7 +64,7 @@ fn tw_browser_sdk() {
     h_mkdir(root);h_ok(h_args("cp","-aL","lib","libs",root,0));
     h_ok(h_args("cp","-aL","platform/wasm/.",root,0,0));
     h_setenv("FLEXSCRIPT_LIB",h_join(root,"libs"));
-    t_program("import \"gui\";import \"cad\";import \"cad/hybrid.flex\";fn main(){if wl_dispatch_address() || wi_dispatch_address() || gd_dispatch_address(){return 1;}if !cad_compute_open(\"auto\",\"\") || !cad_compute_open(\"cpu\",\"\") || cad_compute_open(\"gpu\",\"\"){return 2;}let c=alloc(128);store64(c,101);if ffi_words_call(c,102,0,0)!=c+16 || load64(c+16)!=102{return 3;}return cad_compute_close();}");
+    t_program("import \"gui\";import \"cad\";import \"cad/hybrid.flex\";import \"cad/lbm-gpu.flex\";fn main(){if wl_dispatch_address() || wi_dispatch_address() || gd_dispatch_address(){return 1;}if !cad_compute_open(\"auto\",\"\") || !cad_compute_open(\"cpu\",\"\") || cad_compute_open(\"gpu\",\"\"){return 2;}let c=alloc(128);store64(c,101);if ffi_words_call(c,102,0,0)!=c+16 || load64(c+16)!=102{return 3;}if hsa_open() || hsa_status!= -10003 || hsa_ffi_ctx {return 4;}return cad_compute_close();}");
     tw_compile(t_fixture);h_setenv("FLEXSCRIPT_LIB",previous);
     let request=j_object();j_set(request,"ffi",j_bool(1));let result=tw_run(request);tw_success(result);
     t_assert(h_equal(j_s(result,"result"),"0"),"browser uses CPU geometry and forwards FFI descriptors to the host");
@@ -86,6 +111,7 @@ fn suite(compiler) {
     t_assert(h_equal(j_value(j_at(values,1)),"-12") && h_equal(j_value(j_at(values,2)),"-12"),"invalid allocations do not consume memory");
     t_assert(h_equal(j_value(j_at(values,3)),"16") && h_equal(j_value(j_at(values,4)),"24"),"allocator alignment and state");
     t_assert(j_n(allocation,"pages")==2,"allocator grows linear memory");
+    tw_memory_limit();
     let traps=h_args("1/0","1%0","(-9223372036854775807-1)/-1","(-9223372036854775807-1)%-1","load64(0)","load64(-1)");
     h_add(traps,"load8(0x100000010)");h_add(traps,"store64(0x100000010,1)");h_add(traps,"load64(65535)");
     i=0;while i<h_count(traps) {

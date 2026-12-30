@@ -257,6 +257,8 @@ jobs:
         run: |
           build/tools/test-cdp-http --compiler build/stage2
           build/tools/test-libraries build/stage2 --report build/library-tests.json
+          build/stage2 scripts/test-render.flex -o build/test-render
+          build/test-render --compiler build/stage2
           build/tools/build-monolith --compiler build/stage2
           build/test-monolith-integration build/stage2
           build/test-monolith-integration build/stage2 --source

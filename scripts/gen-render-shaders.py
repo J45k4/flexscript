@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-COMPILER = ROOT / "flexscript"
+COMPILER = os.environ.get("FLEXSCRIPT", ROOT / "flexscript" if (ROOT / "flexscript").is_file() else "flexscript")
 SHADERS_DIR = ROOT / "libs" / "render" / "shaders"
 OUT_FILE = ROOT / "libs" / "render" / "shaders-compiled.flex"
 

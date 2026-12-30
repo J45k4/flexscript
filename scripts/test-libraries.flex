@@ -57,6 +57,21 @@ fn suite(compiler) {
     h_save(source,"import \"game\"; import \"render/geometry.flex\"; fn main(){return game_backlog(1,3,gp_limit(1));}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,4);
     let share=h_join(second,"share/flexscript");let sdk=h_join(second,"bin/flexscript");
+    let location=h_args(sdk,"--print-sdk",0,0,0,0);
+    t_assert(h_equal(h_real(h_trim(h_out(h_ok(location)))),h_real(share)),"installed SDK location");
+    h_setenv("FLEXSCRIPT_LIB",h_join(prefix,"share/flexscript/libs/"));
+    t_assert(h_equal(h_real(h_trim(h_out(h_ok(location)))),h_real(h_join(prefix,"share/flexscript"))),"explicit SDK location");
+    h_setenv("FLEXSCRIPT_LIB",0);
+    // Both the project driver and the test runner must work with just the
+    // installed bundle, outside the source checkout and without PATH changes.
+    let projects=h_join(t_work,"project tests");
+    h_mkdir(h_join(projects,"tests"));
+    h_save(h_join(projects,"flexscript.json"),"{}");
+    h_save(h_join(projects,"tests/project.flex"),h_read("tests/tooling/project.flex"));
+    h_save(h_join(projects,"tests/cad-project.flex"),h_read("tests/tooling/cad-project.flex"));
+    let project_tests=h_wait(h_spawn(h_args(sdk,"test","-v",0,0,0),"",projects));
+    if h_status(project_tests) {h_print(2,h_out(project_tests));}
+    h_check(project_tests,0,0);t_checks=t_checks+1;
     // Resolve the public crypto import entirely from the installed bundle.
     h_save(source,h_read(h_join(share,"libs/crypto/examples/seal.flex")));
     tl_compile(sdk,source,t_binary,0);

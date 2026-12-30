@@ -1,5 +1,16 @@
 # Installing the Flexscript command
 
+For [project commands](projects.md), install the matching libraries and
+test runner alongside the compiler. From the checkout or extracted
+library bundle, run the following with a verified compiler.
+
+```sh
+mkdir -p build
+flexscript scripts/install.flex -o build/install-flexscript
+build/install-flexscript --compiler "$(command -v flexscript)" --prefix "$PWD/build/prefix"
+export PATH="$PWD/build/prefix/bin:$PATH"
+```
+
 The public compiler command is `flexscript`. Keep `flex` available for the
 unrelated lexical-analyzer tool; Flexscript applications should not implicitly
 select it as their compiler.
@@ -27,7 +38,7 @@ with `flexscript upgrade --check`. Upgrade replaces the invoked executable at
 its installed path, so installations named `flexscript` keep that name.
 
 For a fresh install or an upgrade from 0.0.8 or earlier, follow the
-[verified 0.2.0 installation steps](upgrade.md#installing-020).
+[verified 0.3.0 installation steps](upgrade.md#installing-030).
 Older updaters reject position-independent executables. The [hardened compiler](native-elf.md)
 and programs it builds require Linux `getrandom` and `mprotect` at startup.
 Rebuild existing programs to apply the new protections.

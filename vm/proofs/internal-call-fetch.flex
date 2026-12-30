@@ -48,7 +48,7 @@ fn vm_fetch_linked_call_metadata(expected_pc,index,callee_pc,arity,slots) {
 
 requires output_limit>=32 && output_limit<=268435456;
 requires output_size>=16 && output_size<=output_limit-16 && (output_size&15)==0;
-requires call_count>=0 && call_count<131072;
+requires call_count>=0 && call_count<262144;
 requires vm_pc==output_size && vm_fuel>=1;
 requires vm_steps>=0 && vm_steps<0x7fffffffffffffff;
 requires vm_depth>=0 && vm_depth<1024;

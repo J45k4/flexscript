@@ -82,6 +82,9 @@ fn pc_pipe_scale_add(p,d,s_nm,s_den) {
         load64(p+8)+load64(d+8)*s_nm/s_den,
         load64(p+16)+load64(d+16)*s_nm/s_den);
 }
+fn pc_pipe_bezier(a,b,c,num,den) {
+    return pc_pipe_lerp(pc_pipe_lerp(a,b,num,den),pc_pipe_lerp(b,c,num,den),num,den);
+}
 fn pc_pipe_expand(raw,bend_r) {
     let n=cg_count(raw);
     if bend_r<=0 || n<3 {return raw;}
@@ -101,7 +104,9 @@ fn pc_pipe_expand(raw,bend_r) {
             let p_in=pc_pipe_lerp(cur,prev,trim,d1);
             let p_out=pc_pipe_lerp(cur,nxt,trim,d2);
             cg_push(out,p_in);
-            cg_push(out,pc_pipe_lerp(pc_pipe_lerp(p_in,cur,5,10),pc_pipe_lerp(cur,p_out,5,10),5,10));
+            cg_push(out,pc_pipe_bezier(p_in,cur,p_out,1,4));
+            cg_push(out,pc_pipe_bezier(p_in,cur,p_out,1,2));
+            cg_push(out,pc_pipe_bezier(p_in,cur,p_out,3,4));
             cg_push(out,p_out);
         }
         i=i+1;
@@ -115,13 +120,31 @@ fn pc_pipe_sweep(feature) {
     let raw=cg_array();
     let row=load64(jpts+16);
     while row && !cg_error {
-        cg_push(raw,cg_vector(row,0));
+        let point=cg_vector(row,0);
+        // Corner trimming divides by each adjacent segment length.
+        if cg_count(raw) && !cg_distance2(point,cg_at(raw,cg_count(raw)-1)) {
+            return cg_fail("Pipe sweep has zero-length segment");
+        }
+        cg_push(raw,point);
         row=load64(row+24);
     }
     if cg_error {return 0;}
-    let dia=cg_number(j_get(feature,"diameterMm"));
+    let dia_val=j_get(feature,"diameterMm");
+    if !dia_val {dia_val=j_get(feature,"outerDiameterMm");}
+    let dia=cg_number(dia_val);
     if cg_error || dia<=0 {return cg_fail("Pipe sweep needs positive diameterMm");}
     let rad=dia/2;
+    let in_dia=0;
+    if j_get(feature,"innerDiameterMm") {
+        in_dia=cg_number(j_get(feature,"innerDiameterMm"));
+        if cg_error || in_dia<0 || in_dia>=dia {return cg_fail("Pipe sweep innerDiameterMm must be >= 0 and less than diameterMm");}
+    }else if j_get(feature,"wallMm") {
+        let wall=cg_number(j_get(feature,"wallMm"));
+        if cg_error || wall<=0 || wall*2>=dia {return cg_fail("Pipe sweep wallMm must be positive and less than radius");}
+        in_dia=dia-wall*2;
+    }
+    let in_rad=in_dia/2;
+    if !rad || (in_dia && (!in_rad || in_rad==rad)) {return cg_fail("Pipe sweep radius or wall is below mesh resolution");}
     let segs=j_integer(feature,"segments");if segs<=0 {segs=12;}
     if segs<6 {segs=6;}if segs>32 {segs=32;}
     let bend_r=0;
@@ -142,6 +165,7 @@ fn pc_pipe_sweep(feature) {
     let b0=cg_normal(cg_cross(t0,n0));
 
     let rings=cg_array();
+    let in_rings=cg_array();
     let cur_t=t0;let cur_n=n0;let cur_b=b0;
     let i=0;
     while i<n && !cg_error {
@@ -170,29 +194,47 @@ fn pc_pipe_sweep(feature) {
             }
         }
         let ring=cg_array();
+        let in_ring=0;
+        if in_rad>0 {in_ring=cg_array();}
         let c=cg_at(pts,i);
         let k=0;
         while k<segs {
             let ang=k*360000/segs;
             let ca=cg_cos(ang);let sa=cg_sin(ang);
-            let vx=load64(c)+(load64(cur_n)*ca+load64(cur_b)*sa)/1000000000*rad/1000000;
-            let vy=load64(c+8)+(load64(cur_n+8)*ca+load64(cur_b+8)*sa)/1000000000*rad/1000000;
-            let vz=load64(c+16)+(load64(cur_n+16)*ca+load64(cur_b+16)*sa)/1000000000*rad/1000000;
-            cg_push(ring,cg_v(vx,vy,vz));
+            let ox=(load64(cur_n)*ca+load64(cur_b)*sa)/1000000000;
+            let oy=(load64(cur_n+8)*ca+load64(cur_b+8)*sa)/1000000000;
+            let oz=(load64(cur_n+16)*ca+load64(cur_b+16)*sa)/1000000000;
+            cg_push(ring,cg_v(load64(c)+ox*rad/1000000,load64(c+8)+oy*rad/1000000,load64(c+16)+oz*rad/1000000));
+            if in_rad>0 {
+                cg_push(in_ring,cg_v(load64(c)+ox*in_rad/1000000,load64(c+8)+oy*in_rad/1000000,load64(c+16)+oz*in_rad/1000000));
+            }
             k=k+1;
         }
         cg_push(rings,ring);
+        if in_rad>0 {cg_push(in_rings,in_ring);}
         i=i+1;
     }
     let out=cg_array();
-    // Start cap (outward normal = -t0)
     let r0=cg_at(rings,0);let c0=cg_at(pts,0);
+    let rn=cg_at(rings,n-1);let cn=cg_at(pts,n-1);
     let k=0;
-    while k<segs {
-        cg_face(out,c0,cg_at(r0,(k+1)%segs),cg_at(r0,k),0);
-        k=k+1;
+    if in_rad>0 {
+        // Start annular cap (outward normal = -t0)
+        let ir0=cg_at(in_rings,0);
+        while k<segs {
+            let k1=(k+1)%segs;
+            cg_face(out,cg_at(ir0,k),cg_at(r0,k1),cg_at(r0,k),0);
+            cg_face(out,cg_at(ir0,k),cg_at(ir0,k1),cg_at(r0,k1),0);
+            k=k+1;
+        }
+    }else {
+        // Start cap (outward normal = -t0)
+        while k<segs {
+            cg_face(out,c0,cg_at(r0,(k+1)%segs),cg_at(r0,k),0);
+            k=k+1;
+        }
     }
-    // Side walls (two triangles per quad)
+    // Outer side walls (two triangles per quad)
     i=0;
     while i<n-1 {
         let ra=cg_at(rings,i);let rb=cg_at(rings,i+1);
@@ -207,12 +249,38 @@ fn pc_pipe_sweep(feature) {
         }
         i=i+1;
     }
-    // End cap (outward normal = +t_end)
-    let rn=cg_at(rings,n-1);let cn=cg_at(pts,n-1);
-    k=0;
-    while k<segs {
-        cg_face(out,cn,cg_at(rn,k),cg_at(rn,(k+1)%segs),0);
-        k=k+1;
+    if in_rad>0 {
+        // Inner side walls (inward normal, flipped winding)
+        i=0;
+        while i<n-1 {
+            let ira=cg_at(in_rings,i);let irb=cg_at(in_rings,i+1);
+            k=0;
+            while k<segs {
+                let k1=(k+1)%segs;
+                let ia0=cg_at(ira,k);let ia1=cg_at(ira,k1);
+                let ib0=cg_at(irb,k);let ib1=cg_at(irb,k1);
+                cg_face(out,ia0,ib1,ia1,0);
+                cg_face(out,ia0,ib0,ib1,0);
+                k=k+1;
+            }
+            i=i+1;
+        }
+        // End annular cap (outward normal = +t_end)
+        let irn=cg_at(in_rings,n-1);
+        k=0;
+        while k<segs {
+            let k1=(k+1)%segs;
+            cg_face(out,cg_at(irn,k),cg_at(rn,k),cg_at(rn,k1),0);
+            cg_face(out,cg_at(irn,k),cg_at(rn,k1),cg_at(irn,k1),0);
+            k=k+1;
+        }
+    }else {
+        // End cap (outward normal = +t_end)
+        k=0;
+        while k<segs {
+            cg_face(out,cn,cg_at(rn,k),cg_at(rn,(k+1)%segs),0);
+            k=k+1;
+        }
     }
     return out;
 }

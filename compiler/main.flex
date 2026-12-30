@@ -37,6 +37,7 @@ import "extensions.flex";
 import "frontends/pipelines.flex";
 import "transforms.flex";
 import "gpu-codeobject.flex";
+import "project.flex";
 import "proof-verify.flex";
 // Flexscript compiler. Native Linux x86-64 / ELF backend.
 // Every value is a word; tables consist of fixed-size records in mmap buffers.
@@ -46,6 +47,7 @@ global token_size = 0;
 global token_value = 0;
 global global_count = 0;
 global source_function_capacity = 8192;
+global source_call_capacity = 262144;
 global locals = 0;
 global local_count = 0;
 global slots = 0;
@@ -603,7 +605,7 @@ fn call(name, size) {
         if vm_mode {vm_emit(17,builtin);return 0;}
         native_builtin(builtin);
     } else {
-        if call_count >= 131072 { fail("too many calls"); }
+        if call_count >= source_call_capacity { fail("too many calls"); }
         if vm_mode {
             let site=calls+call_count*32;
             store64(site,name);store64(site+8,size);store64(site+16,vm_emit(8,0)+8);
@@ -825,7 +827,7 @@ fn block() {
 
 fn global_definition() {
     if function_count > 0 { fail("globals must precede functions"); }
-    if global_count >= 2048 { fail("too many globals"); }
+    if global_count >= 4096 { fail("too many globals"); }
     next();
     if token != 256 { fail("expected global name"); }
     let name = source + token_start;
@@ -1290,7 +1292,7 @@ fn compile_module_range(first) {
 }
 
 // Upgrade logic is Flexscript; the HTTPS library uses OpenSSL through FFI.
-fn compiler_version() { return "0.2.0"; }
+fn compiler_version() { return "0.3.0"; }
 fn up_copy(to,from,n) { let i=0; while i<n { store8(to+i,load8(from+i)); i=i+1; } return 0; }
 fn up_text(a,b) { return equal(a,length(a),b,length(b)); }
 fn up_join(a,b,c) {
@@ -1839,6 +1841,8 @@ fn up_sha_constants() {
 fn main(argc, argv) {
     source_path = "flexscript";
     up_environment=argv+(argc+1)*8;
+    if argc==2 && up_text(load64(argv+8),"--print-sdk") {return project_print_sdk();}
+    if argc>=2 && (up_text(load64(argv+8),"build") || up_text(load64(argv+8),"test")) {return project_main(argc,argv);}
     if argc>=2 && up_text(load64(argv+8),"verify") {return proof_main(argc,argv);}
     if argc>=2 && up_text(load64(argv+8),"run") {return vm_main(argc,argv);}
     if argc >= 2 && up_text(load64(argv + 8), "upgrade") { return up_main(argc, argv); }
@@ -1854,6 +1858,8 @@ fn main(argc, argv) {
             print(1, "flexscript "); print(1, compiler_version()); print(1, "\n"); return 0;
         }
         if equal(arg, length(arg), "--help", 6) {
+            project_usage();
+            print(1,"WebAssembly: --target wasm32 [--wasm-max-pages 1..32767] (default 16384)\n");
             print(1,"Linux x86-64 and ARM64 Flexscript: --native-safety raw|checked [--native-allow stdio|read:N|write:N|socket:N|random|clock]...\n");
             print(1,"Offline GPU output: --target hip --emit code-object --gpu-arch gfx... [--rocm-root PATH]\n");
             print(1, "Usage: flexscript <source.flex> -o <binary>\n       flexscript [--language flex|seta|ir] [--word-io buffered|unbuffered] [--lowering-mode hardware|reference] [--native-link reachable|all] [--native-pipeline ir|legacy-ir|direct|registers] [--native-literals writable|shared] [--ir-opt basic|none] [--target android-arm64|linux-arm64|wasm32|glsl|glsl-es|wgsl|ptx|sass-sm75|hip|rdna-gfx1201|cpu-cxx|linux-cxx|ir|baremetal-x86_64|esp32|esp32s3|esp32-elf|esp32s3-elf|esp32s3-sdk-elf|esp32s3-xip-elf|esp32-radio-elf|esp32-xip-elf|esp32-btdm-elf|esp32c3|esp32c6|esp32c3-elf|esp32c6-elf|esp32c3-xip-elf|esp32c6-xip-elf|esp32c3-radio-elf|esp32c6-radio-elf] <source> -o <output>\n       flexscript --frontend <parser.flex> <source> -o <output>\n       flexscript --target <esp32-target> [--language seta|ir] [--platform <module.flex>]... <source> -o <output>\n       flexscript verify <model.smt2> [--budget=N] [--no-trusted]\n       flexscript verify <source.flex> [--budget=N] [--circuit-gates=N] [--circuit-words=N] [--defer-memory-aliases] [--no-trusted]\n       flexscript upgrade [--check]\n       flexscript run [options] <source> [args...]\n       flexscript <source.flex|source.seta> [args...]\n"); return 0;
@@ -1916,6 +1922,11 @@ fn main(argc, argv) {
             else {print(2,"expected reachable or all native link mode\n");return 1;}
         }
         else if up_text(arg,"--ir-opt") {ir_opt_select(value);}
+        else if up_text(arg,"--wasm-max-pages") {
+            if wasm_max_pages {fail("choose only one WebAssembly memory limit");}
+            wasm_max_pages=h_number(value);
+            if wasm_max_pages<1 || wasm_max_pages>32767 {fail("--wasm-max-pages must be between 1 and 32767");}
+        }
         else if up_text(arg,"--native-pipeline") {
             if native_pipeline_seen {fail("choose only one native pipeline");}
             native_pipeline_seen=1;
@@ -1928,6 +1939,7 @@ fn main(argc, argv) {
         else {print(2,"unknown compiler option\n");return 1;}
         first=first+2;
     }
+    if wasm_max_pages && !wasm_target {fail("--wasm-max-pages requires --target wasm32");}
     if argc!=first+3 {print(2,"Usage: flexscript [options] <source> -o <output>\n");return 1;}
     let option = load64(argv + (first+1)*8);
     if !equal(option, length(option), "-o", 2) {
@@ -2014,7 +2026,7 @@ fn compiler_initialize() {
     source = source_arena;
     compiler_allocate_code_and_records(output_limit,ir_function_capacity);
     locals = alloc(4096 * 32);
-    calls = alloc(131072 * 32);
+    calls = alloc(source_call_capacity * 32);
     lowering_entries=alloc(2048*32);lowering_count=0;
     ffi_entries = alloc(40);
     modules = alloc(512 * 64);

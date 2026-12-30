@@ -6,6 +6,10 @@ import "free-mates.flex";
 
 import "project-number.flex";
 
+// Keep the full SDK XL budget by default. Memory-constrained hosts can
+// select the smaller assembly budget without changing the saved project.
+global pc_extended_xl=1;
+
 fn pc_pose_vector(value,default_value) {
     if !value {return cg_v(default_value,default_value,default_value);}
     return cg_v(pc_pose_number(j_get(value,"x")),pc_pose_number(j_get(value,"y")),pc_pose_number(j_get(value,"z")));
@@ -245,7 +249,12 @@ fn pc_instance_row(instance) {
 }
 fn pc_assembly_budget(data) {
     if j_get(data,"meshBudget") && j_kind(j_get(data,"meshBudget"))!=2 {return cg_fail("Expected a mesh budget name");}
-    return cg_mesh_budget(j_string(data,"meshBudget"),pc_circle_smooth_render);
+    let budget=j_string(data,"meshBudget");
+    if !cg_mesh_budget(budget,pc_circle_smooth_render) {return 0;}
+    if !pc_extended_xl && m_eq(budget,"xl") {
+        cg_triangle_limit=393216;cg_vertex_limit=196608;
+    }
+    return 1;
 }
 fn pc_assembly_poses(data) {
     if j_get(data,"mates") && j_kind(j_get(data,"mates"))!=3 {return cg_fail("Expected an array of assembly mates");}

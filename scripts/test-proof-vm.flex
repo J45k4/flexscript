@@ -888,7 +888,7 @@ fn vp_startup_record_proof(startup,implementation) {
     let allocator="fn compiler_allocate_code_and_records(";
     let isolation="ensures output<0 || disjoint_bytes(vm_heap,vm_heap_limit,output,code_capacity);\nensures functions<0 || disjoint_bytes(vm_heap,vm_heap_limit,functions,(function_capacity+2048)*32);\nensures writable_bytes(vm_heap,vm_heap_limit);\n";
     module=h_replace(module,allocator,h_cat(isolation,allocator));
-    let globals="    globals = alloc(2048 * 32);\n";
+    let globals="    globals = alloc(4096 * 32);\n";
     let functions="    functions = alloc((function_capacity + 2048) * 32);\n";
     let preserve="    proof {assert writable_bytes(vm_heap,vm_heap_limit);}\n";
     t_assert(h_has(module,globals) && h_has(module,functions),"missing compiler allocation cut");
@@ -1051,8 +1051,8 @@ fn vp_vm_call_fetch_checks(module,link_profile,native_link,emit64) {
 
 fn vp_vm_call_link_checks(main,module,emit64) {
     let timeout=h_timeout;h_timeout=600000;
-    let marker="if call_count >= 131072 { fail(\"too many calls\"); }\n        if vm_mode {\n";
-    t_assert(h_has(main,"calls = alloc(131072 * 32);"),"CALL backing allocation changed");
+    let marker="if call_count >= source_call_capacity { fail(\"too many calls\"); }\n        if vm_mode {\n";
+    t_assert(h_has(main,"global source_call_capacity = 262144;") && h_has(main,"calls = alloc(source_call_capacity * 32);"),"CALL backing allocation changed");
     let start=h_find(main,marker);
     t_assert(start>=0,"missing production CALL emission branch");
     let branch=main+start+h_len(marker);
@@ -2369,7 +2369,7 @@ fn vp_ir_call_relocation_checks(optimizer) {
         h_has(result,"call_record_observed_pc_byte"),"call-record proof omitted a production step");
 
     let witness="requires calls==0x10000 && io_flags==0x20000 && io_map==0x30000;\nrequires call_count==2;\nrequires i==1 && calls_used==0 && pc==16 && mapped_pc==64 && observe==16 && live==1;\nrequires count==2 && watched==0x10040;\n";
-    let requires_count="requires call_count>=1 && call_count<=131072;";
+    let requires_count="requires call_count>=1 && call_count<=262144;";
     t_assert(h_has(source,requires_count),"missing production call-table bound in relocation proof");
     let wrong=h_replace(rewrite,"+8","+16");
     let mutant=h_replace(h_replace(source,rewrite,wrong),requires_count,h_cat(witness,requires_count));

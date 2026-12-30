@@ -31,6 +31,7 @@ fn main(argc,argv) {
     install_copy("examples/https-server.flex",h_join(share,"examples/https-server.flex"));
     install_copy("examples/http-client.flex",h_join(share,"examples/http-client.flex"));
     h_mkdir(h_join(share,"tools"));
+    install_copy("tools/flextest.flex",h_join(share,"tools/flextest.flex"));
     install_copy("tools/flexhttps.flex",h_join(share,"tools/flexhttps.flex"));
     install_copy("tests/https",h_join(share,"tests/https"));
     install_copy("tests/https-server",h_join(share,"tests/https-server"));
@@ -51,6 +52,7 @@ fn main(argc,argv) {
     install_copy("scripts/lib/json.flex",h_join(share,"scripts/lib/json.flex"));
     install_copy("scripts/lib/host.flex",h_join(share,"scripts/lib/host.flex"));
     h_mkdir(h_join(share,"docs"));install_copy("docs/monolith.md",h_join(share,"docs/monolith.md"));
+    install_copy("docs/projects.md",h_join(share,"docs/projects.md"));
     install_copy("docs/ui.md",h_join(share,"docs/ui.md"));
     install_copy("docs/networking.md",h_join(share,"docs/networking.md"));
     install_copy("docs/web-services.md",h_join(share,"docs/web-services.md"));

@@ -40,6 +40,14 @@ shader vertex {
         let moving: i32 = block.sel_mode.z
         if moving == 2 {
             w = position + block.pivot.xyz
+        } else if moving == 3 {
+            let q: vec4f = block.axis
+            let u1: vec3f = cross(q.xyz, w)
+            let u2: vec3f = cross(q.xyz, u1)
+            w = w + 2.0 * (q.w * u1 + u2) + block.pivot.xyz
+            let n1: vec3f = cross(q.xyz, n)
+            let n2: vec3f = cross(q.xyz, n1)
+            n = n + 2.0 * (q.w * n1 + n2)
         } else if moving != 0 {
             let p: vec3f = block.pivot.xyz
             let ax: vec3f = block.axis.xyz

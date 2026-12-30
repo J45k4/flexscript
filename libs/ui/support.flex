@@ -61,20 +61,21 @@ fn m_number(s) {
     let n=0;let i=0;if !m_len(s) {return -1;}
     while load8(s+i) {let c=load8(s+i);if c<48 || c>57 || n>(9223372036854775807-c+48)/10 {return -1;}n=n*10+c-48;i=i+1;}return n;
 }
-fn m_buffer() {let b=m_take(24);store64(b,0);store64(b+8,0);store64(b+16,0);return b;}
-// Only file writers opt into a larger fixed-size arena block. A normal
-// response cannot grow into one, and arena reset still reclaims the storage.
+// Data pointer, current length, allocated capacity and maximum capacity.
+fn m_buffer() {let b=m_take(32);store64(b,0);store64(b+8,0);store64(b+16,0);store64(b+24,8388608);return b;}
+// Large files grow like ordinary responses until they actually cross 8 MiB.
+fn m_file_buffer() {let b=m_buffer();store64(b+24,33554432);return b;}
 fn m_reserve_file(b,capacity) {
     m_assert(capacity==33554432 || capacity==67108864,"file capacity");
     let n=load64(b+8);m_assert(n<capacity,"file length");
     let data=m_take_block(capacity);
     if n {m_copy(data,load64(b),n);}
-    store8(data+n,0);store64(b,data);store64(b+16,capacity);return b;
+    store8(data+n,0);store64(b,data);store64(b+16,capacity);store64(b+24,capacity);return b;
 }
 fn m_append(b,s,n) {
-    let size=load64(b+8);let cap=load64(b+16);let limit=8388608;
-    if cap==33554432 || cap==67108864 {limit=cap;}
+    let size=load64(b+8);let cap=load64(b+16);let limit=load64(b+24);
     m_assert(n>=0 && n<limit-size,"response limit");
+    if size+n+1>cap && size+n>=8388608 {m_reserve_file(b,limit);cap=limit;}
     if size+n+1>cap {let next=1024;while next<size+n+1 {next=next*2;}let p=m_take(next);m_copy(p,load64(b),size);store64(b,p);store64(b+16,next);}
     m_copy(load64(b)+size,s,n);store64(b+8,size+n);store8(load64(b)+size+n,0);return b;
 }

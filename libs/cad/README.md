@@ -166,6 +166,12 @@ document that exceeds the ordinary response buffer, use `j_write` with
 an explicitly sized file buffer. The v4 mesh and feature editing functions
 copy the node tree directly.
 
+A `pipeSweep` uses `points` as an array of `[x,y,z]` coordinates and
+`diameterMm` or `outerDiameterMm` for the outside diameter. Omit the
+bore for a solid sweep. To produce a hollow tube with annular ends, use
+`innerDiameterMm` smaller than the outside diameter or a positive `wallMm`
+smaller than the radius. An explicit inner diameter takes precedence.
+
 ### Evaluation budgets and assemblies
 
 Import `cad/author.flex` and use
@@ -180,6 +186,9 @@ of `cad_begin()`. Normal evaluation uses the following limits.
 | `default` | 16,000 | 10,000 | 2,000,000 | 1.5 s |
 | `large` | 65,536 | 100,000 | 40,000,000 | 15 s |
 | `xl` | 524,288 | 1,048,576 | 100,000,000 | 30 s |
+
+Set `pc_extended_xl=0` to limit `xl` assemblies to 196,608 vertices and
+393,216 triangles on a smaller host. The default is `1`.
 
 Any budget can stop a build before it reaches the triangle count.
 The optional smooth circle preview allows 65,536 vertices at the default

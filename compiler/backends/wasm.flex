@@ -2,6 +2,7 @@
 // each function lowers to real i64 operations and ordinary WASM calls.
 // Basic blocks use a br_table dispatcher; there is no guest bytecode interpreter.
 global wasm_target=0;
+global wasm_max_pages=0;
 global w_ir=0;
 global w_ir_size=0;
 global w_imports=0;
@@ -16,6 +17,7 @@ global w_pc=0;
 global w_depth=0;
 
 fn wasm_initialize() {
+    if !wasm_max_pages {wasm_max_pages=16384;}
     vm_heap=alloc(vm_heap_limit);
     if vm_heap<0 {fail("cannot allocate WebAssembly data image");}
     return 0;
@@ -222,11 +224,11 @@ fn w_function(index) {
 fn w_allocator() {
     w_body=w_length();w_u(1);w_u(2);emit(126); // size, base, end
     w_get(0);emit(80);emit(4);emit(64);w_const(-22);emit(15);emit(11);
-    w_get(0);w_const(1073741824);emit(86);
+    w_get(0);w_const(wasm_max_pages*65536);emit(86);
     emit(4);emit(64);w_const(-12);emit(15);emit(11);
     emit(35);w_u(0);w_set(1);
     w_get(1);w_get(0);w_const(7);emit(124);w_const(-8);emit(131);emit(124);w_set(2);
-    w_get(2);w_const(1073741824);emit(86);
+    w_get(2);w_const(wasm_max_pages*65536);emit(86);
     emit(4);emit(64);w_const(-12);emit(15);emit(11);
     w_get(2);emit(63);emit(0);emit(173);w_const(65536);emit(126);emit(86);
     emit(4);emit(64);
@@ -270,7 +272,8 @@ fn wasm_finish() {
     }
     w_begin(3);w_u(function_count+1);i=0;
     while i<function_count {w_u(load64(functions+i*32+24));i=i+1;}w_u(1);w_end();
-    w_begin(5);w_u(1);w_u(1);w_u((vm_heap_used+65535)/65536);w_u(16384);w_end();
+    if vm_heap_used>wasm_max_pages*65536 {fail("WebAssembly static data exceeds --wasm-max-pages");}
+    w_begin(5);w_u(1);w_u(1);w_u((vm_heap_used+65535)/65536);w_u(wasm_max_pages);w_end();
     w_begin(6);w_u(1);emit(126);emit(1);w_const(vm_heap_used);emit(11);w_end();
     w_begin(7);w_u(function_count+2);
     w_name("memory",6);emit(2);w_u(0);
