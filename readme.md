@@ -1,5 +1,13 @@
 # FlexScript
 
+On **Windows x64**, [build the native compiler](docs/windows.md) and run
+`./build/flexscript.exe examples/hello.flex -o hello.exe` in PowerShell.
+Windows is the default target there. On Linux, select
+`--target windows-x86_64` to produce the same console executable.
+Windows builds support [graphics](docs/windows.md#graphics),
+[networking](docs/windows.md#networking) and [threads](docs/windows.md#threads).
+Run `.\scripts\install-windows-graphics.ps1` for the SDL window and font DLLs.
+
 Use [project commands](docs/projects.md) to build native and WebAssembly
 targets, compile GPU kernels and run tests from a `flexscript.json` file.
 
@@ -39,6 +47,8 @@ scene for native and browser rendering, with instancing, physically based
 materials, environment lighting, shadows and a software fallback.
 [Sunroom](examples/render/kitchen/README.md) uses the same engine for a
 kitchen with adjustable daylight, folded curtains and four cameras.
+[Laituri 09](examples/quay/README.md) combines the engine with five
+arenas, solo and cooperative bot matches and direct TCP multiplayer.
 
 The [native RDNA4 renderer](libs/render/path/README.md) runs ordinary
 Flexscript scenes in a game or as a path-traced film. Start with
