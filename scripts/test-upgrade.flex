@@ -25,9 +25,20 @@ fn tu_build(name,text) {
     h_compile(t_compiler,source,binary);
     return binary;
 }
+// These fixtures read two complete compiler binaries on every case. Only the
+// digest or the on-disk copy survives, so release the temporary read buffers.
+fn tu_sha(path) {
+    let digest=h_take(65);
+    let mark=h_mark();
+    h_copy(digest,h_sha(path),65);
+    h_reset(mark);
+    return digest;
+}
 fn tu_copy(from,to,mode) {
+    let mark=h_mark();
     let p=h_read(from);
     h_save_bytes(to,p,h_file_size,mode);
+    h_reset(mark);
     h_assert(syscall(90,to,mode,0,0,0,0)==0,"fixture chmod");
     return 0;
 }
@@ -66,7 +77,7 @@ fn tu_fixture(name,settings) {
         binary=j_value(node);
     }
     tu_copy(binary,h_join(tu_dir,"binary"),384);
-    let manifest=h_cat3(h_sha(binary),"  ",h_cat(tu_name,"\n"));
+    let manifest=h_cat3(tu_sha(binary),"  ",h_cat(tu_name,"\n"));
     node=j_get(settings,"manifest");
     if node {
         manifest=j_value(node);
@@ -113,7 +124,7 @@ fn tu_no_staging(dir) {
     return 0;
 }
 fn tu_unchanged() {
-    h_assert(h_equal(h_sha(tu_install),h_sha(tu_compiler)),"installation changed on rejection");
+    h_assert(h_equal(tu_sha(tu_install),tu_sha(tu_compiler)),"installation changed on rejection");
     let after=tu_stat(tu_install);
     h_assert(load64(after+8)==load64(tu_before+8) && load64(after+24)==load64(tu_before+24) && load64(after+32)==load64(tu_before+32),"installation metadata changed on rejection");
     tu_no_staging(tu_dir);
@@ -169,7 +180,7 @@ fn tu_signed(signature,n) {
 }
 fn tu_success() {
     h_check(h_run(h_args(tu_install,"upgrade",0,0,0,0)),0,0);
-    h_assert(h_equal(h_sha(tu_install),h_sha(tu_payload)),"successful upgrade binary differs");
+    h_assert(h_equal(tu_sha(tu_install),tu_sha(tu_payload)),"successful upgrade binary differs");
     let after=tu_stat(tu_install);
     h_assert(load64(after+24)==load64(tu_before+24) && load64(after+32)==load64(tu_before+32),"upgrade lost mode or ownership");
     tu_no_staging(tu_dir);
@@ -239,7 +250,7 @@ fn suite(compiler) {
     let link=h_take(32);
     let n=syscall(89,launcher,link,32,0,0,0);
     h_assert(n==10 && h_bytes(link,"flexscript",10),"launcher symlink replaced");
-    h_assert(h_equal(h_sha(tu_install),h_sha(tu_payload)),"symlink upgrade failed");
+    h_assert(h_equal(tu_sha(tu_install),tu_sha(tu_payload)),"symlink upgrade failed");
     tu_no_staging(tu_dir);
     t_checks=t_checks+1;
     let names=h_args("check","equal","older",0,0,0);
@@ -289,7 +300,7 @@ fn suite(compiler) {
         tu_reject(h_cat("https-fail-",h_at(names,i)),"command failed",tu_control("fail",h_at(names,i)));
         i=i+1;
     }
-    let manifest=h_cat3(h_sha(tu_payload),"  ",h_cat(tu_name,"\n"));
+    let manifest=h_cat3(tu_sha(tu_payload),"  ",h_cat(tu_name,"\n"));
     let good=tu_sign(manifest,tu_future,"linux-x86_64",tu_key);
     tu_reject("missing-signature","command failed",tu_control("fail","signature"));
     tu_requests(3);
@@ -314,7 +325,7 @@ fn suite(compiler) {
     tu_requests(3);
     settings=tu_signed(good,64);
     j_set(settings,"binary",j_string(tu_wrong));
-    j_set(settings,"manifest",j_string(h_cat3(h_sha(tu_wrong),"  ",h_cat(tu_name,"\n"))));
+    j_set(settings,"manifest",j_string(h_cat3(tu_sha(tu_wrong),"  ",h_cat(tu_name,"\n"))));
     tu_reject("replaced-manifest","signature verification failed",settings);
     tu_requests(3);
     let upper=h_slice(manifest,h_len(manifest));
@@ -382,7 +393,7 @@ fn suite(compiler) {
     tu_fixture("changed-target",tu_control("replace","yes"));
     p=h_check(h_run(h_args(tu_install,"upgrade",0,0,0,0)),1,0);
     h_assert(h_has(h_err(p),"changed during upgrade"),h_err(p));
-    h_assert(h_equal(h_sha(tu_install),h_sha(tu_wrong)),"fixture did not replace target");
+    h_assert(h_equal(tu_sha(tu_install),tu_sha(tu_wrong)),"fixture did not replace target");
     tu_no_staging(tu_dir);
     t_checks=t_checks+1;
     tu_fixture("collision",tu_control("collision","yes"));
@@ -390,7 +401,7 @@ fn suite(compiler) {
     h_save(h_join(tu_dir,"parent-pid"),h_int(load64(p)));
     h_check(h_wait(p),1,0);
     h_assert(h_has(h_err(p),"Cannot create staging directory"),h_err(p));
-    h_assert(h_equal(h_sha(tu_install),h_sha(tu_compiler)),"collision changed target");
+    h_assert(h_equal(tu_sha(tu_install),tu_sha(tu_compiler)),"collision changed target");
     let collision=h_cat3(tu_install,".upgrade.",h_int(load64(p)));
     h_assert(h_equal(h_read(h_join(collision,"sentinel")),"keep me"),"collision sentinel changed");
     t_checks=t_checks+1;
@@ -401,7 +412,7 @@ fn suite(compiler) {
     h_assert(h_has(h_err(second),"Another upgrade"),h_err(second));
     h_save(h_join(tu_dir,"continue"),"");
     h_check(h_wait(p),0,0);
-    h_assert(h_equal(h_sha(tu_install),h_sha(tu_payload)),"concurrent upgrade failed");
+    h_assert(h_equal(tu_sha(tu_install),tu_sha(tu_payload)),"concurrent upgrade failed");
     tu_no_staging(tu_dir);
     t_checks=t_checks+1;
     i=0;
@@ -446,7 +457,7 @@ fn suite(compiler) {
         h_check(h_run(h_args(relocated,"upgrade","--check",0,0,0)),0,0);
         p=h_check(h_run(h_args(relocated,"upgrade",0,0,0,0)),1,0);
         h_assert(h_has(h_err(p),"installation permissions"),h_err(p));
-        h_assert(h_equal(h_sha(relocated),h_sha(tu_compiler)),"permissions changed target");
+        h_assert(h_equal(tu_sha(relocated),tu_sha(tu_compiler)),"permissions changed target");
         tu_no_staging(parent);
         syscall(90,parent,493,0,0,0,0);
         t_checks=t_checks+1;
