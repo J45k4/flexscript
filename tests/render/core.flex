@@ -35,7 +35,7 @@ fn rt_rgb_texture(d) {
     render_gl(d,"glBindBuffer",0x88eb,buffer,0,0,0,0);
     render_gl(d,"glPixelStorei",0x0d05,8,0,0,0,0);
     rt(render_read_rgb8(d,0,0,3,2,output,18),"Read RGB with independent pack state");
-    rt(h_equal(h_sha_bytes(pixels,18),h_sha_bytes(output,18)),"Odd-width RGB rows round-trip exactly");
+    rt(h_bytes(pixels,output,18),"Odd-width RGB rows round-trip exactly");
     render_gl(d,"glGetIntegerv",0x88ed,word,0,0,0,0);
     rt(gui__u32(word)==buffer,"Pack buffer binding restored");
     render_gl(d,"glGetIntegerv",0x0d05,word,0,0,0,0);
@@ -60,7 +60,7 @@ fn rt_device(directory) {
     }
     rt(colored>50000,"Custom material draws visible geometry");rt(differences>200 && darker*10>differences*9,"Depth pass produces visible physical shadows");
     let old=load64(demo_eye);store64(demo_eye,old+2000);demo_frame(1);let moved=rt_read();
-    rt(!h_equal(h_sha_bytes(shadow,n*3),h_sha_bytes(moved,n*3)),"Moving camera changes rendered pixels");store64(demo_eye,old);
+    rt(!h_bytes(shadow,moved,n*3),"Moving camera changes rendered pixels");store64(demo_eye,old);
     rt(!render_mesh_draw(demo_mesh,demo_material,0,35,2),"Out-of-bounds draw rejected");
     rt(!render_mesh_upload(demo_mesh,0,36,0x88e4),"Null vertex upload rejected");
     rt(!render_depth_target(demo_device,0,1),"Invalid render target rejected");

@@ -1,7 +1,7 @@
 import "scene.flex";
 
 // Unit face axes, side extents and two UV triangles per face.
-fn engine_box(e,w,h,d) {
+fn en_box(e,w,h,d,standing) {
     if !e || w<1 || h<1 || d<1 || w>100000000 || h>100000000 || d>100000000 {return 0;}
     let v=e+5376;let size=en_vec(e+6560,w,h,d);let face=0;
     while face<6 {
@@ -14,7 +14,9 @@ fn engine_box(e,w,h,d) {
                 let sign=side;
                 if k==(axis+1)%3 {sign=(u*2-1)*side;}
                 if k==(axis+2)%3 {sign=t*2-1;}
-                render_float(p+k*4,sign*load64(size+k*8),2000);
+                let position=sign*load64(size+k*8);
+                if standing && k==1 {position=position+h;}
+                render_float(p+k*4,position,2000);
                 render_float(p+12+k*4,side*(k==axis),1);k=k+1;
             }
             render_float(p+24,u,1);render_float(p+28,t,1);j=j+1;
@@ -25,6 +27,7 @@ fn engine_box(e,w,h,d) {
     if id {store64(en_mesh(e,id)+120,en_min(en_min(w,h),d)/2);}
     return id;
 }
+fn engine_box(e,w,h,d) {return en_box(e,w,h,d,0);}
 
 // Each face has a flat centre and equal strips around its perimeter.
 // Project the strips onto a sphere swept around the inner box. Matching
@@ -285,4 +288,51 @@ fn engine_plane(e,width,depth,cols,rows) {
         render_float(v+24,x,cols);render_float(v+28,y,rows);index=index+1;
     }
     let id=engine_mesh(e,data,index);en_release(data,bytes);return id;
+}
+
+// A studio cyclorama facing +Z. The flat floor at Y=0 rolls into the
+// wall at Z=-distance. Carry the wall up to four times the setback so
+// even a ray reflected at 75 degrees from the centre still meets it.
+// Build once in local space, with the same bounds for all camera passes.
+fn engine_backdrop(e,distance,radius) {
+    if !e || distance<1 || distance>10000000 || radius<1 || radius>=distance {return 0;}
+    let columns=48;let rows=60;let count=columns*rows*6;
+    let data=en_alloc(count*32);if !data {return 0;}
+    let i=0;
+    while i<count {
+        let c=i%6;let x=i/6%columns+(c==1 || c==2 || c==5)-24;
+        let row=i/6/columns+(c==1 || c==4 || c==5);
+        // Keep sub-millimetre positions through the tangent joins.
+        let z=distance*1000000;let y=0;let nx=0;let ny=1000000;let nz=0;
+        if row<=26 {
+            z=z-(2*distance-radius)*row*1000000/26;
+        }else {
+            let angle=en_min(row-26,24)*3750;
+            ny=fixed3_cos(angle);nz=fixed3_sin(angle);
+            y=radius*(1000000-ny);z=radius*(1000000-nz)-z;
+            if row>50 {y=y+(4*distance-radius)*(row-50)*100000;}
+        }
+        // Outside the central wall, curve both wings forward by 2d.
+        // For z += 2d*t^2 the normal gains an X component of -4t*nz.
+        let side=render__abs(x)-12;
+        if side>0 {
+            z=z+2*distance*side*side*1000000/144;
+            nx= -nz*side/3;if x<0 {nx= -nx;}
+            let length=fixed3_root(nx*nx+ny*ny+nz*nz);
+            nx=nx*1000000/length;ny=ny*1000000/length;nz=nz*1000000/length;
+        }
+        let v=data+i*32;
+        render_float(v,x*distance,12000);render_float(v+4,y,1000000000);render_float(v+8,z,1000000000);
+        render_float(v+12,nx,1000000);render_float(v+16,ny,1000000);render_float(v+20,nz,1000000);
+        render_float(v+24,x+24,columns);render_float(v+28,row,rows);
+        i=i+1;
+    }
+    let id=engine_mesh(e,data,count);en_release(data,count*32);return id;
+}
+
+// A floor-anchored vertical accent. The backdrop starts at zero, so
+// twice the Y centre of its mesh bounds is the full wall height.
+fn engine_backdrop_strip(e,backdrop,width,depth) {
+    let m=en_mesh(e,backdrop);if !m {return 0;}
+    return en_box(e,width,2*load64(m+48),depth,1);
 }

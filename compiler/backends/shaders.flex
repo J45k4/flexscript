@@ -13,9 +13,10 @@ fn sg_id(prefix,id) {
     else if s_equal(prefix,ir_length(prefix),"sw_block",8) {
         id=load64(sg_decls+id*64+32);
     }
-    // ES300 links varyings by name rather than explicit location. Keep names
-    // stable even when vertex/fragment declaration orders differ.
-    else if shader_target==3 && s_equal(prefix,ir_length(prefix),"sw_r",4) {
+    // ES300 links varyings by name. Desktop drivers can also reject two
+    // declarations with the same name but different types, even at different
+    // explicit locations. Name both ends of a varying by its location.
+    else if shader_target!=2 && s_equal(prefix,ir_length(prefix),"sw_r",4) {
         let p=sg_decls+id*64;let kind=load64(p+24);
         if kind<=2 && !load64(p+40) {
             id=load64(p+32)+2000;

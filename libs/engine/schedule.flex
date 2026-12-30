@@ -54,13 +54,18 @@ fn en_clear(e,p) {
     return 1;
 }
 fn en_instance(e,n,dst) {
-    let i=0;let scale=load64(n+224);
+    let i=0;let scale=load64(n+224);let fine=load64(n+392);
     while i<3 {
         let p=dst+i*16;let b=n+152+i*8;
         render_float(p,load64(b)*scale,1000000000);
         render_float(p+4,load64(b+24)*scale,1000000000);
         render_float(p+8,load64(b+48)*scale,1000000000);
-        render_float(p+12,load64(n+128+i*8),1000);i=i+1;
+        let position=load64(n+128+i*8);
+        if fine {
+            let residual=((fine>>(30+i*11))&2047)-1024;
+            render_float(p+12,position*500+residual,500000);
+        }else {render_float(p+12,position,1000);}
+        i=i+1;
     }
     let m=en_mat(e,load64(n+48));
     let opacity=load64(m+8);if load64(m+80)>0 {opacity= -load64(m+80);}
@@ -124,13 +129,20 @@ fn en_defaults(e,count) {
 }
 fn en_reflection(e,p) {
     let n=en_node(e,load64(p+240));let active=0;
-    if n && engine_visible(e,load64(n)) && engine_quality(e)==2 &&
+    // A mirror is part of the visible scene. Keep updating it during
+    // adaptive camera motion, even when timing drops post or shadows.
+    // Explicit lower profiles and memory-pressure retries can omit it.
+    let adaptive=load64(e+184)==ENGINE_ADAPTIVE && !load64(e+6856);
+    if n && engine_visible(e,load64(n)) && (engine_quality(e)==ENGINE_FULL || adaptive) &&
        engine_backend(e)>=ENGINE_GL && engine_backend(e)<=ENGINE_WEBGPU &&
        !render_view_proj(e+1024) && load64(n+352)==ENGINE_OPAQUE_PASS &&
        load64(n+184)>999990 && (load64(e+168)&ENGINE_POST) && load64(p+184) {
         let y=load64(n+136)+load64(n+224)*load64(p+248)/1000;
         if en_coord(y) && en_eye(e+1024,8)>y {active=1;store64(p+224,y);}
     }
+    // Changing policy need not change the numeric quality. Invalidate the
+    // cached image even if the camera and every instance stayed still.
+    if active!=load64(p+208) && !load64(e+152) {en_change(e,4);}
     store64(p+216,active && (!load64(p+208) || load64(e+152)));
     store64(p+208,active);return active;
 }
@@ -277,7 +289,10 @@ fn en_uniform(e,pass,block) {
         render_float(block+160,en_sun_radius(e),1000);
     }
     en_rgb(block+176,load64(e+304));render_float(block+188,load64(e+288),1000);
-    en_f4(block+192,pass,load64(p+24),0,(load64(p+168)!=0)+load64(p+192)*2,1);
+    // The reflection target is always linear HDR. When adaptive quality
+    // skips post, only the main image applies the display curve directly.
+    let linear=load64(p+192) || pass==ENGINE_REFLECTION_PASS;
+    en_f4(block+192,pass,load64(p+24),0,(load64(p+168)!=0)+linear*2,1);
     render_float(block+200,load64(e+232),1000);
     render_float(block+208,1,engine_width(e));render_float(block+212,1,engine_height(e));
     render_float(block+216,load64(v+248),1);render_float(block+220,load64(v+256),1000);
@@ -512,13 +527,17 @@ fn en_plan(e) {
         if ok>=0 {return ok;}
         let q=engine_quality(e);
         let drop_probe=load64(e+6912)==1;
-        if !drop_probe && (!q || load64(e+184)!=ENGINE_ADAPTIVE) {return 0;}
+        if !drop_probe && ((!q && !load64(p+208)) || load64(e+184)!=ENGINE_ADAPTIVE) {return 0;}
         // Keep transform/refit counts and one frame serial. No GPU work
         // has been submitted, so only the accepted plan counts as traffic.
         render__view_zero(engine_stats(e)+16,240);
         steps=steps+1;en_stat(e,ENGINE_BUDGET_STEPS,steps);
         if drop_probe {
             store64(p+168,0);store64(e+6912,3);
+        }else if !q {
+            // Timing already selected FAST. Retry without the mirror before
+            // declaring the GPU over budget or switching devices.
+            store64(e+6856,1);
         }else {en_quality(e,q-1);store64(e+6856,q);}
     }
     return 0;

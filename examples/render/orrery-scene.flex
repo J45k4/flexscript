@@ -361,27 +361,6 @@ fn or_celestial(e,sun,ocean,sand) {
     or_stays(e,saturn,222,418,4);
     return 1;
 }
-// A continuous studio sweep with a tangent transition from polished stone
-// to the back wall. The planar reflection is confined to the flat portion.
-fn or_sweep(e) {
-    let columns=48;let rows=60;let count=columns*rows*6;
-    let buf=engine_buffer(count*32);if !buf {return 0;}
-    let i=0;
-    while i<count {
-        let c=i%6;let x=i/6%columns+(c==1 || c==2 || c==5);
-        let row=i/6/columns+(c==1 || c==4 || c==5);
-        let z=5600-row*370;let y=0;let ny=1000;let nz=0;
-        if row>26 {
-            let a=render__limit(row-26,0,24)*3750;
-            ny=fixed3_cos(a)/1000;nz=fixed3_sin(a)/1000;
-            y=1180-1180*ny/1000;z= -4020-1180*nz/1000;
-            if row>50 {y=y+(row-50)*600;}
-        }
-        engine_vertex(buf,i,(x-24)*440,y,z,0,ny,nz,x*1000/columns,row*1000/rows);
-        i=i+1;
-    }
-    let mesh=engine_mesh(e,buf,count);engine_buffer_free(buf,count*32);return mesh;
-}
 fn or_room(e,stone) {
     let panel=engine_pbr(e,0x152832,140,810,0,0,0);
     let buf=engine_buffer(256*4);if !buf {orrery_error=1;return 0;}
@@ -393,15 +372,16 @@ fn or_room(e,stone) {
     }
     let surface=engine_texture(e,buf,1,256);engine_buffer_free(buf,256*4);
     let desk=engine_maps(e,engine_pbr(e,0x698b9e,650,1000,0,0,stone),0,surface);
-    let top=or_part(e,0,or_sweep(e),desk,0,0,0);
+    let setback=5200;let backdrop=engine_backdrop(e,setback,1180);
+    let top=or_part(e,0,backdrop,desk,0,0,0);
     engine_flags(e,top,ENGINE_NO_SHADOW);engine_reflector(e,top,0,470);
-    let rib=engine_box(e,140,8000,160);
-    let trim=engine_box(e,14,8000,180);
+    let rib=engine_backdrop_strip(e,backdrop,140,160);
+    let trim=engine_backdrop_strip(e,backdrop,14,180);
     let i= -5;
     while i<=5 {
         let x=i*1020+240;
-        engine_flags(e,or_part(e,0,rib,panel,x,1400,-5020),ENGINE_NO_SHADOW);
-        engine_flags(e,or_part(e,0,trim,orrery_bronze,x,1400,-5010),ENGINE_NO_SHADOW);
+        engine_flags(e,or_part(e,0,rib,panel,x,0,180-setback),ENGINE_NO_SHADOW);
+        engine_flags(e,or_part(e,0,trim,orrery_bronze,x,0,190-setback),ENGINE_NO_SHADOW);
         i=i+1;
     }
     let star=engine_sphere(e,19,10);let amber=engine_pbr(e,0xffab5b,0,500,0,1430,0);

@@ -177,6 +177,11 @@ component has drawn over the canvas or cleared it.
   keeps the local pose and rejects cycles. After rendering, borrow
   `engine_world_position(e,id)` and `engine_world_basis(e,id)` for XYZ words
   and three rotation columns in millionths.
+- `engine_submm_offset(e,id,x,y,z)` adds small local offsets in micrometres
+  (−500 to 500 per axis) to the GPU transform of a node and its children.
+  Use this for close-up animation such as a moving hand. Supply the whole
+  millimetres with `engine_position` and update the fractional remainder
+  separately. World queries, bounds and software rendering use whole millimetres.
 - `engine_flags(e,id,flags)` replaces the bit mask. `ENGINE_HIDDEN` hides
   a whole branch. `ENGINE_SELECTED` requests fine detail and a highlight.
   `ENGINE_OVERLAY` draws a technical overlay, `ENGINE_NO_SHADOW` suppresses
@@ -258,6 +263,29 @@ highlights along the edges, use `engine_rounded_box(e,w,h,d,radius,steps)`.
 The outer dimensions stay fixed. Radius in mm must be less than half the
 shortest dimension. Use 1–12 subdivisions per half edge arc. Radius zero
 gives a plain box. The scheduler drops subpixel fillets at a distance.
+
+For a studio floor that curves into a back wall, use
+`engine_backdrop(e,distance,radius)`. The mesh faces +Z. Its floor is at
+Y = 0 and its central wall is at Z = −distance. Both arguments are in mm.
+Choose a positive bend radius smaller than the distance. The sides wrap
+forward for wide views. The wall rises to four times the distance to cover
+steep reflections. Keep the reflected geometry inside the camera's far plane.
+
+`engine_backdrop_strip(e,backdrop,width,depth)` builds a vertical strip
+from the floor to the top of the supplied backdrop **mesh**. Place its
+base at Y = 0 and reuse the mesh for each accent. Both meshes use the
+normal scene transforms, materials and instance cache.
+
+```flex
+let wall=engine_backdrop(e,3000,600);
+let floor=engine_add(e,0,wall,stone);
+engine_flags(e,floor,ENGINE_NO_SHADOW);
+engine_reflector(e,floor,0,470);
+let strip=engine_backdrop_strip(e,wall,80,40);
+let accent=engine_add(e,0,strip,brass);
+engine_flags(e,accent,ENGINE_NO_SHADOW);
+engine_position(e,accent,1000,0,-2900);
+```
 
 For custom triangles,
 allocate `count * 32` bytes with `engine_buffer`, fill them with
@@ -483,9 +511,12 @@ one asynchronous completion marker to notice when the GPU falls behind.
 `engine_work_us(e)` returns the last timing input, the greater of CPU
 submission time and the age of unfinished work at the marker. It is an
 estimate of load. `ENGINE_FRAME_US` reports CPU time separately.
-`engine_interacting(e,1)` favours
-responsiveness, and `engine_interacting(e,0)` requests restoration.
-Stationary frames restore detail. For a fixed policy use `ENGINE_FULL`,
+`engine_interacting(e,1)` favours responsiveness, and
+`engine_interacting(e,0)` requests restoration. Adaptive quality keeps
+planar reflections up to date as the camera moves, even when it reduces
+shadow detail or skips post-processing. The renderer can still drop the
+mirror to fit the GPU memory budget. Stationary frames restore detail.
+For a fixed policy use `ENGINE_FULL`,
 `ENGINE_BALANCED` (coarser LOD, half shadow size, no post or mirror) or
 `ENGINE_FAST` (also skips depth prepass and shadows).
 If a frame exceeds the memory budget, adaptive mode tries less expensive

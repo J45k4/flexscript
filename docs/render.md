@@ -50,7 +50,9 @@ animation updates. Neither path requires per-object graphics API calls.
 See the [engine guide](../libs/engine/README.md) for materials, lights,
 HDR probes, camera controls, photo settings, resource limits, picking,
 profiling and backend capabilities. [Meridian](../examples/render/orrery-scene.flex)
-is a complete animated orrery. See a [sample exposure](../examples/render/meridian.webp).
+is a complete animated orrery. It uses the engine's
+[studio backdrop and matching strips](../libs/engine/README.md#geometry-and-surfaces)
+for the reflective floor and wall. See a [sample exposure](../examples/render/meridian.webp).
 Its [native](../examples/render/orrery.flex)
 and [browser](../examples/render/orrery.html) hosts share the same scene.
 For an interior, try [Sunroom](../examples/render/kitchen/README.md).

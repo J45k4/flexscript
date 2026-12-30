@@ -17,7 +17,31 @@ fn pos(e,n,x,y,z) {
     let p=engine_world_position(e,n);
     return p && load64(p)==x && load64(p+8)==y && load64(p+16)==z;
 }
+fn fractional_placement() {
+    let e=fixture(64,64,4,ENGINE_SOFTWARE);
+    let g=engine_group(e,0);
+    let part=engine_add(e,g,engine_box(e,200,200,200),engine_material(e,0xacecee));
+    check_engine(!engine_submm_offset(e,g,501,0,0) && !engine_submm_offset(e,g,0,0,-501),
+                 "reject out-of-range micrometre offsets");
+    check_engine(engine_submm_offset(e,g,250,-500,0) && engine_submm_offset(e,part,0,0,100),
+                 "place close-up parts");
+    frame(e);
+    let buf=engine_buffer(96);
+    en_instance(e,en_node(e,part),buf);
+    render_float(buf+80,125,500000);render_float(buf+84,-250,500000);render_float(buf+88,50,500000);
+    check_engine(pos(e,part,0,0,0) && gui__u32(buf+12)==gui__u32(buf+80) &&
+                 gui__u32(buf+28)==gui__u32(buf+84) && gui__u32(buf+44)==gui__u32(buf+88),
+                 "GPU retains inherited fractional placement without changing integer queries");
+    engine_submm_offset(e,g,250,-500,0);frame(e);
+    check_engine(!engine_stat(e,ENGINE_TRANSFORMS),"unchanged fractional placement stays idle");
+    engine_submm_offset(e,part,0,0,0);frame(e);
+    en_instance(e,en_node(e,part),buf);
+    check_engine(engine_stat(e,ENGINE_TRANSFORMS)==1 && !gui__u32(buf+44),
+                 "clear fractional displacement of one part");
+    engine_buffer_free(buf,96);engine_close(e);return 1;
+}
 fn hierarchy() {
+    fractional_placement();
     check_engine(!engine_create(0,40,4,0) && !engine_create(12,12,65536,0) &&
                  !engine_create(12,12,4,ENGINE_WEBGPU),"reject invalid sizes or unsupported explicit device");
     let e=fixture(96,96,6,ENGINE_SOFTWARE);
@@ -431,6 +455,77 @@ fn mapped_surfaces(backend) {
     let first=load8(pixel(e,64,48));engine_position(e,red,0,0,-500);frame(e);
     check_engine(first>load8(pixel(e,64,48))+30 && engine_pick(e,64,48)==blue &&
                  engine_stat(e,ENGINE_BATCHES)==1,"alpha sorting within an instanced draw");
+    engine_close(e);return 1;
+}
+fn studio_backdrop(backend) {
+    let e=fixture(128,96,4,backend);
+    check_engine(!engine_backdrop(e,0,1) && !engine_backdrop(e,1000,0) &&
+                 !engine_backdrop(e,1000,1000) && !engine_backdrop(e,10000001,1) &&
+                 !engine_backdrop_strip(e,0,300,60),"invalid studio dimensions and mesh");
+    let wall=engine_backdrop(e,1000,200);
+    let strip=engine_backdrop_strip(e,wall,300,60);
+    check_engine(wall && strip && wall==engine_backdrop(e,1000,200) &&
+                 strip==engine_backdrop_strip(e,wall,300,60) && !engine_backdrop_strip(e,wall,0,60),
+                 "shared studio geometry");
+    let base=engine_add(e,0,wall,engine_pbr(e,0,0,80,0,0,0));
+    let bar=engine_add(e,0,strip,engine_pbr(e,0xff2200,0,800,0,3000,0));
+    engine_position(e,bar,0,0,-900);
+    engine_sun(e,0,1,0,0,0);
+    // Neither side ray intersects a flat back wall.
+    let side= -1;
+    while side<=1 {
+        engine_camera(e,0,600,0,side*1000,600,0,2400000,40,10000);frame(e);
+        check_engine(engine_pick(e,64,48)==base,"studio wraps around the sides");
+        side=side+2;
+    }
+    engine_camera(e,0,3000,0,0,3000,-1000,2400000,40,10000);frame(e);
+    check_engine(engine_pick(e,64,48)==bar,"strip reaches the upper wall");
+    if backend==ENGINE_GL {
+        // The centre ray reflects into the strip well above the camera's
+        // direct field of view. A short strip would leave a black floor.
+        engine_effects(e,ENGINE_POST,0,1000);engine_reflector(e,base,0,1000);
+        engine_camera(e,0,3000,1000,0,0,0,2400000,40,10000);frame(e);
+        check_engine(engine_pick(e,64,48)==base && load8(pixel(e,64,48))>100,"steep studio reflection");
+        frame(e);
+        check_engine(!engine_stat(e,ENGINE_TRANSFORMS) && !engine_stat(e,ENGINE_UPLOAD_BYTES),"idle studio");
+        engine_position(e,bar,600,0,-900);frame(e);
+        check_engine(load8(pixel(e,64,48))<32 && engine_stat(e,ENGINE_TRANSFORMS)==1 &&
+                     engine_stat(e,ENGINE_PACKED_BYTES)==80,"moving strip updates only one instance");
+    }
+    engine_close(e);return 1;
+}
+fn adaptive_mirror() {
+    let e=fixture(128,96,4,ENGINE_GL);
+    engine_effects(e,ENGINE_POST,0,1000);engine_sun(e,0,1,0,0,0);
+    let floor=engine_add(e,0,engine_plane(e,12000,12000,2,2),engine_pbr(e,0,0,80,0,0,0));
+    let box=engine_add(e,0,engine_box(e,500,500,500),engine_pbr(e,0xff2200,0,800,0,3000,0));
+    engine_position(e,box,0,800,0);engine_reflector(e,floor,0,1000);
+    engine_camera(e,0,1800,4200,0,0,0,2400000,40,25000);
+    engine_profile(e,ENGINE_ADAPTIVE,1000000);frame(e);
+    let mirror=1<<ENGINE_REFLECTION_PASS;
+    check_engine((engine_stat(e,ENGINE_PASSES)&mirror) && load8(pixel(e,64,65))>100,"full mirror");
+    engine_interacting(e,1);frame(e);
+    check_engine(engine_quality(e)==ENGINE_BALANCED && (engine_stat(e,ENGINE_PASSES)&mirror) &&
+                 load8(pixel(e,64,65))>100,"adaptive drag keeps the mirror without post");
+    engine_camera(e,0,1800,4200,1000,0,0,2400000,40,25000);frame(e);
+    check_engine(load8(pixel(e,64,65))<10 && load8(pixel(e,40,65))>100 &&
+                 !engine_stat(e,ENGINE_TRANSFORMS),"camera motion updates the reflected image");
+    frame(e);check_engine(!engine_stat(e,ENGINE_DRAW_CALLS) && !engine_stat(e,ENGINE_PACKED_BYTES),
+                          "stationary drag reuses the mirror");
+    engine_position(e,box,1000,800,0);frame(e);
+    check_engine(engine_stat(e,ENGINE_TRANSFORMS)==1 && engine_stat(e,ENGINE_PACKED_BYTES)==80 &&
+                 load8(pixel(e,40,65))<10 && load8(pixel(e,64,65))>100,"one moving box updates its mirror");
+    engine_position(e,box,0,800,0);frame(e);
+    engine_profile(e,ENGINE_BALANCED,1000000);frame(e);
+    check_engine(load8(pixel(e,40,65))<10,"fixed balanced policy still disables the mirror");
+    engine_profile(e,ENGINE_ADAPTIVE,1000000);engine_interacting(e,1);
+    let i=0;while i<3 {engine_timing(e,1500000);i=i+1;}frame(e);
+    check_engine(engine_quality(e)==ENGINE_FAST && load8(pixel(e,40,65))>100,"slow frames keep reflections");
+    engine_limits(e,0,0,120000,0);frame(e);
+    check_engine(engine_stat(e,ENGINE_GPU_BYTES)<=120000 && load8(pixel(e,40,65))<10,
+                 "memory pressure may drop the mirror even at fast quality");
+    engine_limits(e,0,0,0,0);engine_interacting(e,0);frame(e);
+    check_engine(engine_quality(e)==ENGINE_FULL && load8(pixel(e,40,65))>100,"release restores the full mirror");
     engine_close(e);return 1;
 }
 fn independent_devices() {
@@ -1125,7 +1220,7 @@ fn suite(backend) {
     tracking(backend);motion(backend);retained_casters(backend);
     visibility(backend);instancing(backend);articulated(backend);layers(backend);clipping(backend);mapped_surfaces(backend);
     light_changes(backend);display_detail(backend);dense_detail(backend);automatic_lighting(backend);brushed_metal(backend);
-    sunlit_air(backend);penumbra(backend);sky(backend);return 1;
+    sunlit_air(backend);penumbra(backend);sky(backend);studio_backdrop(backend);return 1;
 }
 fn main(argc,argv) {
     h_environment(argc,argv);hierarchy();shutter_times();policies();irradiance();preview_host();software_filters();rounded_edges();turned_normals();detail_seams();
@@ -1138,7 +1233,7 @@ fn main(argc,argv) {
         if h_equal(arg,"--benchmark") {gpu=1;benchmark_gpu=1;}
         i=i+1;
     }
-    if gpu {suite(ENGINE_GL);diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();}
+    if gpu {suite(ENGINE_GL);diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();adaptive_mirror();}
     if window {window_scene(ENGINE_GL);window_scene(ENGINE_SOFTWARE);}
     h_print(1,h_cat3("retained renderer: ",h_int(checks)," checks passed\n"));return 0;
 }

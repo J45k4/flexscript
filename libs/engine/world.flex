@@ -49,6 +49,35 @@ fn en_rotation(b,x,y,z) {
 fn en_transform_axis(n,k,x,y,z) {
     return load64(n+128+k)+en_axis(n+152+k,x,y,z)*load64(n+224)/1000;
 }
+// Close-up meshes can opt into fractional GPU placement. The free-list word
+// of a live node holds local XYZ offsets (10 bits each, micrometres) and
+// inherited world remainders (11 bits each, 2 micrometres). Zero means off.
+// Integer scene coordinates, bounds and their existing 3 mm margin stay intact.
+fn engine_submm_offset(e,id,x,y,z) {
+    let n=en_node(e,id);
+    if !n || x< -500 || x>500 || y< -500 || y>500 || z< -500 || z>500 {return 0;}
+    let local=(x+512)|((y+512)<<10)|((z+512)<<20);
+    if (load64(n+392)&0x3fffffff)==local {return 1;}
+    store64(n+392,local);en_mark(n,1);return en_change(e,1);
+}
+fn en_submm_pose(n,parent) {
+    let local=load64(n+392)&0x3fffffff;let inherited=load64(parent+392);
+    if !local && !inherited {store64(n+392,0);return 0;}
+    let x=load64(n+64)*1000;let y=load64(n+72)*1000;let z=load64(n+80)*1000;
+    if local {
+        x=x+(local&1023)-512;y=y+((local>>10)&1023)-512;z=z+(local>>20)-512;
+    }
+    let packed=local;let i=0;
+    while i<3 {
+        let k=i*8;let shift=30+i*11;
+        let delta=en_axis(parent+152+k,x,y,z)*load64(parent+224)/1000;
+        delta=delta-(load64(n+128+k)-load64(parent+128+k))*1000;
+        if inherited {delta=delta+(((inherited>>shift)&2047)-1024)*2;}
+        packed=packed|((1024+render__limit(delta/2,-750,750))<<shift);
+        i=i+1;
+    }
+    store64(n+392,packed);return 1;
+}
 fn en_pose(e,n) {
     store64(n+464,0);
     let parent=load64(n+8);let local=e+7168;
@@ -69,6 +98,7 @@ fn en_pose(e,n) {
         }
         k=k+8;
     }
+    if load64(parent+392) || load64(n+392) {en_submm_pose(n,parent);}
     // Bound drift through deep chains without changing the saved local pose.
     if !fixed3_normalize(n+152) {return 0;}
     fixed3_cross(n+200,n+152,n+176);
