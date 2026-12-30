@@ -1,6 +1,47 @@
 // Also run against the installed SDK bundle, away from the source tree.
 import "cad/project.flex";
+import "cad/author.flex";
 import "render.flex";
+
+fn test_loft_profile_keeps_the_selected_sketch_id() {
+    cg_begin();
+    let sketch="native-sketch-1";
+    let selection=m_slice(sketch,m_len(sketch));
+    let ref=cad_project_loft_profile(selection,1,0);
+    ft_require(ref,"record the first loft selection");
+    store8(selection,0);
+    ft_str_eq(j_string(ref,"sketchId"),sketch,"selection buffer can be reused");
+    ft_str_eq(j_string(ref,"profileId"),"native-sketch-1-profile-1","profile stays paired with its sketch");
+    return 0;
+}
+
+fn band_signed_volume(left,right,forward) {
+    let band=cg_array();
+    ft_require(cl_band(band,left,right,forward),"connect the matched contours");
+    ft_require_eq(cg_count(band),8,"two triangles per side");
+    let volume=0;let i=0;
+    while i<cg_count(band) {
+        let v=load64(cg_at(band,i));
+        volume=volume+cg_volume(cg_at(v,0),cg_at(v,1),cg_at(v,2));
+        i=i+1;
+    }
+    return volume;
+}
+
+fn test_loft_reversal_preserves_nonplanar_sides() {
+    cg_begin();
+    // A rotated square makes each side non-planar. The same two caps
+    // complete either band, so their signed volumes must also agree.
+    let lo=cg_array();let hi=cg_array();
+    cg_push(lo,cg_v(0,0,0));cg_push(lo,cg_v(10000000,0,0));
+    cg_push(lo,cg_v(10000000,10000000,0));cg_push(lo,cg_v(0,10000000,0));
+    cg_push(hi,cg_v(1000000,0,12000000));cg_push(hi,cg_v(11000000,1000000,12000000));
+    cg_push(hi,cg_v(10000000,11000000,12000000));cg_push(hi,cg_v(0,10000000,12000000));
+    let up=band_signed_volume(lo,hi,1);
+    ft_eq(up,760000,"outward signed volume in thousandths of a cubic millimetre");
+    ft_eq(band_signed_volume(hi,lo,0),up,"reversing the sections keeps the diagonal and winding");
+    return 0;
+}
 
 fn test_pipe_sweep_hollow_walls_and_limits() {
     cg_begin();

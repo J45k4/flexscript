@@ -337,14 +337,18 @@ Both return a rebuilt copy or zero with `cg_error` set.
 
 Build the ordered JSON array with
 `cad_project_loft_profile(sketch_id, profile_number, offset_nm)`.
-The profile number starts at one. The signed integer offset is measured
-along the sketch normal and saved in millimetres. A sketch may be reused at
-different offsets. Set an optional zero-based `startVertex` on a reference
-to control its outer seam. By default each seam follows the nearest vertex
-to the previous seam. Sections can have different corner counts. Each
+The profile keeps a copy of the sketch ID, so the caller can reuse the
+selection buffer. The profile number starts at one. The signed integer
+offset is measured along the sketch normal and saved in millimetres.
+A sketch may be reused at different offsets. Set an optional zero-based
+`startVertex` on a reference to control its outer seam. By default each
+seam starts at the vertex closest to the previous seam.
+Sections can have different corner counts. Each
 station needs the same number of holes in corresponding order. The
 evaluator matches normalized perimeter positions, closes both caps and
-rejects foldbacks and intersecting surfaces.
+rejects foldbacks and intersecting surfaces. Reversing matched sections
+keeps the same triangle diagonals on non-planar sides. Set `startVertex`
+explicitly to preserve the same seam when reversing a loft.
 
 Pass zero for default options or a JSON object. Set `interpolation` to
 `ruled` or `smooth` for straight spans or an interpolating Catmull–Rom

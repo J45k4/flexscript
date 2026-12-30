@@ -165,12 +165,14 @@ fn cl_slice(cols,rails,span,t,smooth) {
     return slice;
 }
 fn cl_band(out,left,right,forward) {
+    // Choose the same physical diagonal on a non-planar side when the
+    // sections are reversed. Flipping triangle winding alone changes its shape.
+    if !forward {let swap=left;left=right;right=swap;}
     let i=0;let n=cg_count(left);
     while i<n && !cg_error {
         let j=(i+1)%n;let p=cg_at(left,i);let q=cg_at(left,j);
         let r=cg_at(right,i);let s=cg_at(right,j);let before=cg_count(out);
-        if forward {cg_face(out,p,q,s,0);cg_face(out,p,s,r,0);}
-        else {cg_face(out,q,p,s,0);cg_face(out,s,p,r,0);}
+        cg_face(out,p,q,s,0);cg_face(out,p,s,r,0);
         if cg_count(out)!=before+2 {return cg_fail("Degenerate loft band");}
         i=i+1;
     }

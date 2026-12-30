@@ -261,7 +261,9 @@ fn pc_add_profile_offset(project,sketch_id,profile,operation,value,axis,options,
     return pc_append_feature(result,feature);
 }
 fn pc_profile_ref(sketch,index) {
-    let ref=j_object();cg_j_text(ref,"sketchId",sketch);
+    // The picker can release its selection as soon as the loft is created.
+    // JSON copies share strings, so keep the ID in the document arena.
+    let ref=j_object();cg_j_text(ref,"sketchId",m_slice(sketch,m_len(sketch)));
     cg_j_text(ref,"profileId",m_cat(sketch,m_cat("-profile-",m_int(index))));return ref;
 }
 // Sketch profile numbers are one-based. Offset is signed nm along the
