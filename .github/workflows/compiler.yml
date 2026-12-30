@@ -54,12 +54,21 @@ jobs:
         run: |
           build/stage2 scripts/build-tools.flex -o build/build-tools
           build/build-tools --compiler build/stage2
+      - name: Cross-compile the Windows x64 compiler
+        run: build/stage2 --target windows-x86_64 compiler/main.flex -o build/flexscript.exe
+      - name: Generate the macOS example and test sources
+        run: |
+          mkdir -p build/macos
+          for name in match versus navigation bots fields network; do
+            build/stage2 --target macos-cxx tests/quay/$name.flex -o build/macos/$name.cpp
+          done
+          build/stage2 --target macos-cxx examples/quay/main.flex -o build/macos/quay.cpp
 
       # Artifact ZIPs discard execute bits. Carry only the required binaries
       # in a tar file, including the two original seeds for the ELF validator.
       - name: Archive the verified toolchain
         run: |
-          tar -cf "$RUNNER_TEMP/toolchain.tar" build/stage2 build/core build/tools \
+          tar -cf "$RUNNER_TEMP/toolchain.tar" build/stage2 build/core build/tools build/flexscript.exe build/macos \
             build/seed/flexscript-0.0.1-linux-x86_64 build/tools-seed/flexscript-0.0.5-linux-x86_64
       - name: Share the toolchain with this run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,6 +131,59 @@ jobs:
           build/test-elf-validator build/seed/flexscript-0.0.1-linux-x86_64 \
             build/tools-seed/flexscript-0.0.5-linux-x86_64 build/core build/stage2
       - *reports
+
+  windows:
+    name: Native Windows x64 compiler, graphics, networking and threads
+    needs: bootstrap
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *download
+      - name: Rebuild twice and run the Windows tests
+        shell: pwsh
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: |
+          tar -xf "$env:RUNNER_TEMP/toolchain.tar" build/flexscript.exe
+          if ($LASTEXITCODE) { throw 'Cannot extract Windows compiler' }
+          ./scripts/install-windows-graphics.ps1
+          ./scripts/build-windows.ps1
+          ./scripts/test-quay-network.ps1
+          ./build/flexscript.exe examples/quay/main.flex -o build/quay.exe
+          if ($LASTEXITCODE) { throw 'Quay build failed' }
+          ./build/quay.exe --capture build/quay.png
+          if ($LASTEXITCODE) { throw 'Quay capture failed' }
+
+  macos:
+    name: macOS C++17 game, software renderer and TCP
+    needs: bootstrap
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *download
+      - name: Extract the generated sources
+        run: tar -xf "$RUNNER_TEMP/toolchain.tar" build/macos
+      - name: Install SDL and font libraries
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install sdl2 sdl2_ttf fontconfig freetype
+      - name: Build and test the macOS example and loopback peers
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: |
+          for name in match versus navigation bots fields network quay; do
+            clang++ -std=c++17 -iquote . -O1 -fno-fast-math -ffp-contract=off \
+              "build/macos/$name.cpp" -o "build/macos/$name"
+          done
+          for name in match versus navigation bots fields; do
+            "build/macos/$name"
+          done
+          pwsh -File scripts/test-quay-network.ps1 -Program build/macos/network
+          build/macos/quay --capture build/macos/frame.png
+          test -s build/macos/frame.png
 
   proofs:
     name: Flexscript proof engines
@@ -245,6 +307,17 @@ jobs:
             fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin \
             fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 \
             libsqlite3-0 libsodium-dev libzstd1 openssl tzdata python3 python3-pil
+      - name: Test Quay game modes, map navigation, TCP and rendering
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: |
+          for name in match versus navigation bots fields; do
+            build/stage2 "tests/quay/$name.flex" -o "build/quay-$name"
+            "build/quay-$name"
+          done
+          pwsh -File scripts/test-quay-network.ps1 -Compiler build/stage2
+          build/stage2 examples/quay/main.flex -o build/quay
+          build/quay --capture build/quay.png
       - name: Test native application examples
         run: |
           build/tools/test-tetris --compiler build/stage2
@@ -607,6 +680,8 @@ jobs:
     needs:
       - bootstrap
       - native
+      - windows
+      - macos
       - proofs
       - models
       - native-proofs
