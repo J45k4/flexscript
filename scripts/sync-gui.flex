@@ -6,6 +6,7 @@ import "lib/json.flex";
 fn gui_sources() {
     let names=h_args("gui.flex","gui/window.flex","gui/canvas.flex","gui/gl.flex","gui/metrics.flex","gui/platform.flex");
     h_add(names,"gui/presentation.flex");h_add(names,"gui/wait.flex");
+    h_add(names,"gui/backends/windows/refresh.flex");
     h_add(names,"gui/clipboard.flex");h_add(names,"gui/text-input.flex");
     h_add(names,"gui/renderer/gl.flex");h_add(names,"gui/text/atlas.flex");
     h_add(names,"gui/text/font.flex");h_add(names,"gui/text/shaping.flex");h_add(names,"gui/text/carets.flex");
@@ -18,6 +19,7 @@ fn gui_sources() {
         h_add(names,h_cat3("gui/backends/wayland/",h_at(wayland,i),".flex"));i=i+1;
     }
     h_add(names,"bytes.flex");h_add(names,"ffi.flex");h_add(names,"ffi-words.flex");h_add(names,"ffi-words-call.flex");h_add(names,"native.flex");
+    h_add(names,"platform/host.flex");
     return names;
 }
 fn main(argc,argv) {
@@ -34,6 +36,7 @@ fn main(argc,argv) {
         if h_starts(name,"gui/") {
             content=h_replace(content,"import \"../../../../lib/","import \"../../../");
             content=h_replace(content,"import \"../../../lib/","import \"../../");
+            content=h_replace(content,"import \"../../lib/","import \"../");
         }
         let digest=h_sha_bytes(content,h_len(content));
         j_set(files,name,j_string(digest));

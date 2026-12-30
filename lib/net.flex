@@ -1,5 +1,7 @@
-// TCP sockets are owned here; libc is used only for the system DNS resolver.
+// TCP sockets are owned here. Query the host resolver via libc or Winsock.
+import "platform/host.flex";
 global net_libc=0;
+global net_windows=0;
 global net_resolve=0;
 global net_free_addresses=0;
 global net_message=0;
@@ -31,10 +33,27 @@ fn net_wait(fd,events,deadline) {
 }
 fn net_init() {
     if net_libc {return 1;}
-    net_libc=ffi_open("libc.so.6");if !net_libc {net_message="Cannot load the system resolver.";return 0;}
-    net_resolve=ffi_symbol(net_libc,"getaddrinfo");
-    net_free_addresses=ffi_symbol(net_libc,"freeaddrinfo");
-    return net_resolve && net_free_addresses;
+    let name="libc.so.6";
+    net_windows=platform_windows();
+    if net_windows {name="ws2_32.dll";}
+    let library=ffi_open(name);
+    if !library {net_message="Cannot load the system resolver.";return 0;}
+    let resolve=ffi_symbol(library,"getaddrinfo");
+    let free=ffi_symbol(library,"freeaddrinfo");
+    if !resolve || !free {net_message="Cannot find system resolver functions.";return 0;}
+    net_resolve=resolve;net_free_addresses=free;net_libc=library;
+    return 1;
+}
+// Win64 ADDRINFOA puts ai_addr after ai_canonname. Both ABIs have a
+// 48-byte record and ai_next at +40, but AF_INET6 is 23 on Windows.
+fn net_address_family(address) {
+    let family=load64(address)>>32;
+    if net_windows && family==23 {return 10;}
+    return family;
+}
+fn net_address_data(address) {
+    if net_windows {return load64(address+32);}
+    return load64(address+24);
 }
 fn tcp_connect(host,service,timeout) {
     net_message="Cannot resolve or connect to host.";
@@ -47,9 +66,9 @@ fn tcp_connect(host,service,timeout) {
     if code {syscall(11,result,8,0,0,0,0);return -1;}
     let addresses=load64(result);let address=addresses;let connected=-1;
     while address && connected<0 {
-        let family=load64(address)>>32;let fd=syscall(41,family,0x80801,0,0,0,0);
+        let family=net_address_family(address);let fd=syscall(41,family,0x80801,0,0,0,0);
         if fd>=0 {
-            let status=syscall(42,fd,load64(address+24),load64(address+16)&0xffffffff,0,0,0);
+            let status=syscall(42,fd,net_address_data(address),load64(address+16)&0xffffffff,0,0,0);
             if status==-115 && net_wait(fd,4,deadline) {
                 let error=alloc(8);let size=alloc(8);
                 if error>=0 && size>=0 {
@@ -96,10 +115,10 @@ fn tcp_listen(host,service,backlog) {
     if !code {
         let addresses=load64(result);let address=addresses;
         while address && listener<0 {
-            let fd=syscall(41,load64(address)>>32,0x80801,0,0,0,0);
+            let fd=syscall(41,net_address_family(address),0x80801,0,0,0,0);
             if fd>=0 {
                 if syscall(54,fd,1,2,reuse,4,0)==0
-                    && syscall(49,fd,load64(address+24),load64(address+16)&0xffffffff,0,0,0)==0
+                    && syscall(49,fd,net_address_data(address),load64(address+16)&0xffffffff,0,0,0)==0
                     && syscall(50,fd,backlog,0,0,0,0)==0 {listener=fd;}
                 else {tcp_close(fd);}
             }

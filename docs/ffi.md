@@ -1,5 +1,7 @@
 # C FFI
 
+For Windows DLL calls and callbacks see [Windows x64](windows.md#calling-windows-dlls).
+
 Flexscript can load shared libraries, look up symbols and call fixed-arity C
 functions on Linux x86-64 using the System V AMD64 ABI. The compiler emits the
 ELF, ABI adapters and dynamic-linking metadata directly. Compilation does not
@@ -74,17 +76,18 @@ escaped callback pointers, repeated calls, nested calls, locals and globals,
 six arguments and signed results. Collie's desktop broker uses this adapter to
 reuse the shared checked engine.
 
-`lib/ffi-words.flex` supplies an owned Linux x86-64 System V adapter for zero to
+`lib/ffi-words.flex` supplies Linux System V and Windows x64 adapters for zero to
 twelve integer/pointer arguments, including arguments passed on the stack.
 Create a thread-local context with `ffi_words_context()`, call
 `ffi_words_call(context, function, argument_words, count)`, then release it with
 `ffi_words_free(context)`. It clears the SysV vector-argument count for integer
 varargs. Floating-point arguments passed by value are unsupported; float arrays
-passed by pointer work normally. The adapter seals generated code RX after
-writing it RW. Neither function pointers nor the libraries they belong to may
+passed by pointer work normally. Linux seals generated code RX after
+writing it RW. Windows uses a shared stub in the executable's read-only
+code section. Neither function pointers nor the libraries they belong to may
 outlive their owner.
 
-`lib/ffi.flex` provides `ffi_close(handle)` for `dlclose`. A symbol pointer must
+`lib/ffi.flex` provides `ffi_close(handle)` for `dlclose` or `FreeLibrary`. A symbol pointer must
 not outlive its library handle.
 
 Build `build/tools` once using the [Flexscript tooling instructions](bootstrapping.md).

@@ -3,8 +3,6 @@ import "url.flex";
 
 global http_client_message=0;
 global hc_tls_ca=0;
-global hc_tls_param=0;
-global hc_tls_ip=0;
 global hc_tls_clear=0;
 
 fn hc_drop_io(r) {
@@ -12,7 +10,10 @@ fn hc_drop_io(r) {
     if load64(r+24) {ffi_call(tls_ctx_free,load64(r+24),0,0,0,0,0);store64(r+24,0);}
     if load64(r+8)>=0 {tcp_close(load64(r+8));store64(r+8,-1);}
     if load64(r+336)>=0 {tcp_close(load64(r+336));store64(r+336,-1);}
-    if load64(r+328)>0 {
+    if net_windows && load64(r+328)>0 {
+        syscall(0x46534e03,load64(r+328),0,0,0,0,0);
+        store64(r+328,0);
+    }else if load64(r+328)>0 {
         syscall(62,load64(r+328),9,0,0,0,0);
         let result=syscall(61,load64(r+328),0,0,0,0,0);
         while result==-4 {result=syscall(61,load64(r+328),0,0,0,0,0);}
@@ -33,12 +34,16 @@ fn hc_now(r) {
     return load64(p)*1000+load64(p+8)/1000000;
 }
 
-// The system resolver runs in a short-lived, owned helper process. Polling a
-// request never blocks in getaddrinfo, and cancel/timeout reaps the helper.
-// The helper has no application descriptors or credentials in its output:
-// only up to sixteen IPv4/IPv6 socket addresses cross its private pipe.
+// Windows uses a worker with its own copy of the hostname. Linux uses a
+// child with a private pipe. Neither blocks the caller in getaddrinfo.
 fn hc_resolve(r) {
     if !net_init() {return hc_fail(r,"Cannot initialize the system resolver");}
+    store64(r+344,0);store64(r+360,0);store64(r+368,0);
+    if net_windows {
+        let token=syscall(0x46534e01,load64(r+104),hc_decimal(load64(r+136)),0,0,0,0);
+        if token<=0 {return hc_fail(r,"Cannot start system resolver");}
+        store64(r+328,token);store64(r,1);return 0;
+    }
     let p=load64(r+400);
     if syscall(293,p,0x80800,0,0,0,0)<0 {return hc_fail(r,"Cannot create resolver channel");}
     let input=load64(p)&0xffffffff;let output=(load64(p)>>32)&0xffffffff;
@@ -70,10 +75,17 @@ fn hc_resolve(r) {
     }
     tcp_close(output);
     if pid<0 {tcp_close(input);return hc_fail(r,"Cannot start system resolver");}
-    store64(r+328,pid);store64(r+336,input);store64(r+344,0);
-    store64(r+360,0);store64(r+368,0);store64(r,1);return 0;
+    store64(r+328,pid);store64(r+336,input);store64(r,1);return 0;
 }
 fn hc_dns_step(r) {
+    if net_windows {
+        let token=load64(r+328);
+        let ready=syscall(0x46534e02,token,load64(r+352),0,0,0,0);
+        if !ready {return 0;}
+        syscall(0x46534e03,token,0,0,0,0,0);store64(r+328,0);
+        if ready<1 || ready>16 {return hc_fail(r,"Cannot resolve HTTP host");}
+        store64(r+360,ready);return hc_connect_next(r);
+    }
     let used=load64(r+344);let n=syscall(0,load64(r+336),load64(r+352)+used,800-used,0,0,0);
     if n>0 {store64(r+344,used+n);if used+n==800 {return hc_fail(r,"Invalid resolver response");}return 0;}
     if n==-11 || n==-4 {return 0;}
@@ -87,10 +99,18 @@ fn hc_connect_next(r) {
     if load64(r+8)>=0 {tcp_close(load64(r+8));store64(r+8,-1);}
     let index=load64(r+368);
     while index<load64(r+360) {
-        let row=load64(r+352)+8+index*48;index=index+1;store64(r+368,index);
-        let fd=syscall(41,load64(row),0x80801,0,0,0,0);
+        let address=load64(r+352);let family=0;let length=0;
+        if net_windows {
+            address=address+index*32;family=load8(address);
+            length=16;if family==10 {length=28;}
+        }else {
+            let row=address+8+index*48;
+            family=load64(row);length=load64(row+8);address=row+16;
+        }
+        index=index+1;store64(r+368,index);
+        let fd=syscall(41,family,0x80801,0,0,0,0);
         if fd>=0 {
-            let code=syscall(42,fd,row+16,load64(row+8),0,0,0);
+            let code=syscall(42,fd,address,length,0,0,0);
             if code==0 || code==-115 {
                 store64(r+8,fd);store64(r,2);
                 if !code {return hc_connected(r);}return 0;
@@ -109,11 +129,9 @@ fn hc_connected(r) {
     if !tls_init() {return hc_fail(r,"OpenSSL 3 is required for HTTPS");}
     if !hc_tls_clear {
         hc_tls_ca=ffi_symbol(tls_library,"SSL_CTX_load_verify_locations");
-        hc_tls_param=ffi_symbol(tls_library,"SSL_get0_param");
-        hc_tls_ip=ffi_symbol(tls_library,"X509_VERIFY_PARAM_set1_ip_asc");
-        hc_tls_clear=ffi_symbol(tls_library,"ERR_clear_error");
+        hc_tls_clear=ffi_symbol(tls_crypto_library,"ERR_clear_error");
     }
-    if !hc_tls_ca || !hc_tls_param || !hc_tls_ip || !hc_tls_clear {return hc_fail(r,"OpenSSL is missing required verification functions");}
+    if !hc_tls_ca || !hc_tls_clear {return hc_fail(r,"OpenSSL is missing required verification functions");}
     let method=ffi_call(tls_method,0,0,0,0,0,0);
     let ctx=ffi_call(tls_ctx_new,method,0,0,0,0,0);store64(r+24,ctx);
     if !ctx {return hc_fail(r,"Cannot create TLS context");}
@@ -125,18 +143,9 @@ fn hc_connected(r) {
     if trusted!=1 || ffi_call(tls_ctx_ctrl,ctx,123,0x303,0,0,0)!=1 {return hc_fail(r,"Cannot load trusted TLS certificates");}
     let ssl=ffi_call(tls_new,ctx,0,0,0,0,0);store64(r+16,ssl);
     if !ssl {return hc_fail(r,"Cannot create TLS session");}
-    let host=load64(r+104);let scratch=load64(r+400);let inet=ffi_symbol(net_libc,"inet_pton");
-    let ip=ffi_call_i32(inet,2,host,scratch,0,0,0)==1;
-    if !ip {ip=ffi_call_i32(inet,10,host,scratch,0,0,0)==1;}
-    let verified=0;
-    if ip {
-        let params=ffi_call(hc_tls_param,ssl,0,0,0,0,0);
-        verified=ffi_call_i32(hc_tls_ip,params,host,0,0,0,0);
-    }else {
-        verified=ffi_call_i32(tls_host,ssl,host,0,0,0,0);
-        if ffi_call(tls_ctrl,ssl,55,0,host,0,0)!=1 {verified=0;}
+    if !tls_identity(ssl,load64(r+104),load64(r+400)) || !tls_attach(ssl,load64(r+8)) {
+        return hc_fail(r,"Cannot configure verified TLS");
     }
-    if verified!=1 || ffi_call_i32(tls_fd,ssl,load64(r+8),0,0,0,0)!=1 {return hc_fail(r,"Cannot configure verified TLS");}
     store64(r,3);return 0;
 }
 // OpenSSL's socket BIO uses write(). Block SIGPIPE on this thread for the call,
@@ -145,16 +154,17 @@ fn hc_connected(r) {
 // before other OpenSSL calls or syscalls can disturb its error information.
 fn hc_ssl(r,operation,bytes,n) {
     let p=load64(r+400);store64(p+48,4096);
-    syscall(127,p+40,8,0,0,0,0);syscall(14,0,p+48,p+32,8,0,0);
+    if !net_windows {syscall(127,p+40,8,0,0,0,0);syscall(14,0,p+48,p+32,8,0,0);}
     ffi_call(hc_tls_clear,0,0,0,0,0,0);
     let result=0;
     if operation==0 {result=ffi_call_i32(tls_handshake,load64(r+16),0,0,0,0,0);}
     else if operation==1 {result=ffi_call_i32(tls_write_ex,load64(r+16),bytes,n,p+24,0,0);}
     else {result=ffi_call_i32(tls_read_ex,load64(r+16),bytes,n,p+24,0,0);}
     let error=0;if result!=1 {error=ffi_call_i32(tls_get_error,load64(r+16),result,0,0,0,0);}
-    if !(load64(p+32)&4096) && !(load64(p+40)&4096) {
+    if !net_windows && !(load64(p+32)&4096) && !(load64(p+40)&4096) {
         store64(p+56,0);store64(p+64,0);syscall(128,p+48,0,p+56,8,0,0);
-    }syscall(14,2,p+32,0,8,0,0);
+    }
+    if !net_windows {syscall(14,2,p+32,0,8,0,0);}
     store64(r+376,0);
     if result==1 {if !operation {return 1;}return load64(p+24);}
     if error==2 {store64(r+376,1);return -2;}

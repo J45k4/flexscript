@@ -9,8 +9,8 @@ is responsible for X.509 validation and authentication.
 
 | Constructor | Source |
 | --- | --- |
-| `tls_trust_system()` | First installed Linux TLS bundle in the search order below, or the system hashed directory |
-| `tls_trust_file(path)` | One explicit regular file or CA directory at a NUL-terminated path |
+| `tls_trust_system()` | Trusted Windows roots or the installed Linux TLS bundle or hashed directory |
+| `tls_trust_file(path)` | One explicit regular file or, on Linux, a CA directory at a NUL-terminated path |
 | `tls_trust_der(der,n)` | One binary DER certificate |
 | `tls_trust_pem(p,n)` | One or more PEM certificates |
 
@@ -37,11 +37,25 @@ fn select_trust(custom_path) {
   returns zero. All views become invalid. Free each owned handle once.
   The accessors and free function also accept a zero handle and return zero.
 
-There is no global cache. Load a new handle to pick up changes on disk.
-The loader uses native Linux x86-64 system calls and Flexscript byte,
-Base64 and DER helpers. It performs no network or foreign library calls.
+There is no global cache. Load a new handle to pick up trust changes.
+
+## Windows discovery
+
+The [Windows runtime](../../platform/windows/trust.flex) opens the current
+user's logical `ROOT` store read-only. It requests server authentication
+from `CertGetCertificateChain` for each candidate and accepts only single-root
+chains with no reported errors. Enumeration uses cached data and disables
+automatic root updates and issuer downloads. The snapshot can therefore
+omit roots that Windows would otherwise retrieve on demand.
+
+Flexscript still verifies the peer chain and identity. The snapshot does
+not implement all Schannel policy or online revocation checks. For a private
+trust source pass a PEM bundle or DER file explicitly.
 
 ## Linux discovery
+
+The loader uses native Linux x86-64 system calls and Flexscript byte,
+Base64 and DER helpers. It performs no network or foreign library calls.
 
 The loader tries these files in order.
 

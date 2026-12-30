@@ -9,9 +9,10 @@ To serve HTTPS, see the [native server guide](server.md) and
 `import "https";` provides synchronous requests and persistent HTTP/2
 sessions. The [TLS client](../tls/README.md) authenticates every server
 against a trusted CA and the requested hostname or IP address. Flexscript
-handles DNS, TLS, HTTP/1.x and [HTTP/2](../http2/README.md) on Linux
-x86-64. The resulting programs need no shared libraries, helper programs or
-language runtime. They need trusted certificate data and a working clock.
+handles TLS, HTTP/1.x and [HTTP/2](../http2/README.md) on Linux and
+[Windows x64](../../docs/windows.md#networking). Linux builds are standalone.
+Windows builds use system libraries for sockets, DNS, entropy and trusted roots.
+Both require trusted certificate data and a working clock.
 
 ## First request
 
@@ -122,9 +123,9 @@ fn fetch_private(url,ca_path) {
 | `https_options_limits(o,ms,limit,redirects)` | Network deadline 1–3,600,000 ms, response body limit 0–67,108,864 bytes, 0–10 redirects. Defaults are 30,000 ms, 8 MiB and **zero redirects**. |
 | `https_options_protocol(o,mask)` | 1 offers HTTP/1.1, 2 requires HTTP/2, 3 offers both with HTTP/2 first (default). Absence of ALPN permits HTTP/1.1 only when offered. |
 | `https_options_tls(o,low,high,suite,group)` | [TLS policy](../tls/README.md#negotiation). Defaults are `0x0303,0x0304,0,29`. |
-| `https_options_ca(o,path)` | Load a PEM bundle, DER file or CA directory. The options own this store. |
+| `https_options_ca(o,path)` | Load a PEM bundle or DER file. Linux also supports CA directories. The options own this store. |
 | `https_options_trust(o,t)` | Borrow an existing immutable [trust store](../tls/trust.md). The caller keeps it live. |
-| `https_options_system(o)` | Select automatic Linux CA discovery (default). |
+| `https_options_system(o)` | Select [system CA discovery](../tls/trust.md) (default). |
 
 An explicitly failed CA selection blocks future requests until the caller
 selects a usable source. There is no verification bypass or ambient

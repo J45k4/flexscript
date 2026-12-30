@@ -1,6 +1,8 @@
 # Native WebSockets
 
-`import "websocket";` supplies RFC 6455 WebSocket support for Linux x86-64.
+`import "websocket";` supplies RFC 6455 WebSocket support for Linux and
+[Windows x64](../../docs/windows.md#networking). Windows needs
+`libcrypto-3-x64.dll` for upgrades and `libssl-3-x64.dll` for TLS.
 Framing, masking, fragmentation, UTF-8 checks and HTTP upgrades are native
 Flexscript. OpenSSL 3 supplies SHA-1 for the handshake and verified TLS. No
 JavaScript, Python service, curl process or HTTP shim is used at runtime.

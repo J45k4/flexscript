@@ -1,6 +1,7 @@
-// Native Linux x86-64 trust sources. Paths are caller-owned C strings.
+// Native Linux and Windows trust sources. Paths are caller-owned C strings.
 // No process environment, network, global cache or shared mutable state.
 import "trust-memory.flex";
+import "../../lib/platform/host.flex";
 
 // Linux struct stat. Admit a regular file only if all its bytes fit in
 // the remaining input budget. Check size, mtime and ctime again after I/O.
@@ -174,7 +175,21 @@ fn tt_system_path(i) {
     if i==7 {return "/etc/ssl/cert.pem";}
     return 0;
 }
+fn tt_windows_roots() {
+    let t=tt_new(tt_limit());if !t {return 0;}
+    let p=t+tt_prefix();
+    let left=syscall(0x46534341,p,tt_limit(),0,0,0,0);
+    if left<=0 || left>tt_limit() {return tls_trust_free(t);}
+    while left>0 {
+        if left<=8 {return tls_trust_free(t);}
+        let n=load64(p);p=p+8;left=left-8;
+        if n<1 || n>left || !tt_add(t,p,n) {return tls_trust_free(t);}
+        p=p+n;left=left-n;
+    }
+    return t;
+}
 fn tls_trust_system() {
+    if platform_windows() {return tt_windows_roots();}
     let i=0;let path=tt_system_path(0);
     while path {
         let fd=tt_open(-100,path);

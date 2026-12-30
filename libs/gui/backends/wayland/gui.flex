@@ -12,6 +12,7 @@ global gn_wait_event=0;
 global gn_text_enabled=0;
 fn gui_backend_select(name){
     if gui__initialized{return gui__fail("Select the GUI backend before initialization");}
+    if platform_windows() && wl_equal(name,"wayland"){return gui__fail("Wayland is unavailable on Windows. Select sdl2 instead.");}
     if wl_equal(name,"wayland"){gui__native=1;gui__backend_selected=1;return 1;}if wl_equal(name,"sdl2"){gui__native=0;gui__backend_selected=1;return 1;}return gui__fail("Unknown GUI backend");
 }
 fn gn_configure(){

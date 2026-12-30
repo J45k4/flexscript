@@ -1,7 +1,8 @@
-// Native Linux x86-64 threading primitives. All bindings conservatively carry
+// Native x86-64 threading primitives. All bindings conservatively carry
 // the full IR effect mask: neither atomic operations nor clone may be elided or
 // reordered as pure calls. The portable library bodies fail closed.
 fn nt_operation(p,n) {
+    if equal(p,n,"windows.thread.available",24) {return 138;}
     if equal(p,n,"linux.thread.available",22) {return 128;}
     if equal(p,n,"linux.thread.clone",18) {return 129;}
     if equal(p,n,"atomic.load32",13) {return 130;}
@@ -14,9 +15,9 @@ fn nt_operation(p,n) {
     if equal(p,n,"atomic.fetch_add64",18) {return 137;}
     return 0;
 }
-fn nt_arity(op) {if op==128 {return 0;}if op==130 || op==131 {return 1;}if op==134 || op==135 {return 3;}return 2;}
+fn nt_arity(op) {if op==128 || op==138 {return 0;}if op==130 || op==131 {return 1;}if op==134 || op==135 {return 3;}return 2;}
 fn nt_emit(op) {
-    if op==128 {immediate(1);return 0;}
+    if op==128 || op==138 {immediate(1);return 0;}
     if op==129 {return nt_clone();}
     // Naturally aligned ordinary coherent memory only. Sequential consistency:
     // loads use MOV, every modification is a locked RMW (XCHG is implicitly

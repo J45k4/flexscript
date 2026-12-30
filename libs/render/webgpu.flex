@@ -1,3 +1,4 @@
+import "../../lib/platform/host.flex";
 // WebGPU FFI adapter (libwebgpu.so). Provides the same render_* surface
 // as OpenGL 4.5 / WebGL2 for browser or native WebGPU hosts.
 global render__wgpu_lib=0;
@@ -14,6 +15,7 @@ fn render__wgpu_env_gl() {
 }
 
 fn render__wgpu_available() {
+    if platform_windows() {return 0;}
     if !render__wgpu_checked {
         render__wgpu_checked=1;
         if !render__wgpu_env_gl() {

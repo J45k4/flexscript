@@ -1,12 +1,14 @@
 // Native Linux x86-64 ELF startup, call relocation and System V FFI.
 // Entry dispatch also selects the shared word-IR and freestanding paths.
 import "native-image.flex";
+import "windows-x86_64.flex";
 import "../native-guard.flex";
 import "../native-safety.flex";
 
 fn initialize_output() {
     if vm_mode {return 0;}
     if baremetal_target {return baremetal_initialize();}
+    if win_target {return win_initialize();}
     nx_begin();nx_start();
     if nm_checked {nm_start();}
     // Establish round-to-nearest, gradual underflow and masked FP exceptions.
@@ -55,6 +57,7 @@ fn resolve() {
         if at>=0 && (!nm_checked || at!=nm_callback_site()) {patch32(at, target - at - 4);}
         i = i + 1;
     }
+    if win_target {return win_finish();}
     if ffi_dynamic { ffi_finish(load64(entry+16)); }
     if baremetal_target {baremetal_finish();}
     else {nx_finish();}

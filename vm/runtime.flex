@@ -214,6 +214,9 @@ fn vm_syscall(number,a,b,c,d,e,f) {
         if number==11 {return vm_native_unmap(a,b);}
         return syscall(number,a,b,c,d,e,f);
     }
+    // The restricted guest sees the portable syscall interface. An SDK or
+    // nested compiler probing for a native host needs no filesystem access.
+    if number==0x46534f53 {return 0;}
     if number==2 {return vm_open_file(a,b);}
     if number==7 {return vm_poll_guest(a,b,c);}
     if number==3 {

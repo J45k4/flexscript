@@ -3,6 +3,7 @@
 import "canvas.flex";
 import "../image/io.flex";
 import "text/bitmap-size.flex";
+import "backends/windows/fonts.flex";
 global gui__ttf=0;
 global gui__fc=0;
 global gui__image_decoder=0;
@@ -11,7 +12,15 @@ fn gui__font_symbol(name){let p=ffi_symbol(gui__ttf,name);if !p{gui__fail(name);
 fn gui__font_open(family,size,style,codepoint){
     if !gui_init() || !family || size<1 || size>256{return gui__fail("Invalid font family or size");}
     if gui__native{let c=gn_font_context();if !c{return 0;}let font=tf_font_open(c,family,size,style,codepoint);if !font{gui__fail(tf_error);}return font;}
-    if !gui__ttf{gui__ttf=ffi_open("libSDL2_ttf-2.0.so.0");if !gui__ttf{return gui__fail("SDL2_ttf runtime is required");}if ffi_call_i32(gui__font_symbol("TTF_Init"),0,0,0,0,0,0)<0{return gui__sdl_error();}}
+    if !gui__ttf{
+        let name="libSDL2_ttf-2.0.so.0";if platform_windows(){name="SDL2_ttf.dll";}
+        let lib=ffi_open(name);if !lib{return gui__fail("SDL2_ttf runtime is required");}
+        let init=ffi_symbol(lib,"TTF_Init");
+        if !init || !ffi_symbol(lib,"TTF_GlyphIsProvided32"){ffi_close(lib);return gui__fail("SDL2_ttf 2.0.18 or newer is required");}
+        if ffi_call_i32(init,0,0,0,0,0,0)<0{ffi_close(lib);return gui__sdl_error();}
+        gui__ttf=lib;
+    }
+    if platform_windows(){return gui__win_font(family,size,style,codepoint);}
     let path=family;let pattern=0;let match=0;let face_index=0;
     if load8(family)!=47{
         if !gui__fc{gui__fc=ffi_open("libfontconfig.so.1");}if !gui__fc{return gui__fail("Fontconfig runtime is required");}
@@ -34,7 +43,15 @@ fn gui__font_open(family,size,style,codepoint){
 fn gui_font_open(family,size,style){return gui__font_open(family,size,style,0);}
 fn gui_font_fallback(family,size,style,codepoint){return gui__font_open(family,size,style,codepoint);}
 fn gui_font_has(font,codepoint){if gui__native{return tf_font_has(font,codepoint);}return ffi_call_i32(gui__font_symbol("TTF_GlyphIsProvided32"),load64(font),codepoint,0,0,0,0)!=0;}
-fn gui_font_close(font){if gui__native{return tf_font_close(font);}if font{ffi_call(gui__font_symbol("TTF_CloseFont"),load64(font),0,0,0,0,0);syscall(11,font,40,0,0,0,0);}return 0;}
+fn gui_font_close(font){
+    if gui__native{return tf_font_close(font);}
+    if font {
+        ffi_call(gui__font_symbol("TTF_CloseFont"),load64(font),0,0,0,0,0);
+        if platform_windows(){gui__win_font_free(font);}
+        else {syscall(11,font,40,0,0,0,0);}
+    }
+    return 0;
+}
 fn gui__font_metric(font,value){if value<=0{return value;}let numerator=load64(font+8);let denominator=load64(font+16);return (value*numerator+denominator-1)/denominator;}
 fn gui_font_height(font){if gui__native{return load64(font+48);}return gui__font_metric(font,ffi_call_i32(gui__font_symbol("TTF_FontHeight"),load64(font),0,0,0,0,0));}
 fn gui_font_ascent(font){if gui__native{return load64(font+56);}return gui__font_metric(font,ffi_call_i32(gui__font_symbol("TTF_FontAscent"),load64(font),0,0,0,0,0));}

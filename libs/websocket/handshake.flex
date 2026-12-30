@@ -1,6 +1,12 @@
 import "protocol.flex";
 global ws_crypto=0;
-fn ws_crypto_init() {if !ws_crypto {ws_crypto=ffi_open("libcrypto.so.3");}return ws_crypto!=0;}
+fn ws_crypto_init() {
+    if !ws_crypto {
+        let name="libcrypto.so.3";if platform_windows() {name="libcrypto-3-x64.dll";}
+        ws_crypto=ffi_open(name);
+    }
+    return ws_crypto!=0;
+}
 fn ws_b64_value(c) {if c>=65 && c<=90 {return c-65;}if c>=97 && c<=122 {return c-97+26;}if c>=48 && c<=57 {return c-48+52;}if c==43 {return 62;}if c==47 {return 63;}return -1;}
 fn ws_b64(out,p,n) {if !ws_crypto_init() {return 0;}let size=ffi_call_i32(ffi_symbol(ws_crypto,"EVP_EncodeBlock"),out,p,n,0,0,0);return size>=0;}
 fn websocket_client_key(out) {let p=alloc(16);if p<=0 {return 0;}let ok=ws_random(p,16) && ws_b64(out,p,16);syscall(11,p,16,0,0,0,0);return ok;}

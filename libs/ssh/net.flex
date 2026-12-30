@@ -1,5 +1,5 @@
-// Native Linux TCP and bounded DNS. The ARM64 build translates these Linux
-// x86-64 calls with linux-arm64.flex. Descriptors are created with
+// Native TCP and bounded DNS. The ARM64 build translates Linux x86-64
+// calls with linux-arm64.flex, Windows uses Winsock. Descriptors are created with
 // SOCK_NONBLOCK | SOCK_CLOEXEC and remain owned by the caller on success.
 import "dns.flex";
 
@@ -313,6 +313,26 @@ fn sn_resolve(host,hn,port,deadline,hosts,resolv,dns_port,rows,clock,buf) {
     count=sn_dns(host,hn,28,port,rows,servers,ns,deadline,buf,clock);
     return sn_dial(rows,count,deadline,clock);
 }
+// Host extensions use the computed-call interface so the Linux ARM64
+// adapter still rejects unknown Linux syscall literals at build time.
+fn sn_host_call(id,a,b) {return syscall(id,a,b,0,0,0,0);}
+fn sn_windows() {return sn_host_call(0x46534f53,0,0)==1;}
+fn sn_win_lookup(host,port,rows,deadline,clock) {
+    if !sn_left(sn_clock(clock),deadline) {return 0;}
+    let token=sn_host_call(0x46534e01,host,port);
+    if token<=0 {return 0;}
+    let count=0;
+    while !count && sn_left(sn_clock(clock),deadline) {
+        count=sn_host_call(0x46534e02,token,rows);
+        if !count {
+            store64(clock,0);store64(clock+8,1000000);
+            syscall(35,clock,0,0,0,0,0);
+        }
+    }
+    sn_host_call(0x46534e03,token,0);
+    if count<0 || count>16 {return 0;}
+    return count;
+}
 fn sn_target(host,n,port,deadline,hosts,resolv,dns_port,rows) {
     // Sixteen targets, three nameservers and a 16-byte clock/poll buffer.
     let clock=rows+608;
@@ -328,6 +348,13 @@ fn sn_target(host,n,port,deadline,hosts,resolv,dns_port,rows) {
         sn_loopback(rows,port);
         store8(snd_address(rows+32,10,port)+15,1);
         return sn_dial(rows,2,deadline,clock);
+    }
+    if !hosts && !resolv {
+        if sn_windows() {
+            let count=sn_win_lookup(host,port,rows,deadline,clock);
+            return sn_dial(rows,count,deadline,clock);
+        }
+        hosts="/etc/hosts";resolv="/etc/resolv.conf";
     }
     let buf=cr_alloc(65537);if !buf {return -1;}
     let fd=sn_resolve(host,hn,port,deadline,hosts,resolv,dns_port,rows,clock,buf);
@@ -345,5 +372,5 @@ fn sn_connect_with(host,port,timeout_ms,hosts,resolv,dns_port) {
     cr_free(rows,624);return fd;
 }
 fn ssh_tcp_connect(host,port,timeout_ms) {
-    return sn_connect_with(host,port,timeout_ms,"/etc/hosts","/etc/resolv.conf",53);
+    return sn_connect_with(host,port,timeout_ms,0,0,53);
 }

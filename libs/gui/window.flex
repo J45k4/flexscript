@@ -2,6 +2,8 @@ import "metrics.flex";
 import "platform.flex";
 import "wait.flex";
 import "presentation.flex";
+import "backends/windows/refresh.flex";
+import "../../lib/platform/host.flex";
 // All GUI operations belong on the main thread. No SDL headers or linker needed.
 // Private record layout and SDL2 ABI are contained in this module.
 global GUI_RESIZABLE=1;
@@ -60,14 +62,25 @@ fn gui__sdl_error() {
 }
 fn gui_init() {
     if gui__initialized {return 1;}
-    if !gui__backend_selected && !gn_configure(){return 0;}
+    if !platform_windows() && !gui__backend_selected && !gn_configure(){return 0;}
     if !gui__records {
         gui__records=gui__zero(alloc(32*704),32*704);
         gui__raw=alloc(64);gui__scratch=alloc(1088);
     }
     if gui__native{gui__initialized=1;gui_error=0;return 1;}
-    if !gui__sdl {gui__sdl=ffi_open("libSDL2-2.0.so.0");}
-    if !gui__sdl {return gui__fail("SDL2 runtime is required (libSDL2-2.0.so.0)");}
+    if platform_windows() {
+        if !gui__sdl {gui__sdl=ffi_open("SDL2.dll");}
+        if !gui__sdl {return gui__fail("Place the x64 SDL2.dll runtime beside the executable");}
+        // Flexscript owns the PE entry point and does not link SDL2main.
+        gui__call("SDL_SetMainReady",0,0,0,0,0,0);
+        if !gui__backend_selected {
+            let name=gui__call("SDL_getenv","FLEX_GUI_BACKEND",0,0,0,0,0);
+            if name && load8(name) && !gui_backend_select(name) {return 0;}
+        }
+    }else {
+        if !gui__sdl {gui__sdl=ffi_open("libSDL2-2.0.so.0");}
+        if !gui__sdl {return gui__fail("SDL2 runtime is required (libSDL2-2.0.so.0)");}
+    }
     gui__call("SDL_GetVersion",gui__scratch,0,0,0,0,0);
     if load8(gui__scratch)!=2 || load8(gui__scratch+1)<26 {return gui__fail("SDL2 2.26 or newer is required");}
     if gui__int("SDL_InitSubSystem",32,0,0,0,0,0)<0 {return gui__sdl_error();}
@@ -117,6 +130,10 @@ fn gui__create(title,width,height,flags,gl) {
     let dispatch=load64(p+656);let shader_scratch=load64(p+672);
     gui__zero(p,704);store64(p+656,dispatch);store64(p+672,shader_scratch);store64(p,native);store64(p+48,generation);
     store64(p+32,gui__call("SDL_GetWindowID",native,0,0,0,0,0));store64(p+648,gl);
+    if platform_windows() && !gw_attach(p) {
+        gui__call("SDL_DestroyWindow",native,0,0,0,0,0);store64(p,0);
+        return gui__fail("Cannot initialize Windows window events");
+    }
     store64(p+640,(gui__call("SDL_GetWindowFlags",native,0,0,0,0,0)&512)!=0);
     gui__dimensions(p);gui_error=0;return gui__handle(p);
 }
@@ -153,6 +170,7 @@ fn gui__egl_close(p,window) {
 }
 fn gui_close(window) {
     let p=gui__record(window);if !p {return 0;}
+    if gw_pump {gw_detach(p);}
     if gui__clipboard_window==window{gui_clipboard_cancel(gui__clipboard_id);}
     if gui__ime_window==window{gui_text_focus(window,0);gui__ime_clear();gui__ime_window=0;}
     if load64(p+648)==2 {return gui__egl_close(p,window);}
@@ -169,6 +187,7 @@ fn gui_quit() {
     gui_platform_close();
     let i=0;while gui__records && i<32 {let p=gui__records+i*704;if load64(p) {gui_close(gui__handle(p));}i=i+1;}
     if gui__native{gn_quit();gui__initialized=0;return 0;}
+    gw_stop();
     gd_stop();
     if !gui__sdl {gui__initialized=0;return 0;}
     if gui__initialized {gui__call("SDL_QuitSubSystem",32,0,0,0,0,0);gui__initialized=0;}return 0;
@@ -254,7 +273,15 @@ fn gui_delay(ms) {
 }
 // Wait for input without consuming it. gui_poll still owns event normalization.
 // Unlike gui_delay, this wakes as soon as an event reaches the SDL queue.
-fn gui_wait(ms){if gui__event_read!=gui__event_write{return 1;}if ms<0 || ms>2147483647{return gui__fail("Invalid event wait timeout");}if !gui_init(){return 0;}if gui__native{return gn_wait(ms);}if gd_active(){return gd_wait(ms);}return gui__int("SDL_WaitEventTimeout",0,ms,0,0,0,0)>0;}
+fn gui_wait(ms) {
+    if gui__event_read!=gui__event_write {return 1;}
+    if ms<0 || ms>2147483647 {return gui__fail("Invalid event wait timeout");}
+    if !gui_init() {return 0;}
+    if gui__native {return gn_wait(ms);}
+    if gd_active() {return gd_wait(ms);}
+    if gw_pump {return gw_wait(ms);}
+    return gui__int("SDL_WaitEventTimeout",0,ms,0,0,0,0)>0;
+}
 // Caller owns one 128-byte event buffer; polling does not allocate.
 fn gui_event() {return gui__zero(alloc(128),128);}
 fn gui_event_kind(event) {return load64(event);}
@@ -273,10 +300,14 @@ fn gui__release_input(p) {
     if gui__relative==gui__handle(p) {gui_relative_mouse(gui__relative,0);}return 0;
 }
 fn gui_poll(event){if !gui__native{gd_pending();}gui_ime_release(gui__ime_active);if gui__event_pop(event){gui_metrics_add(14,1);return 1;}let found=0;if gui__native{found=gn_poll(event,0);}else{found=gui__sdl_poll(event);gd_pending();}if found{gui_metrics_add(14,1);}return found;}
+fn gui__next_sdl_event() {
+    if gw_pump {return gw_poll();}
+    return ffi_call_i32(gui__poll_fn,gui__raw,0,0,0,0,0)>0;
+}
 fn gui__sdl_poll(event) {
     if !event {return gui__fail("Event buffer is null");}gui__zero(event,128);
     if !gui__initialized {return 0;}
-    while ffi_call_i32(gui__poll_fn,gui__raw,0,0,0,0,0)>0 {
+    while gui__next_sdl_event() {
         let kind=gui__u32(gui__raw);
         if kind==256 {
             let i=0;while i<32 {let p=gui__records+i*704;if load64(p) {gui__release_input(p);}i=i+1;}

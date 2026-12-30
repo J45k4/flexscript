@@ -39,7 +39,7 @@ import "transforms.flex";
 import "gpu-codeobject.flex";
 import "project.flex";
 import "proof-verify.flex";
-// Flexscript compiler. Native Linux x86-64 / ELF backend.
+// Flexscript compiler. Native Linux ELF and Windows PE32+ backends.
 // Every value is a word; tables consist of fixed-size records in mmap buffers.
 global pos = 0;
 global token = 0;
@@ -435,6 +435,7 @@ fn native_frame(count) {
     native_parameter_count=count;nx_prologue();let frame=0;let bytes=-1;
     if nm_checked {nm_call(nm_enter);}
     if native_frame_hint>=0 {bytes=nx_frame_bytes(native_frame_hint);}
+    if win_target && bytes>=4096 {win_probe(bytes);}
     if bytes!=0 {emit(72);if bytes>0 && bytes<=127 {emit(131);emit(236);frame=(-output_size)-1;emit(bytes);}else {emit(129);emit(236);frame=output_size;emit32(0);}}
     if native_register_frame && native_reg_replay {native_reg_pushes(native_reg_callee_count,0);}
     let i=0;while i<count {let copy=1;if native_register_frame && native_reg_replay && !load64(native_reg_map+i*8) {copy=0;}if copy {native_rbp(139,0,16+(count-i-1)*8);native_local(i,1);}i=i+1;}return frame;
@@ -556,6 +557,14 @@ fn call(name, size) {
         }
     }
     expect(41);
+    if win_runtime_module>=0 && tx_module>=win_runtime_module {
+        let kind=vm_ffi_kind(name,size);
+        if kind {
+            if count!=ni_arity(17,kind) {fail("wrong Windows runtime FFI argument count");}
+            if vm_mode {vm_emit(17,kind);return 0;}
+            return win_foreign_call(kind);
+        }
+    }
     let builtin = 0;
     let arity = 0;
     if equal(name, size, "load8", 5) { builtin = 1; arity = 1; }
@@ -591,6 +600,12 @@ fn call(name, size) {
         else if equal(name,size,"esp32_state",11) {builtin=47;arity=0;}
         else if equal(name,size,"esp32_irq_pc",12) {builtin=48;arity=0;}
         else if equal(name,size,"esp32_preempt_supported",23) {builtin=49;arity=0;}
+    }
+    // Keep platform calls in the ordinary call graph for both native
+    // pipelines. Transform hooks still execute in their own VM.
+    if win_runtime_module>=0 && builtin==6 {
+        if count!=7 {fail("wrong builtin argument count");}
+        name="__win_syscall";size=13;builtin=0;
     }
     if builtin {
         if count != arity { fail("wrong builtin argument count"); }
@@ -643,6 +658,8 @@ fn native_builtin(builtin) {
             output_size=output_size-1;emit(95);
             if builtin == 3 { emit(136); } else { emit(72); emit(137); }
             emit(7);
+        } else if builtin == 5 && win_target {
+            emit(232);emit32(nx_disp(output_size,win_alloc_address));native_stack_drop(8);
         } else if builtin == 5 {
             emit(94); // size -> rsi
             emit(49); emit(255); // rdi = 0
@@ -946,6 +963,7 @@ fn source_prefix(text, prefix) {
 }
 
 fn source_scheme(path) {
+    if win_host && win_absolute(path) {return 0;}
     let i = 0;
     while load8(path + i) && load8(path + i) != 47 && load8(path + i) != 63 {
         if load8(path + i) == 58 { return 1; }
@@ -1057,18 +1075,22 @@ fn source_library(path) {
     }
     let configured=up_env("FLEXSCRIPT_LIB");
     if configured && length(configured) {return source_library_file(configured,path);}
+    return source_sdk_file("libs",path);
+}
+fn source_sdk_file(directory,path) {
     let executable=alloc(4096);
     if executable<0 {fail("memory allocation failed");}
     let n=syscall(89,"/proc/self/exe",executable,4095,0,0,0);
     if n<=0 {return 0;}store8(executable+n,0);
     while n>0 && load8(executable+n-1)!=47 {n=n-1;}
     store8(executable+n,0);
-    let found=source_library_file(up_join(executable,"../share/flexscript/libs",""),path);
-    if !found {found=source_library_file(up_join(executable,"../libs",""),path);}
-    if !found {found=source_library_file(up_join(executable,"libs",""),path);}
+    let found=source_library_file(up_join(executable,"../share/flexscript/",directory),path);
+    if !found {found=source_library_file(up_join(executable,"../",directory),path);}
+    if !found {found=source_library_file(up_join(executable,"",directory),path);}
     return found;
 }
 fn source_resolve(path) {
+    if win_host {win_slashes(path);if win_absolute(path) {return path;}}
     if source_scheme(path) { return source_url(path); }
     if source_prefix(source_path, "https://") || source_prefix(source_path, "http://") {
         let scheme = "https:"; let end = 8;
@@ -1156,6 +1178,7 @@ fn source_known(path, device, inode) {
 }
 
 fn load_module(path) {
+    if win_host {win_slashes(path);}
     let source_limit=16777216;if frontend_language {source_limit=33554432;}if frontend_language==1 {source_limit=67108864;}if frontend_language==3 {source_limit=268435456;}
     let remote = source_scheme(path);
     let requested = 0; let fd = -1; let device = -1; let inode = 0;
@@ -1841,6 +1864,16 @@ fn up_sha_constants() {
 fn main(argc, argv) {
     source_path = "flexscript";
     up_environment=argv+(argc+1)*8;
+    if win_detect_host() {
+        vm_jit_enabled=0;
+        if argc>=2 {
+            let cmd=load64(argv+8);
+            if up_text(cmd,"upgrade") || up_text(cmd,"build") || up_text(cmd,"test") {
+                print(2,"This command requires a Linux host. To build on Windows use flexscript.exe source.flex -o app.exe\n");
+                return 1;
+            }
+        }
+    }
     if argc==2 && up_text(load64(argv+8),"--print-sdk") {return project_print_sdk();}
     if argc>=2 && (up_text(load64(argv+8),"build") || up_text(load64(argv+8),"test")) {return project_main(argc,argv);}
     if argc>=2 && up_text(load64(argv+8),"verify") {return proof_main(argc,argv);}
@@ -1858,15 +1891,17 @@ fn main(argc, argv) {
             print(1, "flexscript "); print(1, compiler_version()); print(1, "\n"); return 0;
         }
         if equal(arg, length(arg), "--help", 6) {
-            project_usage();
+            if !win_host {project_usage();}
+            else {print(1,"Windows commands: flexscript.exe source.flex -o app.exe | run --interpret source.flex | --print-sdk\n");}
+            print(1,"Native x64: --target windows-x86_64 (PE32+) or linux-x86_64 (ELF). Defaults to the host OS.\n");
             print(1,"WebAssembly: --target wasm32 [--wasm-max-pages 1..32767] (default 16384)\n");
             print(1,"Linux x86-64 and ARM64 Flexscript: --native-safety raw|checked [--native-allow stdio|read:N|write:N|socket:N|random|clock]...\n");
             print(1,"Offline GPU output: --target hip --emit code-object --gpu-arch gfx... [--rocm-root PATH]\n");
-            print(1, "Usage: flexscript <source.flex> -o <binary>\n       flexscript [--language flex|seta|ir] [--word-io buffered|unbuffered] [--lowering-mode hardware|reference] [--native-link reachable|all] [--native-pipeline ir|legacy-ir|direct|registers] [--native-literals writable|shared] [--ir-opt basic|none] [--target android-arm64|linux-arm64|wasm32|glsl|glsl-es|wgsl|ptx|sass-sm75|hip|rdna-gfx1201|cpu-cxx|linux-cxx|ir|baremetal-x86_64|esp32|esp32s3|esp32-elf|esp32s3-elf|esp32s3-sdk-elf|esp32s3-xip-elf|esp32-radio-elf|esp32-xip-elf|esp32-btdm-elf|esp32c3|esp32c6|esp32c3-elf|esp32c6-elf|esp32c3-xip-elf|esp32c6-xip-elf|esp32c3-radio-elf|esp32c6-radio-elf] <source> -o <output>\n       flexscript --frontend <parser.flex> <source> -o <output>\n       flexscript --target <esp32-target> [--language seta|ir] [--platform <module.flex>]... <source> -o <output>\n       flexscript verify <model.smt2> [--budget=N] [--no-trusted]\n       flexscript verify <source.flex> [--budget=N] [--circuit-gates=N] [--circuit-words=N] [--defer-memory-aliases] [--no-trusted]\n       flexscript upgrade [--check]\n       flexscript run [options] <source> [args...]\n       flexscript <source.flex|source.seta> [args...]\n"); return 0;
+            print(1, "Usage: flexscript <source.flex> -o <binary>\n       flexscript [--language flex|seta|ir] [--word-io buffered|unbuffered] [--lowering-mode hardware|reference] [--native-link reachable|all] [--native-pipeline ir|legacy-ir|direct|registers] [--native-literals writable|shared] [--ir-opt basic|none] [--target windows-x86_64|linux-x86_64|android-arm64|linux-arm64|wasm32|glsl|glsl-es|wgsl|ptx|sass-sm75|hip|rdna-gfx1201|cpu-cxx|linux-cxx|macos-cxx|ir|baremetal-x86_64|esp32|esp32s3|esp32-elf|esp32s3-elf|esp32s3-sdk-elf|esp32s3-xip-elf|esp32-radio-elf|esp32-xip-elf|esp32-btdm-elf|esp32c3|esp32c6|esp32c3-elf|esp32c6-elf|esp32c3-xip-elf|esp32c6-xip-elf|esp32c3-radio-elf|esp32c6-radio-elf] <source> -o <output>\n       flexscript --frontend <parser.flex> <source> -o <output>\n       flexscript --target <esp32-target> [--language seta|ir] [--platform <module.flex>]... <source> -o <output>\n       flexscript verify <model.smt2> [--budget=N] [--no-trusted]\n       flexscript verify <source.flex> [--budget=N] [--circuit-gates=N] [--circuit-words=N] [--defer-memory-aliases] [--no-trusted]\n       flexscript upgrade [--check]\n       flexscript run [options] <source> [args...]\n       flexscript <source.flex|source.seta> [args...]\n"); return 0;
         }
     }
     let first=1;
-    let safety_seen=0;let allow_seen=0;
+    let safety_seen=0;let allow_seen=0;let linux_x64=0;
     let target_seen=0;let lowering_mode_seen=0;let keep_unused_seen=0;let native_pipeline_seen=0;let native_literals_seen=0;
     while first<argc && load8(load64(argv+first*8))==45 {
         let arg=load64(argv+first*8);if first+1>=argc {print(2,"compiler option needs a value\n");return 1;}
@@ -1874,6 +1909,8 @@ fn main(argc, argv) {
         if up_text(arg,"--target") {
             if target_seen {print(2,"choose only one compiler target\n");return 1;}target_seen=1;
             if up_text(value,"baremetal-x86_64") {baremetal_target=1;}
+            else if up_text(value,"windows-x86_64") {win_target=1;}
+            else if up_text(value,"linux-x86_64") {linux_x64=1;}
             else if up_text(value,"esp32") || up_text(value,"esp32-elf") || up_text(value,"esp32-radio-elf") || up_text(value,"esp32-xip-elf") || up_text(value,"esp32-btdm-elf") {esp_btdm=up_text(value,"esp32-btdm-elf");esp_flash=up_text(value,"esp32-xip-elf") || esp_btdm;esp_elf=up_text(value,"esp32-elf") || up_text(value,"esp32-radio-elf") || esp_flash;esp32_target=2;vm_mode=1;vm_restricted=1;esp_code_base=0x40080000;esp_data_base=0x3ffb0000;esp_stack_floor=0x3ffd0000;esp_stack_top=0x3ffd8000;if up_text(value,"esp32-radio-elf") || esp_flash {esp_radio=1;esp_stack_floor=0x3ffe8000;esp_stack_top=0x3fff0000;}if esp_btdm {esp_data_base=0x3ffc0000;}}
             else if up_text(value,"esp32c3") || up_text(value,"esp32c3-elf") || up_text(value,"esp32c6") || up_text(value,"esp32c6-elf") || up_text(value,"esp32c3-xip-elf") || up_text(value,"esp32c6-xip-elf") || up_text(value,"esp32c3-radio-elf") || up_text(value,"esp32c6-radio-elf") {rv_target=1;rv_radio=up_text(value,"esp32c3-radio-elf") || up_text(value,"esp32c6-radio-elf");rv_flash=up_text(value,"esp32c3-xip-elf") || up_text(value,"esp32c6-xip-elf") || rv_radio;rv_elf=up_text(value,"esp32c3-elf") || up_text(value,"esp32c6-elf") || rv_flash;if up_text(value,"esp32c6") || up_text(value,"esp32c6-elf") || up_text(value,"esp32c6-xip-elf") || up_text(value,"esp32c6-radio-elf") {rv_target=2;rv_code_base=0x40800000;rv_data_base=0x40830000;rv_stack_floor=0x40850000;rv_stack_top=0x40858000;}if rv_radio {rv_data_base=0x3fc90000;rv_stack_floor=0x3fcbc000;rv_stack_top=0x3fcc4000;if rv_target==2 {rv_data_base=0x40810000;rv_stack_floor=0x4083c000;rv_stack_top=0x40844000;}}vm_mode=1;vm_restricted=1;}
             else if up_text(value,"esp32s3-xip-elf") {esp_s3_xip=1;esp_flash=1;esp_elf=1;esp_radio=1;esp32_target=1;vm_mode=1;vm_restricted=1;esp_data_base=0x3fca8000;}
@@ -1888,7 +1925,8 @@ fn main(argc, argv) {
             else if up_text(value,"sass-sm75") {sass_target=1;vm_mode=1;vm_restricted=1;}
             else if up_text(value,"hip") {hip_target=1;vm_mode=1;vm_restricted=1;}
             else if up_text(value,"rdna-gfx1201") {hip_target=1;hp_machine=2;vm_mode=1;vm_restricted=1;}
-            else if up_text(value,"linux-cxx") {linux_cxx_target=1;native_pipeline_ir=1;}
+            else if up_text(value,"linux-cxx") {host_cxx_target=1;native_pipeline_ir=1;}
+            else if up_text(value,"macos-cxx") {host_cxx_target=2;native_pipeline_ir=1;}
             else if up_text(value,"cpu-cxx") {cpu_cxx_target=1;vm_mode=1;vm_restricted=1;}
             else if up_text(value,"ir") {frontend_ir_target=1;}
             else {print(2,"unknown compiler target\n");return 1;}
@@ -1946,12 +1984,15 @@ fn main(argc, argv) {
         print(2, "expected -o <binary>\n"); return 1;
     }
     source_path = load64(argv + first*8);
+    if !target_seen {win_target=win_host;}
     let arm_linux=arm64_target && !a64_object;
-    if safety_seen && target_seen && !arm_linux {
+    if win_target && nm_checked {fail("checked native safety is unavailable for Windows");}
+    if safety_seen && target_seen && !arm_linux && !win_target && !linux_x64 {
         fail("native safety requires native Linux x86-64 or ARM64 Flexscript source output");
     }
     gc_options();
     frontend_auto(source_path);
+    if win_target && frontend_language {fail("windows-x86_64 requires Flexscript source");}
     if allow_seen && !nm_checked {fail("--native-allow requires --native-safety checked");}
     if safety_seen && (frontend_language || (vm_mode && !arm_linux) || word_io_buffered) {
         fail("native safety requires native Linux x86-64 or ARM64 Flexscript source output");
@@ -1964,8 +2005,8 @@ fn main(argc, argv) {
     if word_io_buffered && (arm64_target || wasm_target || shader_target || ptx_target || sass_target || hip_target || baremetal_target || esp32_target || rv_target || frontend_ir_target || cpu_cxx_target || !frontend_language) {fail("buffered word I/O requires native FIR compilation");}
     if (ptx_target || sass_target || hip_target) && frontend_language && frontend_language!=2 {fail("GPU targets require Flexscript or an external source frontend");}
     if lowering_mode_seen && ((arm64_target && !nm_checked) || wasm_target || shader_target || ptx_target || sass_target || hip_target || baremetal_target || esp32_target || rv_target || frontend_ir_target || cpu_cxx_target) {fail("lowering mode requires native Linux x86-64 output");}
-    if linux_cxx_target && (native_pipeline_seen || frontend_language || word_io_buffered) {
-        fail("linux-cxx requires native Flexscript source and its own pipeline");
+    if host_cxx_target && (native_pipeline_seen || frontend_language || word_io_buffered) {
+        fail("C++ program targets require native Flexscript source and their own pipeline");
     }
     if cpu_cxx_target && frontend_language {fail("CPU kernel backend currently requires Flexscript source");}
     if native_pipeline_seen && (vm_mode || shader_target || baremetal_target || frontend_ir_target || frontend_language) {fail("native pipeline requires native Linux Flexscript source output");}
@@ -1985,13 +2026,14 @@ fn main(argc, argv) {
         select_module(0);output=seta_shader_frontend(source,source_size,source_path);output_size=sg_output_size;
     }else {
         tx_expand();
+        if win_target {win_load_runtime();}
         initialize_output();
         if frontend_language {frontend_compile_modules();}else {compile_modules();}
         frontend_link_platform();
         select_module(0);
         token_start = source_size;
         resolve();
-        if linux_cxx_target {lc_finish();}else if native_ir_target {native_ir_finish();}else {native_link();}
+        if host_cxx_target {lc_finish();}else if native_ir_target {native_ir_finish();}else {native_link();}
         if native_ir_target {}
         else if frontend_ir_target {output=frontend_blob;output_size=frontend_blob_size;}
         else if arm64_target {arm64_finish();}
@@ -2014,7 +2056,7 @@ fn main(argc, argv) {
     compiler_output_check(stat);
     if syscall(77, fd, 0, 0, 0, 0, 0) < 0 { fail("cannot truncate output"); }
     if !write_all(fd, output, output_size) { fail("cannot write output"); }
-    let mode=493;if a64_object || wasm_target || shader_target || ptx_target || sass_target || hip_target || esp32_target || rv_target || frontend_ir_target || cpu_cxx_target || linux_cxx_target {mode=420;}
+    let mode=493;if a64_object || wasm_target || shader_target || ptx_target || sass_target || hip_target || esp32_target || rv_target || frontend_ir_target || cpu_cxx_target || host_cxx_target {mode=420;}
     if syscall(91, fd, mode, 0, 0, 0, 0) < 0 { fail("cannot set output permissions"); }
     if syscall(3, fd, 0, 0, 0, 0, 0) < 0 { fail("cannot close output"); }
     return 0;

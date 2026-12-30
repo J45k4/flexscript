@@ -3,6 +3,7 @@
 // input's directory, without following symbolic links.
 import "core.flex";
 import "../unicode/utf8.flex";
+import "../../lib/platform/host.flex";
 
 fn ax_digit(c) {return c>=48 && c<=57;}
 fn ax_hex(c) {
@@ -116,7 +117,10 @@ fn ax_relative(pool,path,name,uri) {
         store8(s+n,c);n=n+1;
     }
     if load8(s)==47 {return ax_error(pool,"Absolute dependency path");}
-    let len=ax_len(path);while len>0 && load8(path+len-1)!=47 {len=len-1;}
+    // Only the caller's model path may use native Windows separators.
+    // Untrusted dependency names above keep the same slash-only grammar.
+    let win=platform_windows();let len=ax_len(path);
+    while len>0 && load8(path+len-1)!=47 && (!win || load8(path+len-1)!=92) {len=len-1;}
     let dir=".";if len {dir=ax_slice(pool,path,len);if !dir {return 0;}}
     let fd=syscall(2,dir,0x90000,0,0,0,0);
     if fd<0 {return ax_error(pool,"Cannot open asset directory");}

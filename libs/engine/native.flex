@@ -26,11 +26,11 @@ fn en_shutdown(e) {
 }
 fn en_boot(e,request,dir,allow_gl) {
     let title=load64(e+488);
-    if (request==ENGINE_AUTO || request==ENGINE_RDNA) && en_rdna_open(e,dir) {
+    if !platform_windows() && !platform_macos() && (request==ENGINE_AUTO || request==ENGINE_RDNA) && en_rdna_open(e,dir) {
         if en_canvas(e,title) {return 1;}
         en_shutdown(e);
     }
-    if allow_gl && (request==ENGINE_AUTO || request==ENGINE_GL) && en_gl_open(e,title) {return 1;}
+    if allow_gl && !platform_macos() && (request==ENGINE_AUTO || request==ENGINE_GL) && en_gl_open(e,title) {return 1;}
     if request==ENGINE_AUTO || request==ENGINE_SOFTWARE {
         if !en_canvas(e,title) {return 0;}
         store64(e+24,ENGINE_SOFTWARE);return 1;
@@ -45,7 +45,7 @@ fn engine_open_with_kernels(title,w,h,capacity,backend,dir) {
 }
 fn engine_open(title,w,h,capacity,backend) {
     let lib=0;let dir=0;
-    if backend==ENGINE_AUTO || backend==ENGINE_RDNA {
+    if !platform_windows() && !platform_macos() && (backend==ENGINE_AUTO || backend==ENGINE_RDNA) {
         lib=ffi_open("libc.so.6");
         if lib {
             let env=ffi_symbol(lib,"getenv");
@@ -159,6 +159,11 @@ fn engine_rgba(e) {
     let y=0;
     while y<h/2 {
         let a=pixels+y*w*4;let b=pixels+(h-1-y)*w*4;let i=0;
+        // Swap pairs of RGBA pixels together on the native readback path.
+        // An odd-width target has one pixel left at the end of the row.
+        while i+8<=w*4 {
+            let pair=load64(a+i);store64(a+i,load64(b+i));store64(b+i,pair);i=i+8;
+        }
         while i<w*4 {let byte=load8(a+i);store8(a+i,load8(b+i));store8(b+i,byte);i=i+1;}
         y=y+1;
     }

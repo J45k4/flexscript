@@ -6,9 +6,24 @@ fn ws_tls_connect(host,service,timeout,options) {
     if !tls_init() || !net_init() {return 0;}let session=alloc(32);if session<=0 {return 0;}store64(session+16,-1);store64(session+24,net_now()+timeout);let ctx=ffi_call(tls_ctx_new,ffi_call(tls_method,0,0,0,0,0,0),0,0,0,0,0);store64(session+8,ctx);if !ctx {tls_close(session);return 0;}ffi_call(tls_ctx_verify,ctx,1,0,0,0,0);let ok=ffi_call(tls_ctx_ctrl,ctx,123,0x303,0,0,0)==1;
     if load64(options) {ok=ok && ffi_call_i32(ffi_symbol(tls_library,"SSL_CTX_load_verify_locations"),ctx,load64(options),0,0,0,0)==1;}else {ok=ok && ffi_call_i32(tls_ctx_paths,ctx,0,0,0,0,0)==1;}
     if load64(options+8) || load64(options+16) {ok=ok && load64(options+8) && load64(options+16) && ffi_call_i32(ffi_symbol(tls_library,"SSL_CTX_use_certificate_chain_file"),ctx,load64(options+8),0,0,0,0)==1 && ffi_call_i32(ffi_symbol(tls_library,"SSL_CTX_use_PrivateKey_file"),ctx,load64(options+16),1,0,0,0)==1 && ffi_call_i32(ffi_symbol(tls_library,"SSL_CTX_check_private_key"),ctx,0,0,0,0,0)==1;}
-    let ssl=ffi_call(tls_new,ctx,0,0,0,0,0);store64(session,ssl);if !ssl || !ok {tls_close(session);return 0;}let name=host;if load64(options+24) {name=load64(options+24);}let scratch=alloc(16);if scratch<=0 {tls_close(session);return 0;}let ip=ffi_call_i32(ffi_symbol(net_libc,"inet_pton"),2,name,scratch,0,0,0)==1 || ffi_call_i32(ffi_symbol(net_libc,"inet_pton"),10,name,scratch,0,0,0)==1;syscall(11,scratch,16,0,0,0,0);
-    if ip {let param=ffi_call(ffi_symbol(tls_library,"SSL_get0_param"),ssl,0,0,0,0,0);ok=ffi_call_i32(ffi_symbol(tls_library,"X509_VERIFY_PARAM_set1_ip_asc"),param,name,0,0,0,0)==1;}else {ok=ffi_call_i32(tls_host,ssl,name,0,0,0,0)==1 && ffi_call(tls_ctrl,ssl,55,0,name,0,0)==1;}
-    let remaining=load64(session+24)-net_now();if !ok || remaining<=0 {tls_close(session);return 0;}let fd=tcp_connect(host,service,remaining);store64(session+16,fd);if fd<0 || ffi_call_i32(tls_fd,ssl,fd,0,0,0,0)!=1 {tls_close(session);return 0;}while 1 {let result=ffi_call_i32(tls_handshake,ssl,0,0,0,0,0);if result==1 {if ffi_call(tls_verify_result,ssl,0,0,0,0,0)==0 {return session;}tls_close(session);return 0;}if !tls_retry(session,result) {tls_close(session);return 0;}}return 0;
+    let ssl=ffi_call(tls_new,ctx,0,0,0,0,0);store64(session,ssl);
+    if !ssl || !ok {tls_close(session);return 0;}
+    let name=host;if load64(options+24) {name=load64(options+24);}
+    let scratch=alloc(16);if scratch<=0 {tls_close(session);return 0;}
+    ok=tls_identity(ssl,name,scratch);syscall(11,scratch,16,0,0,0,0);
+    let remaining=load64(session+24)-net_now();
+    if !ok || remaining<=0 {tls_close(session);return 0;}
+    let fd=tcp_connect(host,service,remaining);store64(session+16,fd);
+    if fd<0 || !tls_attach(ssl,fd) {tls_close(session);return 0;}
+    while 1 {
+        let result=ffi_call_i32(tls_handshake,ssl,0,0,0,0,0);
+        if result==1 {
+            if ffi_call(tls_verify_result,ssl,0,0,0,0,0)==0 {return session;}
+            tls_close(session);return 0;
+        }
+        if !tls_retry(session,result) {tls_close(session);return 0;}
+    }
+    return 0;
 }
 fn ws_stream_write(w,p,n,deadline) {let session=load64(w+168);if session {store64(session+24,deadline);return tls_write(session,p,n);}return tcp_write(load64(w+160),p,n,deadline);}
 fn ws_stream_read(w,p,n,deadline) {let session=load64(w+168);if session {store64(session+24,deadline);return tls_read(session,p,n);}return tcp_read(load64(w+160),p,n,deadline);}

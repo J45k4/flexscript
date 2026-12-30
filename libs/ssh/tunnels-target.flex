@@ -37,6 +37,12 @@ fn stu_resolve(host,port,rows,ms) {
     }
     let end=sn_deadline(sn_now(),ms);
     if end<0 {return 0;}
+    if sn_windows() {
+        let clock=cr_alloc(16);if !clock {return 0;}
+        let answers=sn_win_lookup(host,port,rows,end,clock);
+        cr_free(clock,16);
+        return answers;
+    }
     let w=cr_alloc(66168);if !w {return 0;}
     let count=stu_lookup(host,hn,port,rows,end,w);
     cr_free(w,66168);

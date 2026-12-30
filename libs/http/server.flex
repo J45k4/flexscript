@@ -1,4 +1,4 @@
-// Nonblocking Linux loopback server. Polling is explicit so callers can
+// Nonblocking loopback server. Polling is explicit so callers can
 // schedule other work without a thread or an application callback ABI.
 import "request.flex";
 import "budget.flex";

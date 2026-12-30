@@ -1,6 +1,12 @@
 import "window.flex";
 // Desktop core profile or OpenGL ES. Request the version the renderer needs.
 fn gui__gl_try_open(title,width,height,flags,major,minor,es,samples) {
+    // WGL can unbind the previous context even when a version probe fails.
+    // Force the next dispatch to rebind the owning window on that path too.
+    if gui__gl_current && platform_windows() {
+        if gui__int("SDL_GL_MakeCurrent",0,0,0,0,0,0)<0 {return gui__sdl_error();}
+        gui__gl_current=0;
+    }
     gui__call("SDL_GL_ResetAttributes",0,0,0,0,0,0);
     let profile=1;if es {profile=4;}
     if gui__int("SDL_GL_SetAttribute",17,major,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",18,minor,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",21,profile,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",5,1,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",6,24,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",7,8,0,0,0,0)<0 {return gui__sdl_error();}
@@ -44,6 +50,9 @@ fn gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,ctx,st,msg) {
 fn gui_gl_open_headless(width,height,major,minor) {
     if width<1 || height<1 || width>16384 || height>16384 {return gui__fail("Invalid headless dimensions");}
     if major<1 || major>9 || minor<0 || minor>9 {return gui__fail("Invalid OpenGL version");}
+    // On Windows let SDL own the hidden HWND, device context and WGL context.
+    // The regular SDL record then handles current-context changes and cleanup.
+    if platform_windows() {return gui_gl_open("Flexscript offscreen",width,height,GUI_HIDDEN,major,minor,0);}
     if !gui__records {
         gui__records=gui__zero(alloc(32*704),32*704);
         gui__raw=alloc(64);gui__scratch=alloc(1088);

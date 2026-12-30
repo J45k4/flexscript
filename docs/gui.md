@@ -3,15 +3,10 @@
 `libs/gui.flex` provides native windows, input, a 2D canvas, RGBA framebuffer
 presentation, window-backed OpenGL contexts, cached dispatch and GLSL compilation.
 Its implementation lives in `libs/gui/`; `lib/gui.flex` and `lib/gui/*` remain
-compatibility imports. The library is written in Flexscript and uses the native
-compiler's FFI/callback support; building applications requires no Rust runtime,
-browser, C compiler or linker. The default compatibility backend requires SDL2
-2.26 or newer (`libSDL2-2.0.so.0`). The native
-`FLEX_GUI_BACKEND=wayland` path uses Wayland/EGL/OpenGL and direct font libraries
-without loading SDL. Collie selects it automatically in Wayland sessions; see
-[correctness acceptance](sdl-migration-correctness-2026-10-27.md).
-
-The initial target is Linux x86-64, matching the native compiler and FFI.
+compatibility imports. The library uses the native compiler's FFI and callback
+support on Windows x64 and Linux x86-64. The default backend loads SDL2 2.26
+or newer when the first window opens. Building an application requires no
+SDL headers, C compiler or separate linker.
 
 The optional `libs/gui/draw.flex` image API uses the
 [image library](../libs/image/README.md). `gui_image_load(window,path,dimensions)`
@@ -20,19 +15,60 @@ caller's 16-byte output.
 It accepts regular PNG/JPEG/WebP files up to 64 MiB, at most 8192 pixels per side
 and 24 megapixels for texture upload. Release textures with `gui_texture_close`.
 Call `gui_image_decoder_close()` after the final image load to release the shared
-codec context; existing textures retain their uploaded pixels. The retained UI
+codec context. Existing textures retain their uploaded pixels. The retained UI
 adapter does this automatically on close. SVG needs rasterization before loading.
-SDL supplies X11/Xwayland and Wayland integration on the compatibility backend.
-Its display driver is selected automatically, or explicitly with
-`SDL_VIDEODRIVER=x11` or `wayland`.
-X11/Xwayland and an actual OpenGL GPU have been exercised locally. Native
-Wayland is exercised by the accelerated private-compositor baseline; complete
-real desktop acceptance remains outstanding. Windows/macOS binaries are not
-supported.
 
-## Run the examples
+## Windows x64
 
-From the project root, using a full compiler with imports and FFI:
+With the [Windows compiler](windows.md) in `build\`, run these commands
+in PowerShell from the checkout root. The installer verifies the SHA-256
+hashes of the x64 SDL2 and SDL2_ttf archives before placing both DLLs in
+`build\`.
+
+```powershell
+.\scripts\install-windows-graphics.ps1
+.\build\flexscript.exe examples\gui\window.flex -o build\gui-window.exe
+.\build\gui-window.exe
+.\build\flexscript.exe examples\gui\opengl.flex -o build\gui-opengl.exe
+.\build\gui-opengl.exe
+```
+
+Keep `SDL2.dll` beside each executable that opens windows. Add `SDL2_ttf.dll`
+for text. The default `sdl2` backend uses the Windows video driver. Wayland,
+its presentation feedback and its native text shaping API are Linux-specific.
+
+The triangle example needs desktop OpenGL 3.3. On Windows,
+`gui_gl_open_headless` creates a hidden SDL window with a WGL context,
+so it also requires a working video driver. For a 3D application, use the
+[retained engine](render.md#building-a-3d-application) with `ENGINE_AUTO`.
+It tries OpenGL 4.5 and falls back to software. Offscreen software rendering
+works without either DLL. The RDNA kernel backend is unavailable on Windows.
+
+On Windows the normal event loop keeps running while the user holds the
+title bar, moves the window or drags a resize border. Keep using
+`gui_poll` or `gui_wait` and draw as usual. The library delivers periodic
+`GUI_EXPOSE` events during the drag. No redraw callback is needed.
+The SDL event pump uses a separate stack on the GUI thread, so drawing
+and OpenGL calls stay on the same thread. The application still controls
+its animation clock and pause state.
+
+To check input, canvas pixels, socket readiness, fonts, model loading and
+PNG capture in hidden windows, run `.\scripts\test-windows.ps1 -Graphics`.
+Use `-OpenGL` to require both the GL example's context version and the
+engine's OpenGL 4.5 backend.
+
+## Linux x86-64
+
+SDL2 (`libSDL2-2.0.so.0`) selects X11/Xwayland or Wayland automatically.
+Set `SDL_VIDEODRIVER=x11` or `SDL_VIDEODRIVER=wayland` to select explicitly.
+The native `FLEX_GUI_BACKEND=wayland` path uses Wayland/EGL/OpenGL and direct
+font libraries without loading SDL. Collie selects it automatically in Wayland
+sessions. X11/Xwayland and an OpenGL GPU have been exercised locally. The
+accelerated private-compositor baseline covers native Wayland. Complete real
+desktop acceptance remains outstanding. See the [acceptance report](sdl-migration-correctness-2026-10-27.md).
+
+Run the examples from the project root with a compiler that supports imports
+and FFI.
 
 ```sh
 build/flex examples/gui/window.flex -o build/gui-window
@@ -146,6 +182,8 @@ application descriptors with the display and bounded clipboard transfers in one
 kernel poll, retaining keyboard-repeat, cursor and transfer deadlines. SDL's
 compatibility implementation caps each wait at 16 ms. Callers must recheck their
 conditions after every return and watch writable pipes only while bytes remain.
+On Windows, pass Flexscript socket descriptors. Readiness uses Winsock
+`WSAPoll` and does not cover ordinary files or pipes.
 
 Native `gui_present` requests at most one outstanding application frame callback.
 Use `gui_frame_ready` to coalesce dirty updates before drawing. While it is false,
@@ -251,7 +289,7 @@ and dispatch storage are bounded and retained per window slot for reuse.
 can treat that specific failure as optional. Canvas operations reject GL windows
 and GL operations reject ordinary windows. A renderer may combine this window
 library with its own GL function dispatch and the existing `lib/graphics.flex`
-shader helpers; `gfx_open` itself creates a separate headless EGL context.
+shader helpers. On Linux, `gfx_open` creates a separate headless EGL context.
 
 The library owns device operations. Application scene protocols, geometry,
 materials, shaders and HUD behavior remain in the application.
@@ -273,7 +311,7 @@ platform root and records the resulting SHA256 values with OpenSSL 3. Use the
 matching renderer snapshot if the application imports both. Building this GUI
 requires compiler support for native callbacks.
 
-## Verification
+## Linux verification
 
 ```sh
 build/flex scripts/test-gui.flex -o build/test-gui
@@ -311,13 +349,18 @@ and [the native counter example](../examples/ui/desktop-counter.flex).
 
 The optional `libs/gui/draw.flex` module adds font/text layers, texture drawing,
 clipping, translucent fills and local image decoding through `libs/image`.
-The SDL compatibility path loads SDL2_ttf and Fontconfig lazily. The experimental
+The SDL compatibility path loads SDL2_ttf lazily. On Windows, pass a UTF-8
+font file path or a family name. GDI resolves installed families. Generic
+`sans-serif`, `serif` and `monospace` select Segoe UI, Times New Roman and
+Consolas respectively. Glyph fallback tries Segoe UI Symbol, Segoe UI Emoji
+and Microsoft YaHei. Coverage depends on the installed fonts.
+Linux uses Fontconfig for family names. The experimental
 `FLEX_GUI_BACKEND=wayland` path uses direct FreeType/HarfBuzz and EGL/OpenGL;
 its remaining restrictions are recorded in [migration progress](sdl-migration-progress.md).
 Fonts and textures have explicit close functions.
 Font handles are opaque on both backends. SDL handles now own scaling metadata
 as well as the underlying TTF font; do not pass them directly to SDL_ttf APIs.
-Bitmap fonts select the nearest available strike, while width/height/ascent and
+On Linux, bitmap fonts select the nearest available strike, while width/height/ascent and
 drawing respect the requested pixel size. Scalable SDL fonts keep their existing
 metrics; native font sizing is unchanged. See the
 [bitmap-size checks](sdl-migration-bitmap-2026-10-27.md).

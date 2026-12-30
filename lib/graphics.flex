@@ -1,7 +1,8 @@
-// Headless OpenGL 4.5 through EGL device displays, Linux x86-64 integer FFI.
+// Headless OpenGL 4.5 through EGL devices on Linux and hidden SDL on Windows.
 // GLSL stages use the graphics driver's shader compiler; this is separate from
 // the direct Flexscript -> SASS compute backend.
 import "ffi.flex";
+import "../libs/gui.flex";
 global gfx_egl=0;
 global gfx_gl=0;
 global gfx_display=0;
@@ -11,6 +12,11 @@ global gfx_error=0;
 fn gfx_u32(p,v) {let i=0;while i<4 {store8(p+i,v>>(i*8));i=i+1;}return 0;}
 fn gfx_get_u32(p) {return load8(p)|(load8(p+1)<<8)|(load8(p+2)<<16)|(load8(p+3)<<24);}
 fn gfx_symbol(name) {
+    if platform_windows() {
+        let proc=gui_gl_proc(gfx_display,name);
+        if !proc {gfx_error=gui_error;}
+        return proc;
+    }
     if !gfx_egl {gfx_egl=ffi_open("libEGL.so.1");}if !gfx_egl {gfx_error="EGL loader unavailable";return 0;}
     let p=ffi_symbol(gfx_egl,name);if p {return p;}
     let get=ffi_symbol(gfx_egl,"eglGetProcAddress");if get {p=ffi_call(get,name,0,0,0,0,0);if p {return p;}}
@@ -22,6 +28,12 @@ fn gfx_int(name,a,b,c,d,e,f) {let p=gfx_symbol(name);if !p {return 0;}return ffi
 fn gfx_open(ordinal,width,height) {
     if gfx_display {gfx_error="Graphics context already open; close it before reopening";return 0;}
     if ordinal<0 || width<1 || height<1 {gfx_error="Invalid device or surface dimensions";return 0;}
+    if platform_windows() {
+        if ordinal {gfx_error="Only the default Windows display is supported";return 0;}
+        gfx_display=gui_gl_open_headless(width,height,4,5);
+        if !gfx_display {gfx_error=gui_error;return 0;}
+        gfx_context=gfx_display;gfx_error=0;return gfx_context;
+    }
     let devices=alloc(32*8);let count=alloc(8);
     if !gfx_int("eglQueryDevicesEXT",32,devices,count,0,0,0) {gfx_error="Cannot enumerate EGL devices";return 0;}
     if ordinal>=(load64(count)&4294967295) {gfx_error="EGL device ordinal unavailable";return 0;}
@@ -80,7 +92,8 @@ fn gfx_draw(program,target,width,height,vertices) {
     gfx_call("glDeleteFramebuffers",1,value,0,0,0,0);if gfx_int("glGetError",0,0,0,0,0,0) {gfx_error="OpenGL drawing failed";return 0;}return 1;
 }
 fn gfx_close() {
-    if gfx_display {
+    if gfx_display && platform_windows() {gui_close(gfx_display);}
+    else if gfx_display {
         gfx_int("eglMakeCurrent",gfx_display,0,0,0,0,0);
         if gfx_context {gfx_int("eglDestroyContext",gfx_display,gfx_context,0,0,0,0);}
         if gfx_surface {gfx_int("eglDestroySurface",gfx_display,gfx_surface,0,0,0,0);}

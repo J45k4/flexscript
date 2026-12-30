@@ -8,11 +8,12 @@ and resumption. The client API below has a separate entry point.
 ## Client
 
 `import "tls";` connects to a server using TLS 1.2 or TLS 1.3. The
-[stream API](stream.flex) uses the [native Linux TCP and DNS layer](../ssh/net.md)
-on x86-64. The [incremental API](client.flex) lets a caller supply its own
+[stream API](stream.flex) uses the [native TCP and DNS layer](../ssh/net.md)
+on Linux and Windows x64. The [incremental API](client.flex) lets a caller supply its own
 transport. Both use the same Flexscript handshake, record and
-[certificate verification](verify.md) code. No OpenSSL, libc, FFI or
-external program is required at runtime.
+[certificate verification](verify.md) code. Linux builds require no shared
+libraries. Windows uses system calls through the [Win64 runtime](../../docs/windows.md).
+Neither requires OpenSSL.
 
 Use [`import "https";`](../https/README.md) for a complete HTTP request.
 The smaller [connection example](../../examples/tls-connect.flex) authenticates

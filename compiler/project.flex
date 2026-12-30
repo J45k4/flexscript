@@ -164,7 +164,9 @@ fn pj_host_libraries() {
         path=h_dir(file);
     }
     let n=h_len(path);
+    if win_host {win_slashes(path);}
     while n>1 && load8(path+n-1)==47 {n=n-1;}
+    if win_host && win_absolute(path) {return h_slice(path,n);}
     return h_absolute(h_slice(path,n));
 }
 fn project_print_sdk() {

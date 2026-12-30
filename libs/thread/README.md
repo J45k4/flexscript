@@ -1,13 +1,21 @@
-# Linux native threads
+# Native threads on Linux and Windows
 
 `import "thread";` provides shared-memory kernel threads, joining, sequentially
-consistent atomics, and a process-local mutex. The implementation is Flexscript;
-the compiler emits a small x86-64 clone/startup sequence and atomic instructions.
-It needs neither pthreads nor libc. This is a runtime library, not a proof feature.
-The sequential proof checker does not certify these operations.
+consistent atomics, and a process-local mutex. The compiler emits x86-64 atomic
+instructions. Linux uses a direct clone sequence. The Windows runtime calls
+Win32 through the compiler's native FFI. The sequential proof checker does
+not certify these operations.
 
-Initial support is **native Linux x86-64**, with hardware lowerings enabled.
-Compile an executable explicitly:
+Compile with hardware lowerings enabled. On [Windows x64](../../docs/windows.md)
+use PowerShell.
+
+```powershell
+.\build\flexscript.exe examples\thread\counter.flex -o build\counter.exe
+.\build\counter.exe
+$LASTEXITCODE
+```
+
+On Linux x86-64 use the native compiler.
 
 ```sh
 flexscript examples/thread/counter.flex -o counter
@@ -18,11 +26,10 @@ flexscript examples/thread/counter.flex -o counter
 mutex around a shared global. [`parallel-fill.flex`](../../examples/thread/parallel-fill.flex)
 uses disjoint memory regions and joining, with no mutex.
 
-Both native pipelines (`ir` and `direct`) are supported. VM execution, portable
+The native pipelines (`ir`, `legacy-ir` and `direct`) are supported. VM execution, portable
 targets, and `--lowering-mode reference` do not implement this runtime.
-`thread_supported()` returns 1 for supported native compilation and 0 otherwise;
-it describes the compiled implementation, not whether the OS will permit a
-particular allocation or clone. Creation still reports kernel errors.
+`thread_supported()` returns 1 for supported native compilation and 0 otherwise.
+The OS can still refuse a particular allocation or thread creation.
 Native callbacks are rejected in VM/portable programs. Without a callback,
 unsupported thread/mutex APIs return `-38` (`ENOSYS`); directly invoking an atomic
 operation on an unsupported target traps instead of silently using ordinary
@@ -33,7 +40,7 @@ loads/stores.
 ```flex
 import "thread";
 
-// native_callback uses the existing six-word System V callback convention.
+// native_callback uses the host's six-word integer calling convention.
 // The library passes the argument first and zero for the remaining five words.
 fn worker(argument, b, c, d, e, f) {
     store64(argument, 42);
@@ -62,9 +69,10 @@ fn main() {
 | `thread_join(handle, result_out)` | Wait for actual kernel thread exit, write its full 64-bit return value if `result_out != 0`, release its stack, and return 0. Errors are negative errno. |
 | `thread_destroy(handle)` | Release a successfully joined handle. Return `-16` (`EBUSY`) before a successful join. Discard the handle after success. |
 
-Each stack has a 4096-byte inaccessible guard on both ends. Creation failures
-release both the stack and handle. A successful start can return after the worker
-has already finished; completion tracking accounts for that race.
+On Linux each stack has a 4096-byte inaccessible guard on both ends.
+On Windows the OS reserves, grows, guards and releases the stack. Creation
+failures release both the stack and handle. A successful start can return
+after the worker has already finished.
 
 One task can join a handle at a time. Another simultaneous join returns `-16`;
 joining again after a successful join returns `-22` (`EINVAL`). Self-join returns
@@ -104,12 +112,30 @@ handles, destruction requires external assurance that no task uses or waits for
 the object. Mutexes are nonrecursive, process-local and nonrobust; there is no
 fairness or priority-inheritance guarantee. Owner death does not release a mutex.
 
-Contended locks sleep using FUTEX_WAIT_PRIVATE and unlock wakes a waiter with
-FUTEX_WAKE_PRIVATE. Waiters retry after spurious wakeups, interruption, or a
-changed expected value. A wake failure from unlock is reported after the state
-has been unlocked; it does not mean the caller still owns the mutex.
+On Linux, contended locks sleep using FUTEX_WAIT_PRIVATE and unlock wakes
+a waiter with FUTEX_WAKE_PRIVATE. On Windows they use
+[WaitOnAddress](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress)
+and WakeByAddressSingle. Waiters retry after spurious wakeups, interruption,
+or a changed expected value. A wake failure from unlock is reported after
+the state has been unlocked.
 
-## Kernel and runtime boundaries
+## Windows runtime
+
+[The Windows adapter](../../platform/windows/threads.flex) uses
+[CreateThread](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createthread)
+with STACK_SIZE_PARAM_IS_A_RESERVATION. It requests one extra page for
+the guard. Windows rounds up to its allocation granularity. The worker stores
+its full 64-bit result in the handle before returning. A successful join
+waits on the kernel handle using WaitForSingleObject and closes it. Calling
+`thread_destroy` then frees the Flexscript record. Mutex contention requires
+Windows 8 or later.
+
+The adapter implements in-process 32-bit futex wait and wake for SDK
+synchronization. Relative timeouts round up to milliseconds. Waking multiple
+waiters uses WakeByAddressAll and returns zero on success because Windows
+supplies no count. The caller must recheck the watched value.
+
+## Linux runtime
 
 The startup lowering calls the raw x86-64 `clone` syscall with shared address
 space, file descriptors, filesystem context, signal handlers, thread group and
@@ -120,7 +146,7 @@ to its new stack, invokes the callback, records its result, and calls raw `exit`
 It never returns through the parent's stack frame. The original clone interface
 is sufficient here and avoids requiring clone3 support.
 
-**These are freestanding Flexscript workers, not POSIX/glibc threads.** This
+**Linux workers are freestanding Flexscript threads.** This
 runtime does not initialize an independent libc TLS area, register pthread state,
 run pthread cleanup/destructor handlers, or provide a thread-local variable API.
 Workers must use thread-safe Flexscript code and raw syscalls, not glibc/foreign
@@ -139,6 +165,22 @@ future verification are not introduced by this library. Verification of sources
 with these lowering declarations remains explicitly unproved.
 
 ## Validation
+
+Run the [Windows fixture](../../tests/thread/windows.flex) from the checkout root.
+
+```powershell
+.\build\flexscript.exe tests\thread\windows.flex -o build\thread-test.exe
+.\build\thread-test.exe
+$LASTEXITCODE
+```
+
+Exit code zero indicates success. The fixture exercises nested creation,
+64-bit results, self-join, competing joins, mutex errors, concurrent file
+metadata and read operations, and handle counts after repeated creation
+and destruction.
+The counter and parallel-fill examples use the same API on both platforms.
+
+Run the Linux suite with the compiler built from this checkout.
 
 ```sh
 python3 scripts/test-thread.py --compiler build/stage2

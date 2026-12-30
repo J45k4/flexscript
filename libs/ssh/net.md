@@ -1,8 +1,10 @@
 # Native TCP and name lookup
 
 Import `"ssh/net.flex"` for the TCP layer alone. [The implementation](net.flex)
-uses Linux system calls and the shared [byte helpers](../crypto/common.flex).
-Compile directly on Linux x86-64. For Linux ARM64 use the
+uses the native socket runtime and the shared [byte helpers](../crypto/common.flex).
+Compile directly on Linux x86-64 or [Windows x64](../../docs/windows.md).
+On Windows the TCP layer uses Winsock and the system resolver.
+For Linux ARM64 use the
 [SSH cross-builder](arm64.md) so the networking, crypto and application
 modules all use the target ABI. The executable needs no libc, dynamic loader
 or external resolver process.
@@ -13,7 +15,7 @@ The [address and DNS codecs](dns.flex) perform no I/O.
 | Call | Result |
 | --- | --- |
 | `ssh_tcp_connect(host,port,timeout_ms)` | Connected socket or −1. Supply a NUL-terminated host and an integer port from 1 through 65535. |
-| `ssh_tcp_listen(port,backlog)` | IPv4 listener bound to `127.0.0.1` or −1. Port 0 asks Linux for a free port. Use a positive backlog that fits a signed 32-bit integer. |
+| `ssh_tcp_listen(port,backlog)` | IPv4 listener bound to `127.0.0.1` or −1. Port 0 asks the OS for a free port. Use a positive backlog that fits a signed 32-bit integer. |
 | `ssh_tcp_accept(listener,timeout_ms)` | Accepted socket or −1. The listener must already be nonblocking and remains open. |
 | `ssh_tcp_port(fd)` | Local IPv4 or IPv6 port from `getsockname`, or −1. |
 
@@ -56,13 +58,18 @@ deadline. Concurrent users must coordinate access and descriptor lifetime.
 2. Accept ASCII hostname labels of 1–63 letters, digits or interior hyphens.
    The name may contain at most 253 bytes plus one optional trailing dot.
    Resolve `localhost` and its subdomains directly to IPv4 and IPv6 loopback.
-3. Match aliases in `/etc/hosts` case-insensitively. A match takes precedence
+3. On Windows, use the system resolver for other names and try up to
+   16 returned IPv4 or IPv6 addresses. A timeout releases the caller
+   immediately. The resolver worker can finish in the background.
+4. On Linux, match aliases in `/etc/hosts` case-insensitively. A match takes precedence
    over DNS, including when every matching address refuses the connection.
-4. Read up to three distinct numeric nameservers from `/etc/resolv.conf`.
+5. On Linux, read up to three distinct numeric nameservers from `/etc/resolv.conf`.
    Try A first, then AAAA if needed. Reserve half the remaining time for
    the initial family and share each family's budget across alternatives.
    Each DNS server attempt has a 1500 ms ceiling, including any TCP retry.
 
+The following details apply to the Linux resolver and to explicitly supplied
+configuration files on either platform.
 Configuration files are limited to 64 KiB each. An oversized file or a
 read error fails the lookup. A missing hosts file counts as empty. There
 is no search list expansion, NSS, mDNS, IDNA conversion or DNS cache.

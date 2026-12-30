@@ -24,8 +24,8 @@ fn baremetal_builtin(kind) {
     else {fail("invalid bare-metal builtin");}
     return 0;
 }
-// A six-word System V AMD64 callback into a Flexscript function. The callback
-// pushes C argument registers in source order for Flexscript's stack ABI.
+// A six-word callback into a Flexscript function. Push the C arguments in
+// source order for Flexscript's stack ABI.
 fn baremetal_callback() {
     if vm_mode && !native_ir_target && !tx_recording && !(arm64_target && nm_checked) {
         fail("native_callback requires native x86-64 code or checked Linux ARM64");
@@ -46,11 +46,17 @@ fn native_callback_address(name,size) {
     if call_count>=source_call_capacity {fail("too many calls");}
     if nm_checked {return nm_callback(name,size);}
     let skip=jump(233);let address=output_size;
-    nx_prologue();bm_hex("57 56 52 51 41 50 41 51 E8");
+    nx_prologue();
+    if win_target {
+        // RDI and RSI are nonvolatile on Win64. The final two arguments
+        // follow the caller's 32-byte home space at rbp+48 and rbp+56.
+        bm_hex("57 56 51 52 41 50 41 51 FF 75 30 FF 75 38 E8");
+    }else {bm_hex("57 56 52 51 41 50 41 51 E8");}
     let site=calls+call_count*32;store64(site,name);store64(site+8,size);
     store64(site+16,output_size);store64(site+24,6);call_count=call_count+1;emit32(0);
     // This trampoline has its own frame, independent of the enclosing
     // function's register allocation and saved-register epilogue.
+    if win_target {bm_hex("48 83 C4 30 5E 5F");}
     nx_return();patch_jump(skip);bm_hex("48 8D 05");emit32(address-output_size-4);return 0;
 }
 fn baremetal_initialize() {

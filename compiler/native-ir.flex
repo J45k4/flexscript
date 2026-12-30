@@ -38,6 +38,10 @@ fn ni_arity(op,arg) {
 fn ni_reachable() {
     let main=find(functions,function_count,"main",4);let queue=alloc(function_count*8);if queue<0 {fail("cannot allocate native IR call graph");}
     let used=1;let read=0;store64(queue,main);store64(ni_live+main*8,1);
+    if win_target {
+        let init=win_argv_index();store64(queue+8,init);
+        store64(ni_live+init*8,1);used=2;
+    }
     if native_keep_unused {let i=0;while i<function_count {store64(ni_live+i*8,1);i=i+1;}return 0;}
     while read<used {
         let index=load64(queue+read*8);read=read+1;let pc=load64(ni_entries+index*8);let end=ni_size;
@@ -80,6 +84,7 @@ fn ni_call(name,n,arity) {
 }
 fn ni_builtin(kind) {
     if kind<=6 {return native_builtin(kind);}
+    if win_target {return win_foreign_call(kind);}
     let name="ffi_open";let count=1;
     if kind==8 {name="ffi_symbol";count=2;}else if kind==9 {name="ffi_call";count=7;}
     else if kind==10 {name="ffi_call_i32";count=7;}else if kind==11 {name="ffi_call_u32";count=7;}

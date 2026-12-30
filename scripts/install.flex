@@ -19,6 +19,8 @@ fn main(argc,argv) {
     h_mkdir(h_dir(destination));h_mkdir(share);
     install_copy("libs",h_join(share,"libs"));install_copy("lib",h_join(share,"lib"));
     install_copy("platform/wasm",h_join(share,"platform/wasm"));
+    install_copy("platform/windows",h_join(share,"platform/windows"));
+    install_copy("platform/macos",h_join(share,"platform/macos"));
     // The FlexDB schema and query extensions import this standalone hook.
     h_mkdir(h_join(share,"compiler"));
     install_copy("compiler/transform-sdk.flex",h_join(share,"compiler/transform-sdk.flex"));

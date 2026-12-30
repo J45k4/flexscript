@@ -1,5 +1,6 @@
 import "net.flex";
 global tls_library=0;
+global tls_crypto_library=0;
 global tls_method=0;
 global tls_ctx_new=0;
 global tls_ctx_free=0;
@@ -18,7 +19,15 @@ global tls_get_error=0;
 global tls_verify_result=0;
 fn tls_init() {
     if tls_library {return 1;}
-    let lib=ffi_open("libssl.so.3");if !lib {net_message="OpenSSL 3 (libssl.so.3) is required for HTTPS.";return 0;}
+    let lib=0;
+    if platform_windows() {
+        tls_crypto_library=ffi_open("libcrypto-3-x64.dll");
+        lib=ffi_open("libssl-3-x64.dll");
+        if !lib || !tls_crypto_library {net_message="HTTPS requires OpenSSL 3 x64 (libssl and libcrypto DLLs).";return 0;}
+    }else {
+        lib=ffi_open("libssl.so.3");if !lib {net_message="OpenSSL 3 (libssl.so.3) is required for HTTPS.";return 0;}
+        tls_crypto_library=lib;
+    }
     tls_method=ffi_symbol(lib,"TLS_client_method");tls_ctx_new=ffi_symbol(lib,"SSL_CTX_new");
     tls_ctx_free=ffi_symbol(lib,"SSL_CTX_free");tls_ctx_verify=ffi_symbol(lib,"SSL_CTX_set_verify");
     tls_ctx_paths=ffi_symbol(lib,"SSL_CTX_set_default_verify_paths");tls_ctx_ctrl=ffi_symbol(lib,"SSL_CTX_ctrl");
@@ -33,6 +42,24 @@ fn tls_init() {
         net_message="OpenSSL 3 is missing a required TLS symbol.";return 0;
     }
     tls_library=lib;return 1;
+}
+// SSL_set_fd takes an int. Reject a SOCKET that would be truncated by OpenSSL.
+fn tls_attach(ssl,fd) {
+    if net_windows {fd=syscall(72,fd,0x46534f43,0,0,0,0);}
+    return fd>=0 && fd<=0x7fffffff && ffi_call_i32(tls_fd,ssl,fd,0,0,0,0)==1;
+}
+// Use an IP SAN for address literals, a DNS identity and SNI for names.
+fn tls_identity(ssl,host,scratch) {
+    let ipv6=10;if net_windows {ipv6=23;}
+    let inet=ffi_symbol(net_libc,"inet_pton");if !inet {return 0;}
+    if ffi_call_i32(inet,2,host,scratch,0,0,0)==1 || ffi_call_i32(inet,ipv6,host,scratch,0,0,0)==1 {
+        let param=ffi_symbol(tls_library,"SSL_get0_param");
+        let ip=ffi_symbol(tls_crypto_library,"X509_VERIFY_PARAM_set1_ip_asc");
+        if !param || !ip {return 0;}
+        let params=ffi_call(param,ssl,0,0,0,0,0);
+        return params && ffi_call_i32(ip,params,host,0,0,0,0)==1;
+    }
+    return ffi_call_i32(tls_host,ssl,host,0,0,0,0)==1 && ffi_call(tls_ctrl,ssl,55,0,host,0,0)==1;
 }
 // Session records: SSL pointer, SSL_CTX pointer, socket, absolute deadline.
 fn tls_retry(session,result) {
@@ -65,7 +92,7 @@ fn tls_connect(host,service,timeout) {
     if !ssl || ffi_call_i32(tls_host,ssl,host,0,0,0,0)!=1
         || ffi_call(tls_ctrl,ssl,55,0,host,0,0)!=1 {tls_close(session);return 0;}
     let fd=tcp_connect(host,service,timeout);store64(session+16,fd);
-    if fd<0 || ffi_call_i32(tls_fd,ssl,fd,0,0,0,0)!=1 {tls_close(session);return 0;}
+    if fd<0 || !tls_attach(ssl,fd) {tls_close(session);return 0;}
     let connected=0;
     while !connected {
         let result=ffi_call_i32(tls_handshake,ssl,0,0,0,0,0);

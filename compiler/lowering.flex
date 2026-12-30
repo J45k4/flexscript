@@ -5,6 +5,7 @@ global lowering_entries=0;
 global lowering_count=0;
 global lowering_reference=0;
 fn lowering_operation(p,n) {
+    if equal(p,n,"windows.ffi.words",17) {return 139;}
     let thread_op=nt_operation(p,n);if thread_op {return thread_op;}
     if equal(p,n,"machine.call1",13) {return 127;}
     if equal(p,n,"f32x2.add",9){return 112;}if equal(p,n,"f32x2.sub",9){return 113;}if equal(p,n,"f32x2.mul",9){return 114;}
@@ -32,7 +33,7 @@ fn lowering_operation(p,n) {
     if equal(p,n,"lowering.active",15) {return 102;}
     fail("unknown lowering operation");return 0;
 }
-fn lowering_arity(op) {if op==126 {return 1;}if op>=128 && op<=137 {return nt_arity(op);}if op==125 || op==127 {return 2;}if op>=120 && op<=124 {if op==122 || op==123 {return 1;}return 3;}if op==110 {return 6;}if op==102 {return 0;}if op==34 || op==44 {return 1;}return 2;}
+fn lowering_arity(op) {if op==139 {return 0;}if op==126 {return 1;}if op>=128 && op<=138 {return nt_arity(op);}if op==125 || op==127 {return 2;}if op>=120 && op<=124 {if op==122 || op==123 {return 1;}return 3;}if op==110 {return 6;}if op==102 {return 0;}if op==34 || op==44 {return 1;}return 2;}
 fn lowering_declaration() {
     next();if token!=256 {fail("expected lowering function name");}
     let name=source+token_start;let size=token_size;
@@ -69,15 +70,23 @@ fn lowering_lookup(name,size,gpu) {
     if !gpu && (vm_mode || baremetal_target || lowering_reference) {return 0;}
     let i=0;while i<lowering_count {let r=lowering_entries+i*32;let target=load64(r+24);
         if (target==0 || (gpu && target==2) || (!gpu && target==1) || (!gpu && target==3 && cpu_cxx_target)) && equal(name,size,load64(r),load64(r+8)) {
-            let op=load64(r+16);if gpu && op>=100 {return 0;}if cpu_cxx_target && op>=128 && op<=137 {return 0;}if !cpu_cxx_target && op>=112 && op<=114 {return 0;}return op;
+            let op=load64(r+16);
+            if win_target && (op==128 || op==129) {return 0;} // Linux clone
+            if (op==138 || op==139) && !win_target {return 0;}
+            if gpu && op>=100 {return 0;}if cpu_cxx_target && op>=128 && op<=137 {return 0;}if !cpu_cxx_target && op>=112 && op<=114 {return 0;}return op;
         }i=i+1;
     }return 0;
 }
 // Arguments are already evaluated once, left to right, on the word stack.
 // SSE2 is baseline x86-64. No fast math, fusion, FTZ or DAZ.
 fn lowering_native(op) {
-    if op>=128 && op<=137 {return nt_emit(op);}
+    if op==139 {bm_hex("48 8D 05");emit32(nx_disp(output_size,win_words_address));return 0;}
+    if op>=128 && op<=138 {return nt_emit(op);}
     if op==127 {
+        if win_target {
+            // Pop the argument into RCX and provide 32 bytes of home space.
+            bm_hex("59 58 55 48 89 E5 48 83 E4 F0 48 83 EC 20 FF D0 C9");return 0;
+        }
         // Caller spills volatile locals before entering this operation. The
         // machine function follows System V, including preserving RBP.
         lowering_bytes("5f58554889e54883e4f0ffd04889ec5d");return 0;

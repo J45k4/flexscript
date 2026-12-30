@@ -6,6 +6,8 @@ fn lp_bundle(dist,version) {
     h_add(args,"-czf");h_add(args,h_join(dist,name));
     h_add(args,"VERSION");h_add(args,"compiler/transform-sdk.flex");h_add(args,"libs");h_add(args,"lib");h_add(args,"examples/monolith");h_add(args,"docs/monolith.md");
     h_add(args,"platform/wasm");
+    h_add(args,"platform/windows");
+    h_add(args,"platform/macos");
     h_add(args,"tools/flextest.flex");h_add(args,"docs/projects.md");
     h_add(args,"examples/ui/counter.flex");h_add(args,"examples/ui/counter-view.flex");h_add(args,"examples/ui/desktop-counter.flex");h_add(args,"docs/ui.md");
     h_add(args,"examples/online");h_add(args,"scripts/play-online.flex");

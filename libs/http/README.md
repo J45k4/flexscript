@@ -7,7 +7,8 @@ over the [native TLS client](../tls/README.md).
 For incoming requests, import `"http/server.flex"`. The [loopback server guide](../../docs/web-services.md#http-and-monolith) covers framing, receive limits and the connection lifecycle.
 
 `import "http";` (or `import "libs/http.flex";` from the repository root) provides
-a native Linux x86-64 HTTP/1.1 client. Request generation, response parsing,
+a native HTTP/1.1 client for Linux and [Windows x64](../../docs/windows.md#networking).
+Request generation, response parsing,
 redirects, streaming, deadlines, cancellation and connection ownership are
 Flexscript. There is no curl executable, libcurl, Python host or C HTTP shim.
 The existing `lib/net.flex` system resolver and `lib/tls.flex` OpenSSL 3 bindings
@@ -81,9 +82,8 @@ bytes. An adapter can use this to avoid replaying a request after a failed write
 0 while pending, 1 on completion, or -1 on failure. Call it for **each** active
 request from the application's event loop. It never waits for a socket or DNS
 reply. `http_client_wait(request)` is the synchronous convenience wrapper; it
-sleeps between scheduling quanta. This API is intended for a single-threaded
-native process, such as Collie's separate controller; it is not a threaded
-resolver or a foreign-thread callback API.
+sleeps between scheduling quanta. Drive each client from a single application
+thread. Internal DNS workers never call application code.
 
 - `http_client_data(request)`, `http_client_size(request)`: contiguous decoded
   body bytes available now, including partial SSE events. No chunk framing is
@@ -117,13 +117,18 @@ Headers/trailers total at most 64 KiB, individual lines 8 KiB, final response
 headers 128 fields, and interim responses 8. URLs are at most 16 KiB, upload and
 response bodies at most 64 MiB each, and per-request metadata at most 1 MiB.
 
-DNS runs in an owned resolver helper, using the system's getaddrinfo. Only socket
+On Linux, DNS runs in an owned resolver helper using libc getaddrinfo. Only socket
 addresses leave that helper. It closes inherited application descriptors, exits
 when its parent dies, and is killed/reaped on cancellation, timeout or cleanup.
 Callers must not independently reap that helper. Linux with close_range support
-is required. Other I/O runs in the native caller; there are no helper executables
-or interpreter processes. TLS uses OpenSSL 3/libcrypto; plain HTTP requires libc
-for the resolver. Broken TLS writes do not change the process's SIGPIPE handler.
+is required. Broken TLS writes do not change the process's SIGPIPE handler.
+
+On Windows, Winsock handles plain HTTP and DNS. Up to 64 concurrent resolver
+workers can each return 16 addresses. Cancelling a request releases the caller
+immediately. A pending worker releases its own storage when getaddrinfo returns.
+HTTPS requires OpenSSL 3 x64 (`libssl-3-x64.dll` and `libcrypto-3-x64.dll`).
+Use the CA bundle option or `SSL_CERT_FILE` for installations without a
+configured OpenSSL trust source.
 
 `FLEX_COMPILER=build/flex python3 scripts/test-http-client.py` tests against
 private local HTTP/TLS peers, including fragmented framing, binary POST, streams,

@@ -23,6 +23,26 @@ The normal ELF pipeline is quicker to build. Use this ahead-of-time target when 
 - Atomic operations use naturally aligned addresses and sequential consistency. A [native thread](../libs/thread/README.md) runs on its supplied stack with the same restrictions as the ELF target. A raw clone worker has no separate libc thread-local storage. Use pthreads for workers that need the C library.
 - This is native code for trusted programs. It has process privileges, raw pointers and FFI. Compile and run untrusted source only in an appropriately restricted environment.
 
+## Generating a macOS application
+
+The experimental `macos-cxx` target reuses the whole-program C++17 emitter.
+Run the first command on a Linux or Windows build host. On the Mac, keep
+the [Darwin adapter](../platform/macos/runtime.hpp) under `platform/macos`
+relative to the project root and use Apple Clang.
+
+```sh
+build/stage2 --target macos-cxx examples/hello.flex -o build/hello.cpp
+clang++ -std=c++17 -iquote . -O2 -fno-fast-math -ffp-contract=off build/hello.cpp -o build/hello
+build/hello
+```
+
+The adapter covers the file, memory, clock, integer FFI and socket operations
+used by [Laituri 09](../examples/quay/README.md#build-from-source).
+It targets Apple silicon and Intel Macs. Unsupported calls return `-ENOSYS`.
+Linux clone threads, the Linux JIT and a native macOS compiler bootstrap
+are outside this subset. Use `-iquote` so the checkout's `VERSION` file
+cannot hide the standard library's `<version>` on a case-insensitive volume.
+
 ## Tests
 
 ```sh

@@ -1,8 +1,9 @@
-// Whole Linux x86-64 programs use the resolved native word IR. Keep
+// Whole Linux and macOS programs use the resolved native word IR. Keep
 // cpu-cxx's restricted kernel ABI and its pure-function checks separate.
 // Clang chooses the inlining boundary, including for recursive functions.
 // Store observable words directly so floating-point tags never escape.
-global linux_cxx_target=0;
+// 1 = Linux x86-64, 2 = macOS via the Darwin adapter.
+global host_cxx_target=0;
 fn lc_function_name(f) {
     // Identifiers in Flexscript source cannot contain line breaks.
     p_text("// ");let i=0;
@@ -70,21 +71,38 @@ fn lc_finish() {
     i=0;while i<function_count {if load64(ni_live+i*8) {cc_signature(i);p_text(";\n");}i=i+1;}
     i=0;while i<function_count {if load64(ni_live+i*8) {cc_function(i);}i=i+1;}
     let main=find(functions,function_count,"main",4);
-    p_text("int main(int argc,char **argv){_mm_setcsr(0x1f80);return (int)flex_fn");p_num(main);p_text("(");
+    p_text("int main(int argc,char **argv){");
+    if host_cxx_target==1 {p_text("_mm_setcsr(0x1f80);");}
+    p_text("return (int)flex_fn");p_num(main);p_text("(");
     if load64(functions+main*32+24) {p_text("argc,(U)argv");}
     p_text(");}\n");return 0;
 }
 
 fn lc_builtins() {
-    p_text("#ifndef __linux__\n");
-    p_text("#error linux-cxx requires Linux\n");
-    p_text("#endif\n");
+    if host_cxx_target==1 {
+        p_text("#ifndef __linux__\n");
+        p_text("#error linux-cxx requires Linux\n");
+        p_text("#endif\n");
+    }
     p_text("#ifdef __FAST_MATH__\n");
-    p_text("#error linux-cxx requires strict floating-point operations\n");
+    p_text("#error Flexscript requires strict floating-point operations\n");
     p_text("#endif\n");
     p_text("#include <dlfcn.h>\n");
     p_text("using U = uint64_t;\n");
     p_text("\n");
+    if host_cxx_target==2 {p_text("#include \"platform/macos/runtime.hpp\"\n");}
+    else {lc_linux_abi();}
+    p_text("static inline U fs_i32(U f,U a,U b,U c,U d,U e,U g){\n");
+    p_text("  return U(int64_t(int32_t(fs_call(f,a,b,c,d,e,g))));\n");
+    p_text("}\n");
+    p_text("static inline U fs_u32(U f,U a,U b,U c,U d,U e,U g){\n");
+    p_text("  return uint32_t(fs_call(f,a,b,c,d,e,g));\n");
+    p_text("}\n");
+    p_text("static inline U cc_op126(U p){__builtin_prefetch((const void*)p);return 0;}\n");
+    p_text("static inline U cc_op127(U f,U a){return fs_call(f,a,0,0,0,0,0);}\n");
+    return lc_atomics();
+}
+fn lc_linux_abi() {
     p_text("// Use the Linux syscall ABI directly. Flexscript observes negative errno,\n");
     p_text("// including for failed allocation, and can call the kernel without libc TLS.\n");
     p_text("static inline U fs_syscall(U nr,U a,U b,U c,U d,U e,U f){\n");
@@ -114,14 +132,6 @@ fn lc_builtins() {
     p_text("    \"mov %rdi,%r10\\nmov %rsi,%rdi\\nmov %rdx,%rsi\\nmov %rcx,%rdx\\n\"\n");
     p_text("    \"mov %r8,%rcx\\nmov %r9,%r8\\nmov 8(%rsp),%r9\\nxor %eax,%eax\\njmp *%r10\\n\"\n");
     p_text("    \".size fs_call,.-fs_call\\n\");\n");
-    p_text("static inline U fs_i32(U f,U a,U b,U c,U d,U e,U g){\n");
-    p_text("  return U(int64_t(int32_t(fs_call(f,a,b,c,d,e,g))));\n");
-    p_text("}\n");
-    p_text("static inline U fs_u32(U f,U a,U b,U c,U d,U e,U g){\n");
-    p_text("  return uint32_t(fs_call(f,a,b,c,d,e,g));\n");
-    p_text("}\n");
-    p_text("static inline U cc_op126(U p){__builtin_prefetch((const void*)p);return 0;}\n");
-    p_text("static inline U cc_op127(U f,U a){return fs_call(f,a,0,0,0,0,0);}\n");
     p_text("static inline U cc_op128(){return 1;}\n");
     p_text("\n");
     p_text("// Match nt_clone. A child runs on the provided stack and exits via SYS_exit.\n");
@@ -136,6 +146,9 @@ fn lc_builtins() {
     p_text("    \"xor %r8d,%r8d\\nxor %r9d,%r9d\\ncall *(%rax)\\nmov (%rsp),%rcx\\n\"\n");
     p_text("    \"mov %rax,24(%rcx)\\nmov $60,%eax\\nxor %edi,%edi\\nsyscall\\nud2\\n1: ret\\n\"\n");
     p_text("    \".size cc_op129,.-cc_op129\\n\");\n");
+    return 0;
+}
+fn lc_atomics() {
     p_text("static inline U cc_op130(U p){return __atomic_load_n((uint32_t*)p,__ATOMIC_SEQ_CST);}\n");
     p_text("static inline U cc_op131(U p){return __atomic_load_n((U*)p,__ATOMIC_SEQ_CST);}\n");
     p_text("static inline U cc_op132(U p,U x){return __atomic_exchange_n((uint32_t*)p,uint32_t(x),__ATOMIC_SEQ_CST);}\n");
