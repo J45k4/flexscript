@@ -1,0 +1,39 @@
+plugin render.engine_depth v1 {}
+shader fragment {
+    struct Frame {
+        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
+        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
+        pan: vec4f, forward: vec4f
+    }
+    uniform frame: Frame binding(0)
+    texture base binding(1)
+    input world: vec3f location(0)
+    input axis: vec3f location(1)
+    input uv: vec2f location(2)
+    input colour: vec4f location(3)
+    input material: vec4f location(4)
+    input shadow: vec3f location(5)
+    output pixel: vec4f location(0)
+
+    fn wrapCoord(u: f32, mode: f32) -> f32 {
+        if mode > 1.5 { return 1.0 - abs(fract(u * 0.5) * 2.0 - 1.0) }
+        if mode > 0.5 { return fract(u) }
+        return clamp(u, 0.0, 1.0)
+    }
+    // Both depth passes need the exact same alpha test as the colour pass.
+    // The ordinary prepass masks its colour writes. Shadows store the
+    // orthographic depth as two channels on all three graphics APIs.
+    fn main() -> void {
+        if colour.w < 0.0 {
+            let wrap = floor(floor(material.y * 0.5 + 0.125) * 0.125)
+            let st = vec2f(wrapCoord(uv.x, mod(wrap, 4.0)), wrapCoord(uv.y, floor(wrap * 0.25)))
+            if sample_level(base, st, 0.0).w + colour.w < -0.00001 { discard }
+        }
+        if frame.settings.x == 0.0 {
+            let z = clamp(shadow.z, 0.0, 1.0) * 255.0
+            pixel = vec4f(floor(z) / 255.0, fract(z), 0.0, 1.0)
+            return
+        }
+        pixel = vec4f(0.0)
+    }
+}

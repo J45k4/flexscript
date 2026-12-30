@@ -73,6 +73,9 @@ low-level adapters in `lib/` remain available and can be imported directly.
 - [`game`](../docs/game.md) provides fixed-step gameplay, character sweeps,
   [humanoid ragdolls](../docs/game.md#humanoid-ragdolls) for Flexscript and
   SetaScript, input, audio, multiplayer helpers and scene batches.
+- [`engine`](engine/README.md) is the default for 3D applications. It retains
+  the scene and manages visibility, hardware instancing, physically based
+  lighting and device fallback on native and browser targets.
 - [`render`](render/README.md): native meshes, cameras, custom shader materials,
   depth passes, textures and shared SetaScript water/atmosphere shaders.
 - [`monolith`](monolith/README.md): native web apps with keyed HTML/SSE updates,

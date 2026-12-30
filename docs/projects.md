@@ -60,6 +60,13 @@ a temporary SDK path. The command must create the latter with an executable
 `platform/wasm/` as needed. The setup command owns revision selection and
 caching. Use a runner with `--default-root` and `--plan-file` support.
 
+For 3D projects, use [`import "engine";`](render.md#building-a-3d-application)
+with `ENGINE_AUTO` by default. Keep one scene description across targets.
+The WebAssembly overlay selects the portable engine entry point. Ship the
+[canvas adapter](../libs/engine/web.js) and its sibling modules alongside
+the application. [Meridian](../libs/engine/README.md#run-meridian) shows
+the native and browser entry points.
+
 ## Targets
 
 The default target is `native`. Select a named target with `--target NAME`

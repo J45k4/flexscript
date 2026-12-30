@@ -11,6 +11,7 @@ import "regions.flex";
 // Downloaded overflow counters and diagnostics begin at 320. A lazy
 // three-plane refraction buffer and peel module occupy bytes 512..535.
 // A separate optional device-only display surface occupies 536..551.
+// An optional device storage limit at 552 excludes host and caller memory.
 fn raster_destroy(c) {
     if !c {return 0;}
     let i=0;
@@ -19,16 +20,48 @@ fn raster_destroy(c) {
     hsa_free(load64(c+232));i=160;
     while i<=224 {hsa_unload_module(load64(c+i));i=i+8;}
     hsa_free(load64(c+512));hsa_unload_module(load64(c+528));
-    hsa_free(load64(c+536));return syscall(11,c,552,0,0,0,0);
+    hsa_free(load64(c+536));return syscall(11,c,560,0,0,0,0);
 }
+fn raster__capacity(bytes) {return (bytes+(bytes>>2)+4095)& -4096;}
 fn raster_reserve(slot,bytes,host) {
     if bytes<=load64(slot+8) {return 1;}
-    let size=(bytes+(bytes>>2)+4095)& -4096;
+    let size=raster__capacity(bytes);
     let mem=0;
     if host {mem=hsa_alloc_host(size);}
     else {mem=hsa_alloc_gpu(size);}
     if !mem {return 0;}
     hsa_free(load64(slot));store64(slot,mem);store64(slot+8,size);return 1;
+}
+fn raster_device_bytes(c) {
+    if !c {return 0;}
+    let total=0;
+    if load64(c+128) {total=(raster_template_bytes()+4095)& -4096;}
+    if load64(c+136) {total=total+65536;}
+    let i=24;
+    while i<=88 {total=total+load64(c+i);i=i+16;}
+    return total+load64(c+152)+load64(c+240)+load64(c+520)+load64(c+544);
+}
+fn raster_device_limit(c,bytes) {
+    if !c || bytes<0 || (bytes && bytes<raster_device_bytes(c)) {return 0;}
+    store64(c+552,bytes);return 1;
+}
+// All GPU buffers here are scratch. On a constrained device release an
+// obsolete buffer before replacing it if the two would exceed the limit.
+fn raster__reserve_gpu(c,slot,bytes) {
+    let old=load64(slot+8);if bytes<=old {return 1;}
+    let limit=load64(c+552);
+    if limit {
+        let total=raster_device_bytes(c)+raster__capacity(bytes);
+        if total-old>limit {return 0;}
+        if total>limit {hsa_free(load64(slot));store64(slot,0);store64(slot+8,0);}
+    }
+    return raster_reserve(slot,bytes,0);
+}
+// Exact size of the packed header, arrays, raw geometry and triangle table
+// after a successful submit. Reused device mesh arrays are separate.
+fn raster_upload_bytes(c) {
+    if !c || !load64(c) || !load64(c+16) {return 0;}
+    return load64(load64(c)+512)-load64(c+16)+((load64(c+336)+31)>>5)*8;
 }
 fn raster_static(c) {
     let n=raster_template_bytes();
@@ -72,7 +105,7 @@ fn raster_load(c,dir) {
 }
 fn raster_create(dir) {
     if !hsa_is_open || !dir || !h_equal(hsa_device_name(),"gfx1201") {return 0;}
-    let c=alloc(552);if c<=0 {return 0;}
+    let c=alloc(560);if c<=0 {return 0;}
     let mark=h_mark();let ok=raster_load(c,dir);h_reset(mark);
     if !ok {raster_destroy(c);return 0;}
     return c;
@@ -133,14 +166,14 @@ fn raster__submit(c,w,width,height,keep) {
         if n>16777216 {return 0;}i=i+1;
     }
     let table=data+raw;let bytes=table+((n+31)>>5)*8;
-    if !raster_reserve(c,bytes,1) || !raster_reserve(c+16,bytes,0) {return 0;}
+    if !raster_reserve(c,bytes,1) || !raster__reserve_gpu(c,c+16,bytes) {return 0;}
     let p=load64(c);let device=load64(c+16);
     bytes_copy(p,w,512);
     bytes_copy(p+mat,load64(w+568),(mats+1)*96);
     store64(p+680,0);
     let j=1;while j<=mats && !load64(p+680) {
         if load64(p+mat+j*96+32) {
-            if !raster_reserve(c+512,width*height*24,0) {return 0;}
+            if !raster__reserve_gpu(c,c+512,width*height*24) {return 0;}
             store64(p+680,load64(c+512));
         }
         j=j+1;
@@ -153,7 +186,7 @@ fn raster__submit(c,w,width,height,keep) {
     if load64(w+320) && load64(w+600) {store64(p+120,device+608);sc_words(p+608,w+608,72);}
     store64(p+568,0);
     if raster_regions(p,w,p+jet,width,height) || keep {
-        if !raster_reserve(c+232,width*height*8,0) {return 0;}
+        if !raster__reserve_gpu(c,c+232,width*height*8) {return 0;}
         store64(p+568,load64(c+232));
     }
     store64(p+544,140737488355328/(height*load64(w+96)));
@@ -163,7 +196,7 @@ fn raster__submit(c,w,width,height,keep) {
         let step=1;if width*height>1048576 {step=2;}
         let size=((width+step-1)/step)*((height+step-1)/step)*8;
         if size>load64(c+152) {store64(c+352,0);}
-        if !raster_reserve(c+144,size,0) {return 0;}
+        if !raster__reserve_gpu(c,c+144,size) {return 0;}
         store64(p+552,step);store64(p+560,load64(c+144));
     }
     // Bound the near-plane corners even when the lens is very wide.
@@ -205,7 +238,7 @@ fn raster_prepare(c,bins) {
     // by clipping need the append counter. Grow and replay setup on overflow.
     let needed=n+64;
     while 1 {
-        if !raster_reserve(c+32,needed*96,0) {return 0;}
+        if !raster__reserve_gpu(c,c+32,needed*96) {return 0;}
         store64(a+32,load64(c+32));
         let capacity=load64(c+40)/96;
         if !raster_linear(c,160,bins,0,load64(c+48),0,0) {return 0;}
@@ -215,7 +248,7 @@ fn raster_prepare(c,bins) {
         needed=n+load64(c+320);
         if needed<=capacity {
             let refs=load64(c+328);
-            if !raster_reserve(c+64,refs*4+4,0) {return 0;}
+            if !raster__reserve_gpu(c,c+64,refs*4+4) {return 0;}
             store64(a+40,load64(c+64));
             if refs && !raster_linear(c,184,needed,load64(c+32),load64(c+64),0,0) {return 0;}
             return 1;
@@ -252,8 +285,11 @@ fn raster__surface(c,w,width,height,ids,device,external) {
     let n=width*height;let bins=raster_bins(width,height);let a=c+256;
     if !raster__submit(c,w,width,height,device==2) {return 0;}
     let target=c+96;if device {target=c+536;}
-    if !raster_reserve(c+48,(bins+1)*16,0) || !raster_reserve(c+80,n*8,0) ||
-       ((!external || device==2) && !raster_reserve(target,n*4,!device)) {return 0;}
+    if !raster__reserve_gpu(c,c+48,(bins+1)*16) || !raster__reserve_gpu(c,c+80,n*8) {return 0;}
+    if !external || device==2 {
+        if device {if !raster__reserve_gpu(c,target,n*4) {return 0;}}
+        else if !raster_reserve(target,n*4,1) {return 0;}
+    }
     store64(a+48,0);
     if ids {
         if !raster_reserve(c+112,n*8,1) {return 0;}

@@ -57,6 +57,19 @@ fn suite(compiler) {
     h_save(source,"import \"game\"; import \"render/geometry.flex\"; fn main(){return game_backlog(1,3,gp_limit(1));}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,4);
     let share=h_join(second,"share/flexscript");let sdk=h_join(second,"bin/flexscript");
+    // Both scene entry points and the browser adapter ship in the SDK.
+    h_save(source,"import \"engine\"; fn main(){let e=engine_create(64,48,4,ENGINE_SOFTWARE);if !e{return 1;}let id=engine_add(e,0,engine_box(e,900,900,100),engine_material(e,0xcca455));let ok=id && engine_render(e) && engine_pick(e,32,24)==id;engine_close(e);return !ok;}");
+    tl_compile(sdk,source,t_binary,0);
+    t_assert(h_exists(h_join(share,"platform/wasm/libs/engine.flex")) &&
+             h_exists(h_join(share,"libs/engine/web.js")) && h_exists(h_join(share,"libs/engine/webgl.js")) &&
+             h_exists(h_join(share,"libs/engine/webgpu.js")) && h_exists(h_join(share,"examples/render/orrery-page.flex")) &&
+             h_exists(h_join(share,"examples/render/meridian.webp")) &&
+             h_exists(h_join(share,"scripts/test-render.flex")) && h_exists(h_join(share,"tests/render/engine.flex")),
+             "bundled retained renderer, presenter and checks");
+    t_assert(h_exists(h_join(share,"examples/render/kitchen-page.flex")) &&
+             h_exists(h_join(share,"examples/render/kitchen.html")) && h_exists(h_join(share,"examples/render/kitchen-web.flex")) &&
+             h_exists(h_join(share,"examples/render/sunroom.webp")), "bundled Sunroom viewer and photograph");
+    h_compile(sdk,h_join(share,"examples/render/kitchen.flex"),t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
     let location=h_args(sdk,"--print-sdk",0,0,0,0);
     t_assert(h_equal(h_real(h_trim(h_out(h_ok(location)))),h_real(share)),"installed SDK location");
     h_setenv("FLEXSCRIPT_LIB",h_join(prefix,"share/flexscript/libs/"));

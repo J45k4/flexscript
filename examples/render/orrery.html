@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meridian · Flexscript</title>
+<style>
+    * { box-sizing: border-box }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #080b10; color: #ffeed5; font: 14px system-ui, sans-serif }
+    canvas { width: min(100vw, 160dvh); height: auto; display: block; cursor: grab; touch-action: none }
+    canvas:active { cursor: grabbing }
+    header, footer { position: fixed; left: 0; width: 100%; padding: clamp(16px, 3vw, 42px); display: flex; align-items: center; gap: 18px; pointer-events: none }
+    header { top: 0; justify-content: space-between; align-items: flex-start; background: linear-gradient(#06080b9e, transparent) }
+    h1 { font: 400 clamp(18px, 2.2vw, 30px) Georgia, serif; text-transform: uppercase; letter-spacing: .22em; margin: 0 }
+    #view { pointer-events: auto; margin: 6px 0 0 -3px; padding: 3px 4px 3px 0; border: 0; color: #e6d6bc; background: transparent; font: 13px system-ui, sans-serif; cursor: pointer; color-scheme: dark }
+    #view option { background: #14171c; color: #f9f1e2 }
+    output { padding-top: 5px }
+    output, small { color: #dddddf; font-size: 12px; letter-spacing: .025em; text-shadow: 0 1px 5px #000 }
+    footer { bottom: 0; justify-content: center; flex-direction: column; gap: 10px; background: linear-gradient(transparent, #06080bdf); padding-bottom: max(16px,env(safe-area-inset-bottom)) }
+    nav { pointer-events: auto; border: 1px solid #f6dbac29; border-radius: 32px; display: flex; align-items: center; gap: 4px; background: #14171cdd; padding: 5px; box-shadow: 0 4px 22px #0006; backdrop-filter: blur(16px) }
+    button, a { font: inherit; font-size: 13px; padding: 0 13px; height: 38px; border: none; border-radius: 23px; color: #e4e6eb; background: transparent; display: flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; text-decoration: none }
+    button:hover, a:hover { background: #ffffff10 }
+    :focus-visible { outline: 2px solid #ffcf82; outline-offset: -2px }
+    button[aria-pressed=true] { color: #ffdd94; background: #f0c7811f }
+    button[data-light]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); box-shadow: 0 0 7px var(--swatch) }
+    button[title], a { padding: 0; width: 38px; flex-shrink: 0 }
+    #save { color: #15181b; background: #f0cf92 }
+    #photo[aria-busy=true] { color: #ffdd94; background: #f0c7811f }
+    #photo[aria-busy=true] .camera, #photo[aria-busy=false] .cancel { display: none }
+    #play { color: #15181b; background: #f0cf92 }
+    #play:hover { background: #ffe4af }
+    #play[data-paused=true] .pause, #play[data-paused=false] .resume { display: none }
+    svg { width: 17px; height: 17px; fill: currentColor }
+    [hidden] { display: none }
+    @media (max-width: 500px) {
+        header { flex-direction: column; align-items: flex-start; gap: 6px }
+        button { padding: 0 8px; font-size: 12px }
+        nav { gap: 0 }
+        button[data-light]::before { display: none }
+        #focusHint { display: none }
+    }
+    @media (max-width: 359px) {
+        button { padding: 0 6px }
+        button[title], a { width: 31px }
+    }
+    @media (max-height: 520px) {
+        header, footer { padding: 8px 14px }
+        header output:not([data-photo]), small { display: none }
+        footer { align-items: flex-start }
+    }
+</style>
+<canvas width="960" height="600" aria-label="Animated brass orrery. Drag to orbit, scroll to zoom, press Space to pause. Shift-click a surface to focus and photograph it." tabindex="0"></canvas>
+<header>
+    <div>
+        <h1>Meridian</h1>
+        <select id="view" aria-label="Camera view" title="Camera view (V)" hidden>
+            <option>Full instrument</option>
+            <option>Ocean and moon</option>
+            <option>Drive wheel</option>
+            <option>Ringed planet</option>
+        </select>
+    </div>
+    <output>Preparing the instrument…</output>
+</header>
+<footer hidden>
+    <nav aria-label="Playback and lighting">
+        <button id="play" data-paused="false" title="Pause (Space)" aria-label="Pause">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path class="resume" d="M5 2L18 10 5 18Z"/><path class="pause" d="M4 3H8V17H4ZM12 3H16V17H12Z"/></svg>
+        </button>
+        <button data-light="0" style="--swatch:#fff0ce" aria-pressed="true">Studio</button>
+        <button data-light="1" style="--swatch:#ff9960" aria-pressed="false">Dusk</button>
+        <button data-light="2" style="--swatch:#8bc9ff" aria-pressed="false">Moonlight</button>
+        <button id="reset" title="Reset camera (R)" aria-label="Reset camera">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M3 3V8H8 M3 8A7.2 7.2 0 1 1 3.8 14"/></svg>
+        </button>
+        <button id="photo" aria-busy="false" title="Take a photograph (P)" aria-label="Take a photograph">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><g class="camera" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" fill="none"><path d="M2 5.5H6L7.5 3H12.5L14 5.5H18V17H2Z"/><circle cx="10" cy="11" r="3.3"/></g><path class="cancel" d="M5 5H15V15H5Z"/></svg>
+        </button>
+        <a id="save" download="Meridian.png" title="Save PNG" aria-label="Save PNG" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2V13M6 9L10 13L14 9M3 13V17H17V13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+    </nav>
+    <small>Drag to orbit · Scroll to zoom · Space to pause<span id="focusHint"> · Shift-click to focus and shoot</span></small>
+</footer>
+<script type="module">
+import { connectEngine } from "../../libs/engine/web.js"
+const canvas = document.querySelector("canvas")
+const status = document.querySelector("output")
+const play = document.querySelector("#play")
+const photo = document.querySelector("#photo")
+const save = document.querySelector("#save")
+const view = document.querySelector("#view")
+const lights = [...document.querySelectorAll("[data-light]")]
+try {
+    const response = await fetch("./orrery.wasm")
+    if (!response.ok) throw Error("Build orrery.wasm beside this page first.")
+    const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
+    const app = instance.exports
+    // The width also determines the saved photograph's resolution.
+    const requested = Number(new URLSearchParams(location.search).get("width"))
+    const width = Number.isInteger(requested) && requested >= 320 && requested <= 4096 ?
+        requested : Math.max(320, Math.min(1440, Math.round(canvas.clientWidth * devicePixelRatio / 8) * 8))
+    const e = app.meridian(BigInt(width), BigInt(Math.round(width * 5 / 8)))
+    const host = await connectEngine(canvas, instance, e)
+    let paused = matchMedia("(prefers-reduced-motion: reduce)").matches
+    let time = 0, last = 0, frame = 0, cameraTime = null, yaw = 0, pitch = 0, zoom = 1000
+    let drag = null, light = 0, closed = false, shutter = null
+    function discardPhoto() {
+        shutter?.abort()
+        shutter = null
+        delete status.dataset.photo
+        if (save.href) URL.revokeObjectURL(save.href)
+        save.removeAttribute("href")
+        save.hidden = true
+        photo.hidden = false
+        photo.ariaBusy = "false"
+        photo.title = "Take a photograph (P)"
+        photo.ariaLabel = "Take a photograph"
+    }
+    function request() {
+        if (shutter) discardPhoto()
+        if (!frame && !closed) frame = requestAnimationFrame(draw)
+    }
+    function playback() {
+        last = 0
+        play.dataset.paused = String(paused)
+        play.ariaLabel = paused ? "Play" : "Pause"
+        play.title = play.ariaLabel + " (Space)"
+        app.engine_profile(e, paused ? 2n : -1n, 16667n)
+        request()
+    }
+    function close() {
+        if (closed) return
+        closed = true
+        cancelAnimationFrame(frame)
+        discardPhoto()
+        host.close()
+        app.engine_close(e)
+    }
+    function draw(now) {
+        frame = 0
+        try {
+            if (!paused && last) time += Math.min(100, now - last)
+            last = now
+            const t = BigInt(Math.round(time))
+            app.orrery_pose(e, t)
+            if (!app.orrery_view(e, BigInt(view.selectedIndex), t, cameraTime ?? -1n, BigInt(yaw), BigInt(pitch), BigInt(zoom)))
+                throw Error("Camera failed")
+            if (!host.render()) throw Error("Frame failed")
+            status.textContent = "Flexscript  /  " + ({webgpu:"WebGPU", webgl2:"WebGL 2", software:"Software"})[host.backend]
+            if (!paused) request()
+        } catch (error) { close(); status.textContent = error.message }
+    }
+    function orbit(dx, dy, dz = 0) {
+        cameraTime ??= BigInt(Math.round(time))
+        yaw = Math.min(60000, Math.max(-60000, yaw - Math.round(dx)))
+        pitch = Math.min(60000, Math.max(-15000, pitch + Math.round(dy)))
+        zoom = Math.min(2300, Math.max(800, zoom + Math.round(dz)))
+        request()
+    }
+    function illuminate(index) {
+        if (closed) return
+        light = index
+        app.orrery_light(e, BigInt(index))
+        lights.forEach((b, i) => b.setAttribute("aria-pressed", String(index === i)))
+        request()
+    }
+    function choose(index) {
+        view.selectedIndex = index
+        cameraTime = null; yaw = pitch = 0; zoom = 1000; request()
+    }
+    function toggle() { if (!closed) { paused = !paused; playback() } }
+    async function photograph(point) {
+        if (closed) return
+        if (shutter) { request(); return }
+        paused = true
+        playback()
+        cancelAnimationFrame(frame)
+        draw(performance.now())
+        if (closed) return
+        const focus = Number(point ? host.focusAt(point.clientX, point.clientY)
+                                   : app.orrery_focus(BigInt(view.selectedIndex)))
+        if (!focus) {
+            status.textContent = "Choose a visible surface to focus"
+            return
+        }
+        shutter = new AbortController()
+        const {signal} = shutter
+        const samples = Number(app.engine_photo_samples(e))
+        status.dataset.photo = ""
+        status.textContent = "Exposure  /  0 of " + samples
+        photo.ariaBusy = "true"
+        photo.title = photo.ariaLabel = "Cancel photograph"
+        try {
+            const refined = await host.expose({
+                samples, aperture: Math.min(focus - 1, view.selectedIndex ? 19 : 58), focus,
+                softness: 85, signal,
+                onProgress: (i, count) => { status.textContent = "Exposure  /  " + i + " of " + count }
+            })
+            if (signal.aborted) return
+            const blob = await new Promise(resolve => canvas.toBlob(resolve))
+            if (signal.aborted) return
+            if (!blob) throw Error("PNG export failed")
+            save.href = URL.createObjectURL(blob)
+            photo.hidden = true
+            save.hidden = false
+            const distance = point ? (focus / 1000).toFixed(2) + " m  /  " : ""
+            status.textContent = refined ? samples + " samples  /  " + distance + "Save PNG" : "Frame  /  Save PNG"
+        } catch (error) {
+            if (signal.aborted) return
+            discardPhoto()
+            status.textContent = error.message
+        }
+    }
+    play.onclick = toggle
+    photo.onclick = () => photograph()
+    view.onchange = () => choose(view.selectedIndex)
+    document.querySelector("#reset").onclick = () => choose(0)
+    lights.forEach((button, index) => { button.onclick = () => illuminate(index) })
+    canvas.onpointerdown = event => {
+        if (drag || event.button !== 0) return
+        canvas.setPointerCapture(event.pointerId)
+        drag = { x: event.clientX, y: event.clientY, id: event.pointerId, moved: false, start: event.timeStamp }
+    }
+    canvas.onpointermove = event => {
+        if (drag?.id !== event.pointerId) return
+        const dx = event.clientX - drag.x, dy = event.clientY - drag.y
+        if (!drag.moved && Math.hypot(dx, dy) < 3) return
+        if (!drag.moved && !closed) {
+            if (paused) app.engine_profile(e, -1n, 16667n)
+            app.engine_interacting(e, 1n)
+        }
+        const factor = 105000 / Math.max(1, canvas.clientHeight)
+        orbit(dx * factor, dy * factor)
+        drag.moved = true
+        drag.x = event.clientX
+        drag.y = event.clientY
+    }
+    function releaseDrag(event, click) {
+        if (drag?.id !== event.pointerId) return
+        if (drag.moved && !closed) {
+            app.engine_interacting(e, 0n)
+            if (paused) app.engine_profile(e, 2n, 16667n)
+            request()
+        } else if (click) {
+            if (event.shiftKey || (event.pointerType === "touch" && event.timeStamp - drag.start > 550))
+                photograph(event)
+            else toggle()
+        }
+        drag = null
+    }
+    canvas.onpointerup = event => releaseDrag(event, true)
+    canvas.onlostpointercapture = event => releaseDrag(event, false)
+    canvas.addEventListener("wheel", event => {
+        event.preventDefault()
+        orbit(0, 0, -event.deltaY * (event.deltaMode ? 22 : 0.9))
+    }, {passive:false})
+    window.addEventListener("keydown", event => {
+        if (event.altKey || event.metaKey || event.ctrlKey || event.target === view) return
+        if (event.code === "Space" && event.target.tagName !== "BUTTON") { event.preventDefault(); if (!event.repeat) toggle() }
+        if (event.code === "KeyR") choose(0)
+        if (event.code === "KeyV" && !event.repeat) choose((view.selectedIndex + 1) % 4)
+        if (event.code === "KeyP" && !event.repeat) photograph()
+        if (event.code === "KeyL" && !event.repeat) illuminate((light + 1) % 3)
+        if (event.code === "ArrowLeft") orbit(4000, 0)
+        if (event.code === "ArrowRight") orbit(-4000, 0)
+        if (event.code === "ArrowUp") orbit(0, 4000)
+        if (event.code === "ArrowDown") orbit(0, -4000)
+        if (event.key === "+" || event.key === "=") orbit(0, 0, 100)
+        if (event.key === "-") orbit(0, 0, -100)
+    })
+    window.addEventListener("pagehide", event => { if (!event.persisted) close() })
+    document.querySelector("footer").hidden = false
+    view.hidden = false
+    playback()
+} catch (error) { status.textContent = error.message }
+</script>
+</html>

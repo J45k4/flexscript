@@ -243,7 +243,7 @@ jobs:
         run: |
           bash .github/install-deps.sh gcc pkg-config xvfb xauth libx11-dev libxtst6 libsdl2-dev libsdl2-ttf-dev \
             fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin \
-            fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk libgl1-mesa-dri libglx-mesa0 \
+            fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 \
             libsqlite3-0 libsodium-dev libzstd1 openssl tzdata python3 python3-pil
       - name: Test native application examples
         run: |
@@ -258,7 +258,7 @@ jobs:
           build/tools/test-cdp-http --compiler build/stage2
           build/tools/test-libraries build/stage2 --report build/library-tests.json
           build/stage2 scripts/test-render.flex -o build/test-render
-          build/test-render --compiler build/stage2
+          LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1 build/test-render --compiler build/stage2 --engine-gl --web
           build/tools/build-monolith --compiler build/stage2
           build/test-monolith-integration build/stage2
           build/test-monolith-integration build/stage2 --source

@@ -1,0 +1,31 @@
+plugin render.engine_bright v1 {}
+shader fragment {
+    struct Frame {
+        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
+        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
+        pan: vec4f, forward: vec4f
+    }
+    uniform frame: Frame binding(0)
+    texture source binding(1)
+    input uv: vec2f location(0)
+    output pixel: vec4f location(0)
+
+    // Integrate each footprint before filtering to retain subpixel highlights.
+    fn main() -> void {
+        let st = uv
+        if frame.eye.w < 0.5 { st.y = 1.0 - st.y }
+        let sum = vec3f(0.0)
+        let threshold = 0.62
+        if frame.settings.w > 1.5 { threshold = 0.72 / frame.settings.z }
+        for y in 0..4 {
+            for x in 0..4 {
+                let delta = (vec2f(f32(x), f32(y)) - vec2f(1.5)) * frame.screen.xy
+                let rgb = sample_level(source, st + delta, 0.0).xyz
+                let peak = max(rgb.x, max(rgb.y, rgb.z))
+                let excess = max(0.0, peak - threshold)
+                sum += rgb * (min(excess, 8.0) / max(peak, 0.0001))
+            }
+        }
+        pixel = vec4f(sum / 16.0, 1.0)
+    }
+}

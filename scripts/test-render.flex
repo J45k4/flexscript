@@ -1,5 +1,36 @@
 import "lib/build.flex";
 import "../libs/render/shaders-compiled.flex";
+fn test_engine(compiler,argc,argv) {
+    let timeout=h_timeout;h_timeout=120000;
+    let binary="build/render/test-engine";
+    h_ok(h_args(compiler,"tests/render/engine.flex","-o",binary,0,0));
+    let args=h_args(binary,0,0,0,0,0);let i=1;let web=0;
+    while i<argc {
+        let arg=load64(argv+i*8);
+        if h_equal(arg,"--gpu") || h_equal(arg,"--engine-gl") {h_add(args,"--gpu");}
+        if h_equal(arg,"--window") {h_add(args,"--window");}
+        if h_equal(arg,"--benchmark") {h_add(args,"--benchmark");}
+        if h_equal(arg,"--web") {web=1;}
+        i=i+1;
+    }
+    h_print(1,h_out(h_ok(args)));
+    let lib=h_cat("FLEXSCRIPT_LIB=",h_real("libs"));
+    let build=h_args("env",lib,compiler,"examples/render/orrery.flex","-o","build/render/orrery");
+    h_ok(build);
+    h_ok(h_args("env",lib,compiler,"examples/render/kitchen.flex","-o","build/render/kitchen"));
+    if web {
+        let packer="build/render/orrery-page";
+        h_ok(h_args(compiler,"examples/render/orrery-page.flex","-o",packer,0,0));
+        h_print(1,h_out(h_ok(h_args(packer,"--compiler",compiler,0,0,0))));
+        h_print(1,h_out(h_ok(h_args("node","tests/render/web.mjs","build/render/orrery.wasm",0,0,0))));
+        packer="build/render/kitchen-page";
+        h_ok(h_args(compiler,"examples/render/kitchen-page.flex","-o",packer,0,0));
+        h_print(1,h_out(h_ok(h_args(packer,"--compiler",compiler,0,0,0))));
+        h_print(1,h_out(h_ok(h_args("node","tests/render/kitchen.mjs","build/render/kitchen.wasm",0,0,0))));
+    }
+    h_timeout=timeout;
+    return 1;
+}
 fn main(argc,argv) {
     h_environment(argc,argv);let compiler=b_option(argc,argv,"--compiler","flexscript");h_mkdir("build/render");
     let names=h_args("custom-vertex","custom-fragment","depth-vertex","depth-fragment",0,0);
@@ -8,6 +39,9 @@ fn main(argc,argv) {
     // Keep every shipped shader in sync with its versioned SetaScript source.
     let builtins=h_args("studio-vertex","studio-fragment","ui-quad-vertex","ui-quad-fragment","atlas-quad-vertex","atlas-quad-fragment");
     h_add(builtins,"sketch-vertex");h_add(builtins,"sketch-fragment");
+    h_add(builtins,"engine-vertex");h_add(builtins,"engine-fragment");h_add(builtins,"engine-post");
+    h_add(builtins,"engine-bright");h_add(builtins,"engine-blur");h_add(builtins,"engine-sky");
+    h_add(builtins,"engine-depth");
     while i<h_count(builtins) {
         let name=h_at(builtins,i);
         let source=h_cat3("libs/render/shaders/",name,".seta");
@@ -39,5 +73,6 @@ fn main(argc,argv) {
     h_ok(h_args(compiler,"tests/render/vr.flex","-o","build/render/test-vr",0,0));
     let vr_args=h_args("build/render/test-vr",0,0,0,0,0);i=1;while i<argc {if h_equal(load64(argv+i*8),"--gpu") {h_add(vr_args,"--gpu");}i=i+1;}
     h_print(1,h_out(h_ok(vr_args)));
-    h_ok(h_args(compiler,"examples/render/scene.flex","-o","build/render/demo",0,0));return 0;
+    h_ok(h_args(compiler,"examples/render/scene.flex","-o","build/render/demo",0,0));
+    test_engine(compiler,argc,argv);return 0;
 }

@@ -5,6 +5,9 @@ __pycache__/
 /collie-trace.json
 # Locally compiled browser example.
 /examples/wasm/hello.wasm
+/examples/render/orrery.wasm
+/examples/render/kitchen.wasm
+/meridian.png
 
 # Separate engine checkout used to validate compiler integrations.
 /workdir/

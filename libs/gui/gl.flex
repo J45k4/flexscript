@@ -30,11 +30,11 @@ fn gui_gl_open(title,width,height,flags,major,minor,es) {
 }
 fn gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,ctx,st,msg) {
     if dpy {
-        let mc=ffi_symbol(egl_lib,"eglMakeCurrent");
-        if mc {ffi_call(mc,dpy,0,0,0,0,0);}
+        // No successful makeCurrent precedes a failure here. Preserve the
+        // caller's current context, including a previous headless engine.
         if surf {ffi_call(ffi_symbol(egl_lib,"eglDestroySurface"),dpy,surf,0,0,0,0);}
         if ctx {ffi_call(ffi_symbol(egl_lib,"eglDestroyContext"),dpy,ctx,0,0,0,0);}
-        ffi_call(ffi_symbol(egl_lib,"eglTerminate"),dpy,0,0,0,0,0);
+        gui__egl_release_display(egl_lib,dpy,0);
     }
     if gl_lib {ffi_close(gl_lib);}
     if egl_lib {ffi_close(egl_lib);}

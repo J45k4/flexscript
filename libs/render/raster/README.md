@@ -45,6 +45,12 @@ fn main() {
 
 - `raster_create(dir)` returns a context or zero. Open HSA first. A trailing
   slash is optional. Reuse the context across frames and changes of resolution.
+- `raster_device_bytes(ctx)` counts the rasterizer's device allocations,
+  including page rounding. `raster_device_limit(ctx, bytes)` caps their growth
+  and rejects limits below current usage. Zero restores unrestricted growth.
+  Account for caller-owned meshes, textures, modules and host memory separately.
+  `raster_upload_bytes(ctx)` reports the packed scene upload after a successful
+  submission, including the triangle lookup table.
 - `raster_render(ctx,w,width,height,rgba,ids)` returns 1 on success and 0 on
   invalid arguments, allocation failure or a reported HSA error. Supply writable,
   non-overlapping host buffers. Rows start at the top left with no padding.

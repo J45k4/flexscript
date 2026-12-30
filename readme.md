@@ -33,6 +33,13 @@ multi-hop connections, persistent sharing, forwarding and resumable SFTP.
 The [source proofs](libs/ssh/proofs/README.md) cover selected properties.
 Independent security review is still needed.
 
+For 3D applications, start with [`import "engine";`](docs/render.md#building-a-3d-application).
+The [Meridian orrery](libs/engine/README.md#run-meridian) uses one retained
+scene for native and browser rendering, with instancing, physically based
+materials, environment lighting, shadows and a software fallback.
+[Sunroom](examples/render/kitchen/README.md) uses the same engine for a
+kitchen with adjustable daylight, folded curtains and four cameras.
+
 The [native RDNA4 renderer](libs/render/path/README.md) runs ordinary
 Flexscript scenes in a game or as a path-traced film. Start with
 [one small scene](examples/orbit/minimal.flex), [Periapsis and its flight

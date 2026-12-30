@@ -11,6 +11,13 @@ With a [project manifest](projects.md), `flexscript build --target wasm32`
 builds the named target and applies the browser overlay automatically when
 its backend is `wasm32`.
 
+For 3D applications, use the [retained scene engine](../libs/engine/README.md).
+The overlay supplies `import "engine";` with the same scene API as native.
+[The shared canvas host](../libs/engine/web.js) consumes a frame packet and
+selects WebGPU, WebGL 2 or the Flexscript software rasterizer. See the
+[Meridian browser entry point](../examples/render/orrery-web.flex) and
+[HTML host](../examples/render/orrery.html).
+
 Applications that import the native GUI or `cad/hybrid.flex` can also stage the
 SDK's browser modules in a private directory. Use the SDK root as the
 working directory. The source bundle and installer include `platform/wasm`.

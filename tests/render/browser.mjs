@@ -1,0 +1,411 @@
+// Optional real-API test, local files only. Run after test-render --web.
+// node tests/render/browser.mjs build/render/orrery.wasm /usr/lib/chromium/chromium
+// node tests/render/browser.mjs build/render/kitchen.wasm /usr/lib/chromium/chromium --compact --photo
+// Add --webgl or --software to exercise the kitchen's automatic fallback.
+import {spawn} from "node:child_process"
+import {mkdtempSync, writeFileSync, rmSync} from "node:fs"
+import {resolve} from "node:path"
+import {pathToFileURL} from "node:url"
+import {page, bridge, wasm, kitchen} from "./page.mjs"
+
+async function exercise(wasm, bridge) {
+    const {instance} = await WebAssembly.instantiate(Uint8Array.from(atob(wasm), c => c.charCodeAt(0)))
+    const {connectEngine} = await import(bridge)
+    const a = instance.exports
+    const frames = []
+    function check(ok, message) { if (!ok) throw Error(message) }
+    // Exercise the real Canvas2D fallback without requiring a browser
+    // that lacks GPU APIs. Its interactive and photo sizes differ.
+    const sw = a.engine_create(640n, 400n, 4n, 1n)
+    const panel = document.createElement("canvas")
+    panel.style.cssText = "position:fixed;left:8px;top:8px;width:320px;height:200px"
+    document.body.append(panel)
+    const cpu = await connectEngine(panel, instance, sw)
+    try {
+        const cube = a.engine_add(sw, 0n, a.engine_box(sw, 2000n, 1200n, 400n), a.engine_material(sw, 0xe44532n))
+        check(cpu.render() && cpu.backend === "software" && panel.width === 480, "software preview")
+        check(cpu.pick(168,108) === cube && cpu.focusAt(168,108) === 4800n, "canvas focus")
+        const opts = {samples: 2, aperture: 40, focus: 4800, softness: 35}
+        const stop = new AbortController()
+        check(!await cpu.expose({...opts, signal: stop.signal, onProgress: () => stop.abort()}) &&
+            panel.width === 480, "canceled software exposure")
+        check(await cpu.expose(opts) && panel.width === 640 && panel.height === 400, "software photo size")
+        const rgb = panel.getContext("2d").getImageData(320,200,1,1).data
+        check(rgb[0] > rgb[1] && cpu.render() && panel.width === 480, "software photo and preview restore")
+        console.log("Renderer check", "software, focus and full-resolution photo")
+    } finally { cpu.close(); a.engine_close(sw); panel.remove() }
+    for (const kind of [3n, 4n]) {
+        const e = a.engine_create(360n, 225n, 2048n, kind)
+        check(e && a.orrery_scene(e), "scene construction")
+        a.engine_profile(e, 2n, 16667n)
+        a.engine_effects(e, 13n, 384n, 940n)
+        const canvas = document.createElement("canvas")
+        const host = await connectEngine(canvas, instance, e)
+        const ctx = canvas.getContext("2d")
+        const read = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data
+        const update = () => {
+            check(host.render(), host.backend + " submission")
+            const frame = read()
+            const at = (Math.floor(canvas.height * 0.44) * canvas.width + canvas.width / 2) * 4
+            check(frame[at] > 100 && frame[at] > frame[at + 2] + 30, host.backend + " illuminated centre")
+            return frame
+        }
+        try {
+            const initial = update()
+            console.log("Renderer check", host.backend, "first frame")
+            const draws = a.engine_stat(e, 7n)
+            const still = update()
+            check(initial.every((v, i) => v === still[i]), "cached lighting changed pixels")
+            check(draws && !a.engine_stat(e, 10n) && !a.engine_stat(e, 7n) && !a.engine_stat(e, 8n), "idle cache")
+            ctx.clearRect(0,0,canvas.width,canvas.height)
+            check(host.render({force:true}) && a.engine_stat(e, 7n), "force redraw")
+            const repaint = read()
+            check(initial.every((v,i) => v === repaint[i]), "redraw did not reconstruct the frame")
+            a.orrery_pose(e, 560n)
+            const moved = update()
+            check(initial.some((v, i) => Math.abs(v - moved[i]) > 50), "animation did not move")
+            check(!a.engine_stat(e, 17n), "motion uploaded geometry")
+            frames.push(moved)
+            check(a.engine_resize(e, 240n, 150n), "resize")
+            const glass = a.engine_glass(e, 0x99ddffn, 1520n, 140n, 80n)
+            const lens = a.engine_add(e, 0n, a.engine_sphere(e, 250n, 16n), glass)
+            a.engine_position(e, lens, 600n, 1200n, 800n)
+            const full = update()
+            check(a.engine_stat(e, 14n) & 8n, "transmission pass")
+            a.engine_effects(e, 0n, 0n, 900n)
+            const plain = update()
+            check(!(a.engine_stat(e, 14n) & 193n), "disabled effect passes still scheduled")
+            check(plain.some((v, i) => Math.abs(v - full[i]) > 25), "effect toggle did not change lighting")
+            a.engine_effects(e, 13n, 384n, 940n)
+            const enabled = update()
+            check(enabled.every((v, i) => v === full[i]), "stale bindings after re-enabling effects")
+            // Restoring a presenter must reconstruct all device state.
+            await host.restore()
+            const restored = update()
+            console.log("Renderer check", host.backend, "restore")
+            check(restored.every((v, i) => v === enabled[i]), "device restore changed pixels")
+            check(a.engine_stat(e, 17n) > 0n, "device recovery")
+            const opts = {samples: 4, aperture: 68, focus: 5550, softness: 80}
+            const stop = new AbortController()
+            check(!await host.expose({...opts, signal: stop.signal, onProgress: () => stop.abort()}),
+                "aborted exposure reported success")
+            const readOnce = read()
+            check(restored.every((v,i) => v === readOnce[i]), "partial sample was presented")
+            const poses = []
+            check(!await host.expose({...opts, shutterUs: 20000}), "missing pose callback")
+            check(await host.expose({...opts, shutterUs: 20000, onPose(dt, i, count) {
+                check(i === poses.length && count === opts.samples, "shutter progress")
+                poses.push(dt)
+                a.orrery_pose(e, 560n + BigInt(Math.round(dt/1000)))
+            }}), host.backend + " exposure failed")
+            check(poses.sort((a,b) => a-b).join() === "-7500,-2500,2500,7500", "shutter strata")
+            const film = read()
+            check(a.engine_stat(e, 30n) === 4n && a.engine_stat(e, 28n) > 0n &&
+                film.some((v, i) => Math.abs(v - restored[i]) > 50), "lens sampling")
+            const at = (Math.floor(canvas.height * 0.44) * canvas.width + canvas.width / 2) * 4
+            check(film[at] > 100 && film[at] > film[at+2] + 30, "linear exposure centre")
+            frames.push(film)
+            a.orrery_pose(e, 560n)
+            const normal = update()
+            check(normal.every((v,i) => v === restored[i]), "exposure changed subsequent frames")
+            check(a.engine_camera(e, 0n, 50000n, 0n, 0n, 50001n, 0n, 1900000n, 10n, 100000n), "sky view")
+            check(a.engine_sky(e, 45000n, 900n, 1600n) && host.render(), "sky submit")
+            const sky = read()
+            check(a.engine_stat(e, 14n) === 320n && sky[at] > 45, "HDR sky without foreground")
+            frames.push(sky)
+        } finally { host.close(); a.engine_close(e) }
+    }
+    const means = []
+    const count = frames.length / 2
+    for (let j=0; j<count; ++j) {
+        let diff = 0
+        for (let i=0; i<frames[j].length; ++i) diff += Math.abs(frames[j][i] - frames[j+count][i])
+        const mean = diff / frames[j].length * 4 / 3
+        check(mean < 6, "WebGL/WebGPU mean channel difference " + mean)
+        means.push(mean.toFixed(2))
+    }
+    return "WebGL 2 and WebGPU passed, mean RGB difference out of 255 for frame, exposure and sky " + means.join(", ")
+}
+
+async function sunroom(photograph, fallback) {
+    const tick = () => new Promise(requestAnimationFrame)
+    const $ = name => document.querySelector(name)
+    const status = $('[role="status"]')
+    const canvas = $("canvas"), ctx = canvas.getContext("2d")
+    const check = (ok, message) => {
+        if (!ok) throw Error(message + " (" + status.textContent + ", " + $("#device").textContent + ")")
+    }
+    for (let i=0; i<600 && $("#sun").disabled; ++i) await tick()
+    check(!$("#sun").disabled, "kitchen startup")
+    console.log("Renderer check","kitchen startup",$("#device").textContent)
+    if (fallback) check($("#device").textContent.includes(fallback),"fallback to " + fallback)
+    check(document.documentElement.scrollWidth <= innerWidth, "kitchen controls fit the viewport")
+    const pixels = () => ctx.getImageData(0,0,canvas.width,canvas.height).data
+    const before = pixels()
+    const initialSun = $("#sun").value
+    const changed = old => {
+        const next = pixels()
+        let n = 0
+        for (let i=0; i<next.length; i+=4) if (Math.abs(old[i]-next[i])>32) ++n
+        return n > next.length/400
+    }
+    const edit = async (control, value) => {
+        if ($(control).tagName === "SELECT") $(control).selectedIndex = value
+        else $(control).value = value
+        $(control).dispatchEvent(new Event("change"))
+        await tick()
+    }
+    await edit("#curtains",0)
+    check(changed(before), "closed curtains change the room")
+    await edit("#curtains",1)
+    check(changed(before), "partly closed curtains change the room")
+    await edit("#curtains",3)
+    check(changed(before), "wide curtains change the room")
+    await edit("#curtains",2)
+    check(!changed(before), "retained curtain state restored")
+    // Sample the plaster of the range hood, away from direct sun. A fill
+    // edit should change its average red-blue difference in the right direction.
+    const warmth = image => {
+        const w = canvas.width, h = canvas.height
+        let sum = 0, count = 0
+        for (let y=Math.floor(h*0.08); y<h*0.23; ++y)
+            for (let x=Math.floor(w*0.735); x<w*0.82; ++x) {
+                const i = (w*y+x)*4
+                sum += image[i] - image[i+2]
+                ++count
+            }
+        return sum/count
+    }
+    await edit("#fill",0)
+    check(warmth(pixels())+2 < warmth(before), "skylight cools the shaded plaster")
+    await edit("#fill",2)
+    check(warmth(pixels()) > warmth(before)+2, "oak bounce warms the shaded plaster")
+    await edit("#fill",1)
+    check(!changed(before), "original fill restored")
+    await edit("#sun",78)
+    check(changed(before), "sun direction")
+    const views = document.querySelectorAll("nav button")
+    for (const index of [3,2,1,0]) {
+        const old = pixels()
+        views[index].click()
+        await tick()
+        check(views[index].getAttribute("aria-pressed") === "true" && changed(old),"kitchen view " + index)
+    }
+    await edit("#sun",initialSun)
+    check(!changed(before), "original view restored")
+    const rect = canvas.getBoundingClientRect()
+    canvas.dispatchEvent(new MouseEvent("click",{clientX:rect.left+rect.width/2,clientY:rect.top+rect.height*0.68}))
+    await tick()
+    check(status.textContent.startsWith("Focus at"),"focus on the table")
+    console.log("Renderer check","sun, curtains, fill light, cameras and focus")
+    if (photograph) {
+        $("#refine").click()
+        if ($("#refine").textContent === "Cancel") {
+            $("#refine").click()
+            await tick()
+            check($("#save").hidden,"cancel exposure")
+            $("#refine").click()
+        }
+        // On a single CPU, SwiftShader can take many compositor frames to
+        // integrate a sample. Wait for the PNG or an error, with a deadline.
+        await new Promise(resolve => {
+            const done = () => { observer.disconnect(); clearTimeout(timer); resolve() }
+            const watch = () => {
+                if (!$("#save").hidden || $("#refine").disabled || $("#refine").textContent !== "Cancel") done()
+            }
+            const observer = new MutationObserver(watch)
+            const timer = setTimeout(done, 480000)
+            observer.observe(document.querySelector("main"),{childList:true,attributes:true,subtree:true})
+            watch()
+        })
+        check(!$("#save").hidden && $("#save").href.startsWith("blob:"),"photo ready")
+        const photo = await (await fetch($("#save").href)).blob()
+        const image = await createImageBitmap(photo)
+        check(photo.type === "image/png" && photo.size > 2000 &&
+            image.width === canvas.width && image.height === canvas.height, "offline PNG")
+        image.close()
+        check(document.documentElement.scrollWidth <= innerWidth, "photo controls fit the viewport")
+        await edit("#curtains",0)
+        check($("#save").hidden && !$("#save").hasAttribute("href"),"release edited photo")
+        await edit("#curtains",2)
+    }
+    return "Kitchen controls and focus passed on " + $("#device").textContent
+}
+
+async function offline(photograph) {
+    const tick = () => new Promise(requestAnimationFrame)
+    const status = document.querySelector("output")
+    for (let i=0; i<180 && status.textContent.startsWith("Preparing"); ++i) await tick()
+    function check(ok, message) { if (!ok) throw Error(message + " (" + status.textContent + ")") }
+    check(status.textContent.startsWith("Flexscript"), "offline startup")
+    console.log("Renderer check", "offline startup", status.textContent)
+    const play = document.querySelector("#play")
+    check(play.dataset.paused === "true", "reduced motion preference")
+    const canvas = document.querySelector("canvas")
+    const ctx = canvas.getContext("2d")
+    const pixels = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    const studio = pixels()
+    const changed = before => pixels().some((v, i) => Math.abs(v - before[i]) > 25)
+    const lights = document.querySelectorAll("[data-light]")
+    for (const index of [1, 2, 0]) {
+        const old = pixels()
+        lights[index].click()
+        await tick()
+        check(lights[index].getAttribute("aria-pressed") === "true" && changed(old), "light " + index)
+    }
+    check(!changed(studio), "studio preset changed")
+    window.dispatchEvent(new KeyboardEvent("keydown", {code: "ArrowRight"}))
+    await tick()
+    check(changed(studio), "orbit")
+    const rotated = pixels()
+    canvas.dispatchEvent(new WheelEvent("wheel", {deltaY: -120}))
+    await tick()
+    check(changed(rotated), "zoom")
+    document.querySelector("#reset").click()
+    await tick()
+    check(!changed(studio), "camera reset")
+    const view = document.querySelector("#view")
+    window.dispatchEvent(new KeyboardEvent("keydown", {code: "KeyV"}))
+    await tick()
+    check(!view.hidden && view.selectedIndex === 1 && changed(studio), "tracking shortcut")
+    const globe = pixels()
+    view.selectedIndex = 2
+    view.dispatchEvent(new Event("change"))
+    await tick()
+    check(changed(globe) && changed(studio), "tracking menu")
+    document.querySelector("#reset").click()
+    await tick()
+    check(!view.selectedIndex && !changed(studio), "leave tracking mode")
+    console.log("Renderer check", "lighting, tracking and orbit controls")
+    play.click()
+    check(play.dataset.paused === "false", "play")
+    play.click()
+    await tick()
+    check(play.dataset.paused === "true", "pause")
+    if (photograph) {
+        const save = document.querySelector("#save")
+        document.querySelector("#photo").click()
+        await new Promise(resolve => {
+            if (!save.hidden || !status.hasAttribute("data-photo")) return resolve()
+            const watch = new MutationObserver(() => {
+                if (/ (4|8|12|16) of /.test(status.textContent)) console.log("Renderer check", status.textContent)
+                if (!save.hidden || !status.hasAttribute("data-photo")) { watch.disconnect(); resolve() }
+            })
+            watch.observe(save, {attributes:true})
+            watch.observe(status, {attributes:true})
+        })
+        check(!save.hidden && status.textContent.startsWith("16 samples"), "offline camera")
+        const blob = await (await fetch(save.href)).blob()
+        const image = await createImageBitmap(blob)
+        check(blob.type === "image/png" && blob.size > 20000 && image.width === canvas.width &&
+            image.height === canvas.height && changed(studio), "offline PNG")
+        image.close()
+        document.querySelector("#reset").click()
+        await tick()
+        check(save.hidden && !save.hasAttribute("href") && !changed(studio), "leave photo mode")
+    }
+    return "Offline page, lighting, camera and playback passed on " + status.textContent
+}
+
+const fallback = kitchen && (process.argv.includes("--software") ? "software" :
+    process.argv.includes("--webgl") ? "webgl2" : null)
+const tmp = mkdtempSync(resolve("build/render/test-chrome."))
+const browser = spawn(process.argv[3] || "chromium", [
+    "--headless=new", "--no-default-browser-check", "--no-first-run", "--disable-extensions",
+    "--disable-background-networking", "--disable-sync", "--disable-dev-shm-usage",
+    "--enable-unsafe-webgpu", "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
+    "--use-vulkan=swiftshader", "--enable-features=Vulkan", "--disable-vulkan-surface",
+    "--remote-debugging-pipe", "--user-data-dir=" + tmp + "/profile", "about:blank"
+], {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"]})
+const waiting = new Map()
+let seq = 0, buf = "", stderr = "", sessionId, loaded
+function fail(error) {
+    for (const pending of waiting.values()) pending.reject(error)
+    waiting.clear()
+}
+browser.on("error", fail)
+for (const pipe of [browser.stdio[3], browser.stdio[4]]) pipe.on("error", fail)
+browser.stderr.on("data", data => { stderr = (stderr + data.toString()).slice(-4000) })
+browser.stdio[4].setEncoding("utf8").on("data", data => {
+    buf += data
+    let pos
+    while ((pos = buf.indexOf("\0")) >= 0) {
+        const msg = JSON.parse(buf.slice(0, pos))
+        buf = buf.slice(pos + 1)
+        if (msg.sessionId === sessionId && msg.method === "Page.loadEventFired") loaded?.()
+        if (msg.method === "Runtime.consoleAPICalled" && msg.params.args[0]?.value === "Renderer check")
+            console.log(...msg.params.args.map(a => a.value))
+        if (!waiting.has(msg.id)) continue
+        const pending = waiting.get(msg.id)
+        waiting.delete(msg.id)
+        if (msg.error) pending.reject(Error(msg.error.message))
+        else pending.resolve(msg.result)
+    }
+})
+const done = new Promise(finish => browser.on("close", code => {
+    fail(Error("Chromium exited " + code + " " + stderr))
+    finish()
+}))
+function call(method, params = {}) {
+    return new Promise((resolve, reject) => {
+        const id = ++seq
+        waiting.set(id, {resolve, reject})
+        browser.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + "\0")
+    })
+}
+async function evaluate(expression) {
+    const reply = await call("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true})
+    if (reply.exceptionDetails) {
+        const info = reply.exceptionDetails
+        throw Error((info.exception?.description ?? info.text).slice(0, 1500) + "\n" + stderr)
+    }
+    console.log(reply.result.value)
+}
+const photograph = process.argv.includes("--photo")
+// A single-core SwiftShader run also compiles both shader dialects.
+const timer = setTimeout(() => browser.kill(), photograph ? 900000 : 420000)
+try {
+    const {targetId} = await call("Target.createTarget", {url: "about:blank"})
+    sessionId = (await call("Target.attachToTarget", {targetId, flatten: true})).sessionId
+    await call("Runtime.enable")
+    await call("Page.enable")
+    // Include a narrow viewport in the CPU fallback run.
+    const narrow = fallback === "software"
+    await call("Emulation.setDeviceMetricsOverride", {
+        width: narrow ? 390 : 1152, height: narrow ? 844 : 800, deviceScaleFactor: 1, mobile: narrow
+    })
+    await call("Emulation.setEmulatedMedia", {features: [{name:"prefers-reduced-motion", value:"reduce"}]})
+    const ready = new Promise(resolve => { loaded = resolve })
+    if (fallback) {
+        // SwiftShader may provide WebGL 2 on an OffscreenCanvas even with
+        // --disable-webgl. Simulate an unavailable context on both surfaces.
+        let source = 'Object.defineProperty(navigator,"gpu",{value:undefined});'
+        if (fallback === "software") source += `
+            for (const type of [HTMLCanvasElement,globalThis.OffscreenCanvas]) {
+                if (!type) continue
+                const original = type.prototype.getContext
+                type.prototype.getContext = function(name, ...args) {
+                    if (name === "webgl2" || name === "webgl") return null
+                    return original.call(this,name,...args)
+                }
+            }
+        `
+        await call("Page.addScriptToEvaluateOnNewDocument", {source})
+    }
+    const url = pathToFileURL(page)
+    if (process.argv.includes("--compact")) url.searchParams.set("width", "480")
+    await call("Page.navigate", {url: url.href})
+    await Promise.race([ready, done.then(() => { throw Error("Page did not load") })])
+    await evaluate("(" + (kitchen ? sunroom : offline).toString() + ")(" + photograph + "," + JSON.stringify(fallback) + ")")
+    if (process.env.FLEXSCRIPT_RENDER_CAPTURE) {
+        const {data} = await call("Page.captureScreenshot", {format: "png"})
+        writeFileSync(process.env.FLEXSCRIPT_RENDER_CAPTURE, Buffer.from(data, "base64"))
+    }
+    if (!kitchen) await evaluate("(" + exercise.toString() + ")(" + JSON.stringify(wasm) + "," + JSON.stringify(bridge) + ")")
+} finally {
+    clearTimeout(timer)
+    browser.stdio[3].end()
+    if (browser.exitCode === null) browser.kill()
+    await done
+    rmSync(tmp, {force: true, recursive: true, maxRetries: 3})
+}

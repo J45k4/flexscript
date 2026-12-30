@@ -41,10 +41,13 @@ fn main(argc,argv) {
     h_assert(syscall(90,h_join(share,"tests/crypto/run.sh"),493,0,0,0,0)==0,"cannot make crypto tests executable");
     install_copy("examples/relay",h_join(share,"examples/relay"));
     install_copy("examples/render",h_join(share,"examples/render"));
+    install_copy("tests/render",h_join(share,"tests/render"));
+    install_copy("tests/assets/fixtures",h_join(share,"tests/assets/fixtures"));
     h_mkdir(h_join(share,"examples/seta"));
     install_copy("examples/seta/ragdoll.seta",h_join(share,"examples/seta/ragdoll.seta"));
     h_mkdir(h_join(share,"scripts/lib"));
     install_copy("scripts/play-online.flex",h_join(share,"scripts/play-online.flex"));
+    install_copy("scripts/test-render.flex",h_join(share,"scripts/test-render.flex"));
     install_copy("scripts/build-ssh-arm64.flex",h_join(share,"scripts/build-ssh-arm64.flex"));
     h_mkdir(h_join(share,"tests/ssh"));
     install_copy("tests/ssh/arm64-proof.flex",h_join(share,"tests/ssh/arm64-proof.flex"));
@@ -57,6 +60,7 @@ fn main(argc,argv) {
     install_copy("docs/networking.md",h_join(share,"docs/networking.md"));
     install_copy("docs/web-services.md",h_join(share,"docs/web-services.md"));
     install_copy("docs/render.md",h_join(share,"docs/render.md"));
+    install_copy("docs/wasm.md",h_join(share,"docs/wasm.md"));
     install_copy("docs/game-multiplayer.md",h_join(share,"docs/game-multiplayer.md"));
     install_copy("docs/game.md",h_join(share,"docs/game.md"));
     // Atomic binary replacement. Library sources are copied before publishing

@@ -19,6 +19,13 @@ NAMES = [
     "atlas-quad-fragment",
     "sketch-vertex",
     "sketch-fragment",
+    "engine-vertex",
+    "engine-fragment",
+    "engine-post",
+    "engine-bright",
+    "engine-blur",
+    "engine-sky",
+    "engine-depth",
 ]
 
 
@@ -59,7 +66,7 @@ def main():
 
     out = [
         "// Generated from libs/render/shaders/*.seta by scripts/gen-render-shaders.py.",
-        "// IDs: 0..1 studio, 2..3 ui-quad, 4..5 atlas-quad, 6..7 sketch.",
+        "// IDs: 0..1 studio, 2..3 ui-quad, 4..5 atlas-quad, 6..7 sketch, 8..14 retained engine.",
         emit_lookup("render_shader_glsl", glsl),
         emit_lookup("render_shader_gles", gles),
         emit_lookup("render_shader_wgsl", wgsl),

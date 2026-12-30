@@ -1,5 +1,10 @@
 # Flexscript renderer
 
+Start ordinary 3D applications with [`import "engine";`](../engine/README.md).
+The retained engine uses this library's cameras, shaders and devices and
+manages the scene graph, passes, instancing and asset lifetime. Use the
+interfaces below when integrating a specialist renderer or a custom pass.
+
 For the unified native **RDNA4** scene engine, import [rdna.flex](rdna.flex).
 It shares geometry, lights, materials, animation and picking across the
 [raster preview](raster/README.md) and [path tracer](path/README.md).

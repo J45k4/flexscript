@@ -370,6 +370,7 @@ Library imports supply higher-level facilities without changing core syntax:
 | TCP, TLS and HTTP | `lib/net.flex`, `lib/tls.flex`; [networking](docs/networking.md), [HTTP](docs/http.md) |
 | Native SSH-2 and SFTP | [`import "ssh";`](libs/ssh/README.md), [flexssh CLI](libs/ssh/cli.md), [hybrid exchange](libs/ssh/hybrid.md), [checked transport](libs/ssh/sandbox.md), [Git over SSH](libs/git/ssh.md) |
 | Native windows, canvas and OpenGL | `libs/gui`; [GUI](docs/gui.md) |
+| 3D applications, CAD and games | Use [`import "engine";`](libs/engine/README.md) and `ENGINE_AUTO` by default. Share [scene content across targets](docs/render.md#building-a-3d-application) |
 | Terminal UI | `libs/tui`; [TUI](docs/tui.md) |
 | ML, autodiff and Pup graphs | `libs/ml`; [ML library](libs/ml/README.md), [Pup](libs/ml/pup/README.md), [transforms](docs/program-transforms.md) |
 

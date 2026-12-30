@@ -1,0 +1,50 @@
+plugin render.engine_vertex v1 {}
+shader vertex {
+    struct Frame {
+        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
+        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
+        pan: vec4f, forward: vec4f
+    }
+    uniform frame: Frame binding(0)
+    input point: vec3f location(0)
+    input normal: vec3f location(1)
+    input st: vec2f location(2)
+    input a: vec4f location(3)
+    input b: vec4f location(4)
+    input c: vec4f location(5)
+    input paint: vec4f location(6)
+    input finish: vec4f location(7)
+    output position: vec4f builtin(position)
+    output world: vec3f location(0)
+    output axis: vec3f location(1)
+    output uv: vec2f location(2)
+    output colour: vec4f location(3)
+    output material: vec4f location(4)
+    output shadow: vec3f location(5)
+
+    fn main() -> void {
+        let v = vec4f(point, 1.0)
+        world = vec3f(dot(a, v), dot(b, v), dot(c, v))
+        axis = vec3f(dot(a.xyz, normal), dot(b.xyz, normal), dot(c.xyz, normal))
+        uv = st
+        colour = paint
+        material = finish
+        let light = frame.lightCamera * vec4f(world, 1.0)
+        shadow = light.xyz * 0.5 + vec3f(0.5)
+        let projected = world
+        if frame.settings.x == 7.0 { projected.y = 2.0 * frame.forward.w - projected.y }
+        let clip = frame.camera * vec4f(projected - frame.pan.xyz, 1.0)
+        if frame.screen.z == 1.0 {
+            let d = frame.screen.w
+            clip.z = d * (2.0 * (clip.w - frame.pan.w) / (frame.forward.w - frame.pan.w) - 1.0)
+            clip.w = d
+        }
+        if frame.settings.x == 0.0 { clip = light }
+        // OpenGL uses [-w,w] clip depth and a bottom-left texture origin.
+        if frame.eye.w > 0.5 {
+            clip.z = (clip.z + clip.w) * 0.5
+            shadow.y = 1.0 - shadow.y
+        }
+        position = clip
+    }
+}

@@ -1,0 +1,52 @@
+plugin render.engine_sky v1 {}
+shader fragment {
+    struct Frame {
+        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
+        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
+        pan: vec4f, forward: vec4f
+    }
+    uniform frame: Frame binding(0)
+    texture radiance binding(5)
+    input uv: vec2f location(0)
+    output pixel: vec4f location(0)
+
+    fn atlas(st: vec2f, level: f32) -> vec3f {
+        let w = 512.0
+        if level == 1.0 { w = 256.0 }
+        if level == 2.0 { w = 128.0 }
+        if level >= 3.0 { w = 64.0 }
+        let origin = vec2f(max(0.0,level - 3.0) * 64.0, 512.0 - w)
+        let coords = origin + vec2f(0.5) + st * vec2f(w - 1.0, w * 0.5 - 1.0)
+        let v = sample_level(radiance, coords / 512.0, 0.0).xyz
+        return v * v * 32.0
+    }
+    // Recover the camera ray independently of eye translation. Subtract
+    // the off-axis projection shift of a displaced pupil before unprojecting.
+    fn offset(row: vec3f, position: f32, forward: vec3f) -> vec3f {
+        let shift = dot(row,forward)
+        let axis = row - forward * shift
+        return axis * ((position - shift) / max(0.000000000001, dot(axis,axis)))
+    }
+    fn main() -> void {
+        let f = frame.forward.xyz
+        let ray = f
+        if frame.screen.z < 0.5 {
+            let a = frame.camera * vec4f(1.0,0.0,0.0,0.0)
+            let b = frame.camera * vec4f(0.0,1.0,0.0,0.0)
+            let c = frame.camera * vec4f(0.0,0.0,1.0,0.0)
+            ray += offset(vec3f(a.x,b.x,c.x), 2.0 * uv.x - 1.0, f)
+            ray += offset(vec3f(a.y,b.y,c.y), 1.0 - 2.0 * uv.y, f)
+        }
+        ray = normalize(ray)
+        let st = vec2f(fract(0.5 + atan2(ray.z, ray.x + 0.0000001) * 0.15915494 + frame.lamp.y),
+                       acos(clamp(ray.y, -1.0, 1.0)) * 0.31830989)
+        let level = floor(frame.lamp.z)
+        let light = mix(atlas(st,level), atlas(st,min(7.0,level + 1.0)), fract(frame.lamp.z))
+        let rgb = light * frame.lamp.w
+        if frame.settings.w > 1.5 { pixel = vec4f(rgb,0.0) return }
+        let x = rgb * frame.settings.z
+        let top = x * (2.51 * x + vec3f(0.03))
+        let bottom = x * (2.43 * x + vec3f(0.59)) + vec3f(0.14)
+        pixel = vec4f(pow(clamp(top / bottom, vec3f(0.0), vec3f(1.0)), vec3f(0.45454545)),1.0)
+    }
+}

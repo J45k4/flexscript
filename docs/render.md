@@ -1,4 +1,64 @@
-# Shared native renderer
+# Shared 3D renderer
+
+## Building a 3D application
+
+Start with `import "engine";` and `ENGINE_AUTO`. Build a persistent scene of
+groups and mesh instances. Animate a group's local pose to move every child.
+The SDK maintains the world transforms, bounds, visible set, display detail,
+GPU caches, draw order and lighting passes. Applications that share this
+code benefit when they rebuild with an updated SDK.
+
+This native program renders one image. Positions and dimensions are
+millimetres, angles are millidegrees, and the camera looks along negative Z
+by default. The same geometry and lighting calls work in WebAssembly.
+
+```flex
+import "engine";
+
+fn main() {
+    let e=engine_create(960,600,64,ENGINE_AUTO);
+    if !e {return 1;}
+    let pivot=engine_group(e,0);
+    let gold=engine_pbr(e,0xffcb73,940,230,200,0,0);
+    let bead=engine_sphere(e,230,48);
+    let i=0;
+    while i<12 {
+        let spoke=engine_group(e,pivot);
+        let id=engine_add(e,spoke,bead,gold);
+        engine_position(e,id,1570,0,0);
+        engine_rotation(e,spoke,0,0,i*30000);
+        i=i+1;
+    }
+    engine_rotation(e,pivot,15000,31000,0);
+    let ok=engine_photo(e,"orbit.png",8,18,5000,50);
+    engine_close(e);
+    return !ok;
+}
+```
+
+The default scene gets a key light, contact shadows and a filmic display
+curve on capable devices. A glossy finish like the gold above brings in
+the SDK studio reflections automatically. Use `engine_sun`, `engine_emitter`,
+`engine_environment` or `engine_effects` to direct the lighting yourself.
+
+For a native window, replace `engine_create` with
+`engine_open("Orbit",960,600,64,ENGINE_AUTO)` and call `engine_render(e)`
+inside `while engine_update(e) { ... }`. In a browser, connect the
+[canvas host](../libs/engine/web.js) once and call `host.render()` after
+animation updates. Neither path requires per-object graphics API calls.
+
+See the [engine guide](../libs/engine/README.md) for materials, lights,
+HDR probes, camera controls, photo settings, resource limits, picking,
+profiling and backend capabilities. [Meridian](../examples/render/orrery-scene.flex)
+is a complete animated orrery. See a [sample exposure](../examples/render/meridian.webp).
+Its [native](../examples/render/orrery.flex)
+and [browser](../examples/render/orrery.html) hosts share the same scene.
+For an interior, try [Sunroom](../examples/render/kitchen/README.md).
+It uses a moving sun, backlit linen, light scattering and diffuse contact
+shading to light a [kitchen](../examples/render/sunroom.webp).
+For applications that need direct control of custom shaders or passes, the
+[context API](#context-based-application-renderer), [game adapters](game.md#draw-a-scene)
+and [RDNA4 film API](#native-rdna4-scene-engine) remain available.
 
 ## Native RDNA4 scene engine
 
@@ -21,9 +81,10 @@ the renderer into an existing program, use the `kernels` target and import
 
 The renderer accepts caller-owned vertex/fragment shader source and geometry.
 SetaScript shader modules compile through the installed compiler to GLSL,
-GLSL ES or WGSL; the native backend consumes GLSL. Browser adapters can consume
-the same SetaScript effect modules. The JS WebGL/WebGPU device implementations
-remain in Setaworld in this first extraction.
+GLSL ES or WGSL. The native backend consumes GLSL. The retained engine
+ships [WebGL 2](../libs/engine/webgl.js) and [WebGPU](../libs/engine/webgpu.js)
+adapters for its own SetaScript shaders. Setaworld keeps its custom browser
+renderer and application-specific passes.
 
 ## Device and lifetime
 
@@ -207,8 +268,9 @@ continue through that device.
 
 ## Standalone integration and verification
 
-Standalone consumers can vendor a pinned snapshot without depending on a
-neighboring source checkout:
+The installed SDK includes the retained engine. For the lower-level context
+API alone, standalone consumers can vendor a pinned snapshot without a
+neighboring source checkout.
 
 ```sh
 flexscript scripts/sync-render.flex -o /tmp/sync-render
@@ -225,10 +287,13 @@ for portable geometry, game timing, input and 3D rendering adapters.
 ```sh
 flexscript scripts/test-render.flex -o /tmp/test-render
 /tmp/test-render --compiler /absolute/path/to/flexscript
+/tmp/test-render --compiler /absolute/path/to/flexscript --engine-gl --web
 SDL_VIDEODRIVER=offscreen /tmp/test-render --compiler /absolute/path/to/flexscript --gpu
 ```
 
-The tests compile eight demo and shared effect modules and compare the eight
+The default suite includes the retained software renderer. `--engine-gl`
+adds headless EGL tests and `--web` builds both Wasm examples and runs them in Node.
+The tests compile eight demo and shared effect modules and compare all
 embedded shaders against fresh builds for all three targets. To refresh the
 embedded sources, run `FLEXSCRIPT=/path/to/flexscript python3 scripts/gen-render-shaders.py`.
 Device checks exercise actual GL pixels, shadow/no-shadow differences,

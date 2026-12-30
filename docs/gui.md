@@ -92,6 +92,7 @@ All GUI calls must run on the application's main thread.
 | `gui_quit()` | Close every remaining window and release the video subsystem. |
 | `gui_width(window)`, `gui_height(window)` | Current client size in window coordinates. |
 | `gui_pixel_width(window)`, `gui_pixel_height(window)` | Current drawable size in physical pixels. |
+| `gui_window_pixel_size(window,out)` | Write the requested display width and height in physical pixels as two 64-bit words. A software backbuffer may still have the previous size until the next present. Use the drawable size for readback. |
 | `gui_resize(window,w,h)` | Request a client size; the compositor may constrain it. |
 | `gui_title(window,title)` | Change the window title. |
 | `gui_show(window,visible)` | Show or hide the window. |

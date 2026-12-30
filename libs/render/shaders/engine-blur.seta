@@ -1,0 +1,27 @@
+plugin render.engine_blur v1 {}
+shader fragment {
+    struct Frame {
+        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
+        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
+        pan: vec4f, forward: vec4f
+    }
+    uniform frame: Frame binding(0)
+    texture source binding(1)
+    input uv: vec2f location(0)
+    output pixel: vec4f location(0)
+
+    fn main() -> void {
+        let st = uv
+        if frame.eye.w < 0.5 { st.y = 1.0 - st.y }
+        let sum = vec3f(0.0)
+        let weight = 0.0
+        for i in 0..21 {
+            let x = f32(i) - 10.0
+            let w = exp(-0.032 * x * x)
+            let delta = vec2f(4.0 * frame.screen.x * x, 0.0)
+            sum += sample_level(source, st + delta, 0.0).xyz * w
+            weight += w
+        }
+        pixel = vec4f(sum / weight, 1.0)
+    }
+}

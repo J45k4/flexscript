@@ -20,6 +20,11 @@ fn render_attach(window) {
             store64(d+72,1);return d;
         }
     }
+    return render__attach_gl(window);
+}
+// Explicit GL users need instancing and native targets even if a WebGPU
+// FFI shim is installed. Preserve automatic selection in render_attach.
+fn render__attach_gl(window) {
     if !gui_gl_current(window) {return 0;}
     let d=gui__zero(alloc(128),128);
     store64(d,window);store64(d+16,gui__zero(alloc(8192),8192));
@@ -135,6 +140,18 @@ fn render_delete(d,kind,id) {
     if kind==4 {render_gl(d,"glDeleteTextures",1,p,0,0,0,0);}
     if kind==5 {render_gl(d,"glDeleteFramebuffers",1,p,0,0,0,0);}
     if kind==6 {render_gl(d,"glDeleteRenderbuffers",1,p,0,0,0,0);}
+    return 1;
+}
+// Retire deleted GL-name records in streaming contexts. Call outside
+// render_close, which traverses the list while deleting live names.
+fn render_trim(d) {
+    if !d || load64(d+8) {return 0;}
+    let link=d+32;
+    while load64(link) {
+        let p=load64(link);
+        if load64(p+16) {link=p;}
+        else {store64(link,load64(p));syscall(11,p,24,0,0,0,0);}
+    }
     return 1;
 }
 fn render_upload(d,buffer,target,bytes,data,usage) {

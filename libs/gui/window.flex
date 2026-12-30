@@ -121,16 +121,27 @@ fn gui__create(title,width,height,flags,gl) {
     gui__dimensions(p);gui_error=0;return gui__handle(p);
 }
 fn gui_open(title,width,height,flags) {return gui__create(title,width,height,flags,0);}
+// EGL may return the same display for every surfaceless context. Repeated
+// eglInitialize calls do not give each caller a separate display lifetime.
+fn gui__egl_release_display(egl_lib,dpy,closing) {
+    let i=0;
+    while gui__records && i<32 {
+        let p=gui__records+i*704;
+        if p!=closing && load64(p+648)==2 && load64(p) && load64(load64(p)+16)==dpy {return 0;}
+        i=i+1;
+    }
+    return ffi_call(ffi_symbol(egl_lib,"eglTerminate"),dpy,0,0,0,0,0);
+}
 // gui_close also ships in canvas-only applications without gl.flex.
 fn gui__egl_close(p,window) {
     let st=load64(p);
     if st {
         let egl_lib=load64(st);let gl_lib=load64(st+8);let dpy=load64(st+16);
         if dpy {
-            if load64(st+48) {ffi_call(load64(st+48),dpy,0,0,0,0,0);}
+            if gui__gl_current==window && load64(st+48) {ffi_call(load64(st+48),dpy,0,0,0,0,0);}
             if load64(st+24) {ffi_call(ffi_symbol(egl_lib,"eglDestroySurface"),dpy,load64(st+24),0,0,0,0);}
             if load64(st+32) {ffi_call(ffi_symbol(egl_lib,"eglDestroyContext"),dpy,load64(st+32),0,0,0,0);}
-            ffi_call(ffi_symbol(egl_lib,"eglTerminate"),dpy,0,0,0,0,0);
+            gui__egl_release_display(egl_lib,dpy,p);
         }
         if gl_lib {ffi_close(gl_lib);}
         if egl_lib {ffi_close(egl_lib);}
@@ -166,6 +177,25 @@ fn gui_width(window) {let p=gui__record(window);if !p {return 0;}gui__dimensions
 fn gui_height(window) {let p=gui__record(window);if !p {return 0;}gui__dimensions(p);return load64(p+64);}
 fn gui_pixel_width(window) {let p=gui__record(window);if !p {return 0;}gui__dimensions(p);return load64(p+72);}
 fn gui_pixel_height(window) {let p=gui__record(window);if !p {return 0;}gui__dimensions(p);return load64(p+80);}
+// Requested display extent, as two 64-bit words. A software canvas can
+// retain its previous backbuffer until the first present after a resize.
+// Keep gui_pixel_width/height tied to that buffer for safe readback.
+fn gui_window_pixel_size(window,out) {
+    let p=gui__record(window);if !p || !out {return 0;}
+    if !gui__native && !load64(p+648) && load64(p+8) {
+        let query=ffi_symbol(gui__sdl,"SDL_GetWindowSizeInPixels");
+        if !query && !(gui__call("SDL_GetWindowFlags",load64(p),0,0,0,0,0)&8192) {
+            query=ffi_symbol(gui__sdl,"SDL_GetWindowSize");
+        }
+        if query {
+            ffi_call(query,load64(p),gui__scratch,gui__scratch+4,0,0,0);
+            let w=gui__i32(gui__scratch);let h=gui__i32(gui__scratch+4);
+            store64(out,w);store64(out+8,h);return 1;
+        }
+    }
+    if !gui__dimensions(p) {return 0;}
+    store64(out,load64(p+72));store64(out+8,load64(p+80));return 1;
+}
 // Density in thousandths, independent of pixel rounding at odd window sizes.
 fn gui_scale(window){let p=gui__record(window);if !p{return 0;}if load64(p+648)==2{return 1000;}if gui__native{return ws_scale(load64(p))*1000/120;}gui__dimensions(p);let w=load64(p+56);let h=load64(p+64);if w<1{w=1;}if h<1{h=1;}let x=load64(p+72)*1000/w;let y=load64(p+80)*1000/h;if y>x{return y;}return x;}
 fn gui_title(window,title) {

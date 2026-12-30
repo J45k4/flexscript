@@ -1,0 +1,203 @@
+plugin render.engine_post v1 {}
+shader fragment {
+    struct Frame {
+        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
+        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
+        pan: vec4f, forward: vec4f
+    }
+    uniform frame: Frame binding(0)
+    texture source binding(1)
+    texture bloom binding(3)
+    input uv: vec2f location(0)
+    output pixel: vec4f location(0)
+
+    fn display(linear: vec3f) -> vec3f {
+        let x = max(vec3f(0.0), linear * frame.settings.z)
+        let top = x * (2.51 * x + vec3f(0.03))
+        let bottom = x * (2.43 * x + vec3f(0.59)) + vec3f(0.14)
+        return pow(clamp(top / bottom, vec3f(0.0), vec3f(1.0)), vec3f(0.45454545))
+    }
+    // Opposed horizon samples cancel the first-order depth gradient of a
+    // sloping plane. Reject distant silhouettes and the empty background.
+    fn horizon(z: f32, other: f32, radius: f32) -> f32 {
+        if other <= 0.0 { return 0.0 }
+        let d = (z - other) / radius
+        return d * inversesqrt(1.0 + d * d) * max(0.0, 1.0 - abs(d) * 0.065)
+    }
+    // Lift an offset in pixels into camera space. The opaque target holds
+    // axial distance, so this also works with a shifted projection.
+    fn delta(ray: vec3f, z: f32, scale: f32, pixel: vec2f, depth: f32) -> vec3f {
+        return ray * (depth - z) + vec3f(pixel * (scale * depth),0.0)
+    }
+    // Central differences on smooth surfaces, one-sided at silhouettes.
+    fn tangent(st: vec2f, x: vec2f, ray: vec3f, z: f32, scale: f32) -> vec3f {
+        let a = sample_level(source,st + x * frame.screen.xy,0.0).w
+        let b = sample_level(source,st - x * frame.screen.xy,0.0).w
+        let baseline = x
+        // At a depth discontinuity a long baseline can bridge a narrow
+        // foreground object. Recover a local derivative before choosing
+        // the nearer neighbour.
+        if length(x) > 2.0 and abs(a + b - 2.0*z) > (length(x)*scale + 0.002)*z {
+            baseline = normalize(x) * 2.0
+            a = sample_level(source,st + baseline * frame.screen.xy,0.0).w
+            b = sample_level(source,st - baseline * frame.screen.xy,0.0).w
+        }
+        let u = delta(ray,z,scale,baseline,a)
+        let v = -delta(ray,z,scale,-baseline,b)
+        let tol = length(baseline) * scale * z
+        if abs(a - z) > 2.0 * abs(b - z) + tol { return v }
+        if abs(b - z) > 2.0 * abs(a - z) + tol { return u }
+        return u + v
+    }
+    // Twice the integral of (n.v cos(t) + n.d sin(t)) sin(t) in the
+    // slice between the view v and a screen-space tangent d.
+    fn arc(c: f32, nv: f32, nd: f32) -> f32 {
+        let s = max(0.0,1.0-c*c)
+        return nv*s + nd*(acos(clamp(c,-1.0,1.0)) - c*sqrt(s))
+    }
+    fn indirect(st: vec2f, z: f32, rgb: vec3f) -> vec3f {
+        let p = frame.screen.xy
+        let scale = 2.0 * p.y / max(0.001,frame.power.w)
+        let cell = floor(st / p)
+        let ray = vec3f((st - vec2f(0.5)) / p * scale,1.0)
+        let view = -normalize(ray)
+        // A half-float depth step can be wider than a pixel. Measure
+        // slopes over a roughly constant angular extent at high resolution.
+        let stride = clamp(floor(0.006 / scale + 0.5), 2.0, 20.0)
+        let x = tangent(st,vec2f(stride,0.0),ray,z,scale)
+        let y = tangent(st,vec2f(0.0,stride),ray,z,scale)
+        let n = cross(y,x)
+        if dot(n,n) < 0.000000000000000001 { return rgb }
+        n = normalize(n)
+        let nv = clamp(dot(n,view),0.001,1.0)
+        // The difference between two rounded depths can be off by
+        // one step. Central-difference slope error also grows with the
+        // distance from the centre. Project both onto the normal.
+        let error = abs(dot(ray,n)) * z * 0.0009765625
+        let reach = frame.power.x
+        let limit = min(0.32 / p.y, reach / (z * scale))
+        let shift = fract(52.982 * fract(dot(cell,vec2f(0.06711056,0.00583715))) + frame.screen.w)
+        let angle = shift * 0.78539816
+        let dir = vec2f(cos(angle),sin(angle))
+        let occlusion = 0.0
+        let radiance = vec3f(0.0)
+        for i in 0..8 {
+            let axis = vec3f(dir,0.0)
+            let side = normalize(axis - view * dot(view,axis))
+            let nd = dot(n,side)
+            let base = -nd * inversesqrt(nv*nv + nd*nd)
+            let horizon = base
+            let incoming = vec3f(0.0)
+            let jitter = fract(shift * 7.0 + f32(i) * 0.618034)
+            for j in 0..9 {
+                let t = (f32(j) + jitter) / 9.0
+                let off = floor(dir * (1.1 + t*t * limit) + vec2f(0.5))
+                let uv0 = st + off * p
+                if uv0.x > 0.0 and uv0.y > 0.0 and uv0.x < 1.0 and uv0.y < 1.0 {
+                    let sample0 = sample_level(source,uv0,0.0)
+                    let diff = delta(ray,z,scale,off,sample0.w)
+                    let dist = length(diff)
+                    let bias = max(0.055 * dist, error * (1.0 + 0.72 * length(off) / stride))
+                    let height = dot(diff,n) - bias
+                    if sample0.w > 0.0 and dist < reach and height > 0.0 {
+                        let c = dot(diff,view) / max(0.000001,dist)
+                        let fade = 1.0 - dist*dist / (reach*reach)
+                        let confidence = clamp(height / max(0.000001,bias),0.0,1.0)
+                        let test = mix(base,c - 0.024,fade*fade*confidence)
+                        if test > horizon {
+                            horizon = test
+                            incoming = min(vec3f(2.0),sample0.xyz)
+                        }
+                    }
+                }
+            }
+            let weight = max(0.0,arc(base,nv,nd) - arc(horizon,nv,nd)) * 0.125
+            occlusion += weight
+            radiance += incoming * weight
+            dir = vec2f(dir.x-dir.y,dir.x+dir.y) * 0.70710678
+        }
+        // Estimate diffuse reflectance from the compressed local radiance.
+        // Energy from occluders replaces part of the obscured sky term.
+        let albedo = rgb / (rgb + vec3f(0.22))
+        let visibility = 1.0 - min(0.94,occlusion * frame.power.y)
+        return rgb * visibility + radiance * albedo * frame.power.z
+    }
+    // Contrast-guided subpixel reconstruction for single-sample motion.
+    // Detect edges after luminance compression, filter in source space and
+    // reject a longer filter that would cross the local contrast envelope.
+    fn luma(rgb: vec3f) -> f32 {
+        let energy = max(0.0, dot(rgb, vec3f(0.2126,0.7152,0.0722)))
+        return sqrt(energy / (1.0 + energy))
+    }
+    fn antialias(st: vec2f, p: vec2f, center: vec3f) -> vec3f {
+        let v = luma(center)
+        let a = luma(sample_level(source, st - p, 0.0).xyz)
+        let b = luma(sample_level(source, st + vec2f(p.x,-p.y), 0.0).xyz)
+        let c = luma(sample_level(source, st + vec2f(-p.x,p.y), 0.0).xyz)
+        let d = luma(sample_level(source, st + p, 0.0).xyz)
+        let low = min(v,min(min(a,b),min(c,d)))
+        let high = max(v,max(max(a,b),max(c,d)))
+        if high - low < max(0.025, high * 0.105) { return center }
+        let edge = vec2f(c + d - a - b, a + c - b - d)
+        let floorV = max(0.008, (a + b + c + d) * 0.028)
+        let extent = min(abs(edge.x),abs(edge.y)) + floorV
+        let dir = p * clamp(edge / extent, vec2f(-6.0), vec2f(6.0))
+        let short = (sample_level(source, st - dir * 0.166667, 0.0).xyz +
+                     sample_level(source, st + dir * 0.166667, 0.0).xyz) * 0.5
+        let wide = short * 0.5 + (sample_level(source, st - dir * 0.5, 0.0).xyz +
+                                 sample_level(source, st + dir * 0.5, 0.0).xyz) * 0.25
+        let y = luma(wide)
+        if y < low or y > high { return mix(center,short,0.82) }
+        return mix(center,wide,0.82)
+    }
+    fn main() -> void {
+        let st = uv
+        if frame.eye.w < 0.5 { st.y = 1.0 - st.y }
+        let p = frame.screen.xy
+        let src = sample_level(source, st, 0.0)
+        let hdr = frame.settings.w > 1.5
+        let integrate = frame.lamp.x
+        // Geometry stores positive depth, the clear colour stores zero,
+        // and a completed linear sum carries a negative sample weight.
+        // Both passes can share one uniform block in the same submission.
+        if src.w < 0.0 { integrate = -1.0 }
+        let dark = 0.0
+        let depth = integrate >= 0.0 and hdr and src.w > 0.0 and frame.screen.z < 0.5
+        if depth and frame.power.x <= 0.0 {
+            let d = vec2f(1.0, 0.0)
+            for i in 0..10 {
+                let r = 1.25 + f32(i * i) * 0.00032 / p.y
+                let offset = d * p * r
+                let a = sample_level(source, st + offset, 0.0)
+                let b = sample_level(source, st - offset, 0.0)
+                let rad = max(0.00001, src.w * p.y * r * 0.75)
+                let pair = horizon(src.w, a.w, rad) + horizon(src.w, b.w, rad)
+                dark += clamp(pair - 0.08, 0.0, 1.0)
+                d = vec2f(0.36237489 * d.x - 0.93203242 * d.y, 0.93203242 * d.x + 0.36237489 * d.y)
+            }
+        }
+        let rgb = src.xyz
+        if integrate == 0.0 { rgb = antialias(st,p,rgb) }
+        let shaded = rgb * (1.0 - dark * 0.066)
+        if depth and frame.power.x > 0.0 { shaded = indirect(st,src.w,rgb) }
+        if integrate > 0.0 {
+            pixel = vec4f(shaded * integrate, -integrate)
+            return
+        }
+        let glow = vec3f(0.0)
+        let weight = 0.0
+        for i in 0..21 {
+            let y = f32(i) - 10.0
+            let w = exp(-0.032 * y * y)
+            let delta = vec2f(0.0, 4.0 * p.y * y)
+            glow += sample_level(bloom, st + delta, 0.0).xyz * w
+            weight += w
+        }
+        glow = glow / weight
+        let radius = st - vec2f(0.5)
+        let falloff = 1.0 - 0.52 * dot(radius, radius)
+        let colour = rgb + glow * 0.36
+        if hdr { colour = display(shaded + glow * 0.23) }
+        pixel = vec4f(colour * falloff, 1.0)
+    }
+}
