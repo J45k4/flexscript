@@ -123,6 +123,14 @@ fn small_casters(backend) {
     let s=en_vol_slots(g)+(part&65535)*en_vol_slot;
     check_engine(load64(s)==en_mesh(e,load64(mesh+72)) && load64(s+192)==6,
                  "small solid uses a light-grid LOD and retains repeated hits");
+    // A runtime LOD change can affect secondary shadows without a pose edit.
+    let coarse=load64(mesh+72);let threshold=load64(mesh+80);
+    check_engine(engine_lod(e,id,0,0),"unlink light-grid LOD");frame(e);
+    check_engine(load64(s)==mesh && !engine_stat(e,ENGINE_TRANSFORMS),
+                 "unlinking LOD updates the stationary caster immediately");
+    check_engine(engine_lod(e,id,coarse,threshold),"restore light-grid LOD");frame(e);
+    check_engine(load64(s)==en_mesh(e,coarse) && load64(s+192)==6,
+                 "relinking LOD restores the coarse caster without motion");
     let left=load64(s+136);
     engine_set_mesh(e,part,engine_box(e,120,20,16));frame(e);
     check_engine(load64(s+136)<left,"mesh replacement updates light-grid bounds at the same pose");

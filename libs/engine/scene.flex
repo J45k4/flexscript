@@ -567,6 +567,9 @@ fn engine_lod(e,mesh,coarse,under_pixels) {
         let dz=load64(m+56)-load64(c+56);
         if fixed3_root(dx*dx+dy*dy+dz*dz)+load64(c+64)>load64(m+64) {return 0;}
     }
+    // An existing light grid also selects primitive LOD. Without a pose
+    // change en_world can return before scheduling a grid update.
+    if load64(e+7136) && load64(m+120) {store64(e+7144,1);}
     // An explicit choice (including unlinking) overrides generation.
     store64(m+32,0);store64(m+72,coarse);store64(m+80,under_pixels);return en_reproject(e,1);
 }
