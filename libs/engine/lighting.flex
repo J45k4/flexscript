@@ -97,6 +97,18 @@ fn engine_radiance(world: vec3f, normal: vec3f, colour: vec3f, roughness: f32,
                    metallic: f32, coat: f32, ao: f32) -> vec3f {
     return engine_mapped_radiance(world,normal,normal,colour,roughness,metallic,coat,ao,0.0);
 }
+// Same light, environment and shadow evaluation as a brushed mesh, with an
+// explicit world-space grain for procedural fibres, fur and animated cloth.
+fn engine_anisotropic_radiance(world: vec3f, normal: vec3f, colour: vec3f, roughness: f32,
+                               metallic: f32, coat: f32, ao: f32, grain: vec3f, strength: f32) -> vec3f {
+    let n=epUnit(normal);
+    let tangent=grain-n*dot(n,grain);
+    let brush=vec4f(0.0,0.0,0.0,1.0);
+    if dot(tangent,tangent)>0.00000001 {
+        brush=vec4f(normalize(tangent),sqrt(1.0-0.9*clamp(strength,0.0,1.0)));
+    }
+    return epShade(world,n,n,colour,vec4f(0.0,roughness,metallic,coat),ao,0.0,brush);
+}
 fn engine_lit(world: vec3f, normal: vec3f, colour: vec3f, roughness: f32, metallic: f32) -> vec3f {
     return engine_display(engine_radiance(world,normal,colour,roughness,metallic,0.0,1.0));
 }

@@ -129,6 +129,10 @@ Pick a helper based on how much of the material you want to supply.
 - `engine_mapped_radiance(world,axis,normal,colour,roughness,metallic,coat,ao,variance)`
   separates the geometric normal from the perturbed shading normal.
   Pass zero variance for a smooth normal field.
+- `engine_anisotropic_radiance(world,normal,colour,roughness,metallic,coat,ao,grain,strength)`
+  uses the brushed material response with a world-space direction such as
+  the tangent of an animated lock of hair. Strength runs from 0 to 1.
+  Zero strength or a direction parallel to the normal gives isotropic light.
 - `engine_eye()`, `engine_sun_direction()`, `engine_sky_light(direction)`
   and `engine_shadow(world,axis)` expose the current view, direction to
   the sun, diffuse sky light and directional visibility.

@@ -3,7 +3,11 @@
 Use `import "cad";` for constructive geometry, assemblies and sampled playback.
 The library runs in native Flexscript and the checked VM. It uses millimetres
 at the document boundary and integer nanometres internally. It operates on
-tessellated solids.
+tessellated solids and indexed open surfaces.
+
+See [editable surfaces and characters](characters.md) for Loop subdivision,
+sculpting, shape keys, UV painting, rigging, simulated hair guides and
+replayable modifier stacks in native project history.
 
 For a JSON document with `units`, `nodes` and named `parts`, call
 `cg_mesh(j_parse(source))`. Check the returned object for an `error` field.

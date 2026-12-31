@@ -2,6 +2,7 @@
 // per source node, builds edge adjacency, applies the manifold boundary rule
 // and keeps each face's UV values independent at texture seams.
 import "surface.flex";
+import "../math/loop.flex";
 
 fn as_mid(dst,p,q) {
     let k=0;while k<40 {store64(dst+k,ax_round(load64(p+k)+load64(q+k),2));k=k+8;}
@@ -43,7 +44,7 @@ fn as_rules(vertices,edges) {
         if !q {as_neighbor(v,w,1);as_neighbor(w,v,1);}
         let k=0;while k<24 {
             let sum=load64(v+k)+load64(w+k);let x=ax_round(sum,2);
-            if q {x=ax_round(3*sum+load64(p+k)+load64(q+k),8);}
+            if q {x=loop_edge(sum,load64(p+k)+load64(q+k));}
             store64(edge+80+k,x);k=k+8;
         }
         edge=load64(edge+40);
@@ -52,12 +53,11 @@ fn as_rules(vertices,edges) {
         let n=load64(v+56);let boundary=load64(v+88);
         if (boundary && boundary!=2) || (!boundary && n<3) {return 0;}
         // beta*n = 5/8 - (3/8 + cos(2*pi/n)/4)^2
-        let c=375000+fixed3_cos(ax_round(360000,n))/4;let weight=625000-ax_round(c*c,1000000);
+        let weight=loop_weight(n);
         let k=0;while k<24 {
             let x=0;
             if boundary {x=ax_round(6*load64(v+k)+load64(v+96+k),8);}else {
-                let average=ax_round(load64(v+64+k),n);
-                x=ax_round(load64(v+k)*(1000000-weight)+average*weight,1000000);
+                x=loop_vertex(load64(v+k),n,load64(v+64+k),weight);
             }
             store64(v+120+k,x);k=k+8;
         }
