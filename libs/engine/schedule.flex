@@ -92,7 +92,12 @@ fn en_pack(e,count) {
         let n=load64(list+i*8);let entry=stamps+i*16;
         if i>=load64(e+360) || load64(entry)!=load64(n) || load64(entry+8)!=load64(n+232) {
             store64(entry,load64(n));store64(entry+8,load64(n+232));
-            en_instance(e,n,load64(p+40)+i*80);en_inc(e,ENGINE_PACKED_BYTES,80);
+            // A camera turn can shift a whole batch of static meshes into
+            // different slots. Convert each pose and material only once.
+            if load64(n+512)!=load64(n+232) {
+                en_instance(e,n,n+520);store64(n+512,load64(n+232));
+            }
+            en_copy(load64(p+40)+i*80,n+520,80);en_inc(e,ENGINE_PACKED_BYTES,80);
             if start<0 {start=i;}
         }else if start>=0 {
             let r=load64(p+56)+runs*16;store64(r,start);store64(r+8,i-start);

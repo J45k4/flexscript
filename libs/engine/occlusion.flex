@@ -1,5 +1,5 @@
 // Camera-independent visibility for diffuse sky light and finite emitters.
-// Rasterize the original mesh, including offscreen geometry, into a small
+// Rasterize the scene, including offscreen geometry, into a small
 // world-aligned opacity field. A ceiling and a tabletop can occupy the same
 // column. Neither the camera depth nor the sun depth can represent that.
 //
@@ -12,12 +12,12 @@ import "visibility.flex";
 global en_vol_side=128;
 global en_vol_levels=6;
 global en_vol_bytes=2396736; // sum of edge^3 for edges 128,64,...,4
-global en_vol_slot=184;
+global en_vol_slot=264;
 // Header: XYZ lower corner and cell size (mm), allocation bytes, high slot,
 // ambient reach (mm) and gain, dirty bounds [min,max), scene bounds,
-// 256 six level descriptors (ptr, side, x,y,z, width,height,depth),
-// 640 triangle scratch. Level data starts at 1024, followed by 32-bit hit
-// counts with a guard word, then one saved caster record per node slot.
+// 176 active hit cache, 256 six level descriptors (ptr, side, x,y,z,
+// width,height,depth), 640 vertex scratch. Level data starts at 1024,
+// followed by 32-bit hit counts with a guard word, then caster slots.
 fn en_vol_counts(g) {return g+1024+en_vol_bytes;}
 fn en_vol_slots(g) {return en_vol_counts(g)+en_vol_side*en_vol_side*en_vol_side*4+8;}
 fn en_vol_create(e) {
@@ -28,6 +28,7 @@ fn en_vol_create(e) {
     // the same sampling positions when effects return. en_vol_collect
     // below still checks that the current scene fits before using them.
     en_copy(g,e+8144,32);
+    en_vec(g+64,en_vol_side,en_vol_side,en_vol_side);
     let at=g+1024;let level=0;let w=en_vol_side;
     while level<en_vol_levels {
         let d=g+256+level*64;store64(d,at);store64(d+8,w);
@@ -36,8 +37,8 @@ fn en_vol_create(e) {
     return g;
 }
 // Each slot stores the old mesh, cutout and affine transform (120 bytes),
-// the desired mesh and cutout, then cached world bounds. Clean nodes need
-// no vertex work, even if an ancestor of a different branch moved.
+// the desired mesh and cutout, cached world bounds, node revision (184)
+// and up to eight coverage hits (192..263) for incremental removal.
 fn en_vol_collect(e,g) {
     let root=load64(e+64);let n=load64(root+16);let slots=en_vol_slots(g);
     let count=0;let box=g+112;
@@ -48,7 +49,9 @@ fn en_vol_collect(e,g) {
             if load64(mat+80)<=0 {mat=0;}
             store64(g+40,en_max(load64(g+40),index));
             store64(s+120,mesh);store64(s+128,mat);
-            if load64(s)!=mesh || !en_equal(s+16,n+128,104) {en_mesh_extent(s+136,n,mesh);}
+            // Mesh edits and inherited transforms both advance the node
+            // revision. Avoid comparing 13 pose words for each static caster.
+            if load64(s+184)!=load64(n+232) {en_mesh_extent(s+136,n,mesh);}
             let k=0;
             while k<24 {
                 let lo=load64(s+136+k);let hi=load64(s+160+k);
@@ -78,6 +81,12 @@ fn en_vol_collect(e,g) {
     return 2;
 }
 fn en_vol_hit(g,x,y,z,delta) {
+    let cache=load64(g+176);
+    if cache {
+        let hits=load64(cache)+1;store64(cache,hits);
+        if hits<=8 {store64(cache+hits*8,x|(y<<8)|(z<<16));}
+        else {store64(g+176,0);}
+    }
     let index=x+(y+z*en_vol_side)*en_vol_side;
     let count=en_vol_counts(g)+index*4;
     // Unaligned little-endian load with a padded final word. Preserve the
@@ -112,8 +121,7 @@ fn en_vol_covered(m,a,b,c,pa,pb,area) {
 }
 // Project onto the largest face of the area vector. Positions are in
 // 1/256 cells. A half-open edge rule counts shared triangle edges once.
-fn en_vol_triangle(g,src,mat,delta) {
-    let a=g+640;let b=a+48;let c=b+48;
+fn en_vol_triangle(g,a,b,c,src,mat,delta) {
     let axis=0;let area=en_vol_edge(a,b,load64(c),load64(c+8));let k=8;
     while k<24 {
         let q=en_vol_edge(a+k,b+k,load64(c+k),load64(c+k+8));
@@ -148,23 +156,100 @@ fn en_vol_triangle(g,src,mat,delta) {
     }
     return 1;
 }
+fn en_vol_vertex(g,pose,dst,x,y,z,scale,pitch) {
+    let k=0;
+    while k<24 {
+        let d=(load64(pose+k)-load64(g+k))*1000+en_axis(pose+24+k,x,y,z)*scale/1000;
+        let q=render__limit(d*256/pitch,0,en_vol_side*256-1);
+        store64(dst+k,q);store64(dst+k+24,q);k=k+8;
+    }
+    return 1;
+}
+// en_box duplicates corners for normals and UVs. Opaque boxes need just
+// eight position transforms. Match the diagonals and winding of en_box.
+fn en_vol_box(g,pose,src,scale,pitch,delta) {
+    let x=render_load_f32(src,1000000);let y= -render_load_f32(src+4,1000000);
+    let z= -render_load_f32(src+8,1000000);let v=g+640;let i=0;
+    while i<8 {
+        en_vol_vertex(g,pose,v+i*48,x*((i&1)*2-1),y*((i&2)-1),z*(((i>>1)&2)-1),scale,pitch);
+        i=i+1;
+    }
+    let axis=1;let u=2;let t=4;
+    while axis<=4 {
+        let a=v+axis*48;let b=a+u*48;let c=b+t*48;let d=a+t*48;
+        en_vol_triangle(g,a,b,c,0,0,delta);en_vol_triangle(g,a,c,d,0,0,delta);
+        a=v+u*48;c=v+t*48;
+        en_vol_triangle(g,a,v,c,0,0,delta);en_vol_triangle(g,a,c,c+u*48,0,0,delta);
+        let next=t;t=axis;axis=axis*2;u=next;
+    }
+    return 1;
+}
 fn en_vol_draw(g,pose,mesh,mat,delta) {
     let src=load64(mesh);let end=src+load64(mesh+8);let scale=load64(pose+96);
     let pitch=load64(g+24)*1000;
+    if !mat && load64(mesh+120) && load64(mesh+16)==36 && !load64(mesh+48) {
+        return en_vol_box(g,pose,src,scale,pitch,delta);
+    }
     while src<end {
         let i=0;
         while i<3 {
             let v=src+i*32;let dst=g+640+i*48;
             let x=render_load_f32(v,1000000);let y=render_load_f32(v+4,1000000);
-            let z=render_load_f32(v+8,1000000);let k=0;
-            while k<24 {
-                let d=(load64(pose+k)-load64(g+k))*1000+en_axis(pose+24+k,x,y,z)*scale/1000;
-                let q=render__limit(d*256/pitch,0,en_vol_side*256-1);
-                store64(dst+k,q);store64(dst+k+24,q);k=k+8;
-            }
+            en_vol_vertex(g,pose,dst,x,y,render_load_f32(v+8,1000000),scale,pitch);
             i=i+1;
         }
-        en_vol_triangle(g,src,mat,delta);src=src+96;
+        en_vol_triangle(g,g+640,g+688,g+736,src,mat,delta);src=src+96;
+    }
+    return 1;
+}
+// A cell has two samples per axis. Use this fixed world-space footprint
+// for solid primitive LOD, independent of the camera and direct shadows.
+// Keep the original bounds for grid fitting and the exact UVs for masks.
+fn en_vol_mesh(e,mesh,scale,cell) {
+    let diameter=4*load64(mesh+64)*scale;
+    while load64(mesh+120) && load64(mesh+72) && diameter<load64(mesh+80)*cell*1000 {
+        let next=en_mesh(e,load64(mesh+72));
+        // A user-supplied LOD can have an entirely different shape. Only
+        // substitute concentric primitives with identical axial extents.
+        if !load64(next+120) || load64(next+24)!=load64(mesh+24) ||
+           !en_equal(next+40,mesh+40,24) {return mesh;}
+        mesh=next;
+    }
+    return mesh;
+}
+// Every triangle projects onto two axes. If fewer than two axes of the
+// conservative bounds contain a sample centre, no triangle can contribute.
+fn en_vol_sampled(g,box) {
+    let cell=load64(g+24);let k=0;let axes=0;
+    while k<24 {
+        // Raster vertices round down to 1/256 cell before projection.
+        let lo=load64(box+k)-load64(g+k)-(cell+255)/256;
+        let hi=load64(box+24+k)-load64(g+k);
+        if (4*lo+cell-1)/(2*cell)<=(4*hi-cell)/(2*cell) {axes=axes+1;}
+        k=k+8;
+    }
+    return axes>=2;
+}
+fn en_vol_erase(g,s) {
+    // Overflow means no complete list was retained. Replay the old pose.
+    let n=load64(s+192);
+    if n>8 {return en_vol_draw(g,s+16,load64(s),load64(s+8),-1);}
+    while n {
+        let xyz=load64(s+192+n*8);
+        en_vol_hit(g,xyz&255,(xyz>>8)&255,xyz>>16,-1);n=n-1;
+    }
+    return 1;
+}
+// An in-place vertex edit keeps the mesh pointer and can leave the pose
+// unchanged. Retire each old contribution while its vertices still exist.
+fn en_vol_before_mesh_edit(e,mesh) {
+    let g=load64(e+7136);let slots=en_vol_slots(g);let i=1;
+    while i<=load64(g+40) {
+        let s=slots+i*en_vol_slot;
+        if load64(s)==mesh {
+            en_vol_erase(g,s);store64(s,0);store64(s+184,0);store64(e+7144,1);
+        }
+        i=i+1;
     }
     return 1;
 }
@@ -180,12 +265,23 @@ fn en_vol_edit(e,g) {
     let i=1;
     while i<=load64(g+40) {
         let s=slots+i*en_vol_slot;let mesh=load64(s+120);let mat=load64(s+128);
-        let pose=load64(e+64)+i*en_node_bytes+128;
-        if mode==2 || mesh!=load64(s) || mat!=load64(s+8) || (mesh && !en_equal(s+16,pose,104)) {
-            if mode!=2 && load64(s) {en_vol_draw(g,s+16,load64(s),load64(s+8),-1);}
-            if mesh {en_vol_draw(g,pose,mesh,mat,1);en_copy(s+16,pose,104);}
+        let node=load64(e+64)+i*en_node_bytes;let pose=node+128;
+        let revision=load64(node+232);
+        if mesh && !mat {mesh=en_vol_mesh(e,mesh,load64(pose+96),load64(g+24));}
+        // A tint can advance the revision without moving the caster.
+        if mode==2 || mesh!=load64(s) || mat!=load64(s+8) ||
+           (mesh && revision!=load64(s+184) && !en_equal(s+16,pose,104)) {
+            if mode!=2 && load64(s) {en_vol_erase(g,s);}
+            if mesh {
+                store64(s+192,0);
+                if en_vol_sampled(g,s+136) {
+                    store64(g+176,s+192);en_vol_draw(g,pose,mesh,mat,1);store64(g+176,0);
+                }
+                en_copy(s+16,pose,104);
+            }
             store64(s,mesh);store64(s+8,mat);
         }
+        if mesh {store64(s+184,revision);}
         store64(s+120,0);store64(s+128,0);i=i+1;
     }
     store64(e+7144,0);return 1;
@@ -262,7 +358,6 @@ fn en_vol_plan(e) {
         if !g {g=en_vol_create(e);fresh=1;}
         if !g {return 0;}
         store64(e+7136,g);
-        en_vec(g+64,en_vol_side,en_vol_side,en_vol_side);en_vec(g+88,0,0,0);
         if load64(e+7144) && !en_vol_edit(e,g) {store64(e+7144,2);active=0;}
     }
     if g && !active {
@@ -271,6 +366,8 @@ fn en_vol_plan(e) {
     }
     if g {
         let bytes=en_vol_levels_dirty(g,fresh);
+        // Mesh edits between frames also contribute to the next dirty box.
+        en_vec(g+64,en_vol_side,en_vol_side,en_vol_side);en_vec(g+88,0,0,0);
         if bytes && gpu {
             en_inc(e,ENGINE_TEXTURE_BYTES,bytes);store64(p+128,load64(p+128)|4096);
         }

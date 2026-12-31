@@ -272,6 +272,12 @@ fn en_gl_draw(e) {
         render_gl(d,"glBindTextureUnit",3,load64(g+32),0,0,0,0);
         if !en_gl_begin(e,d,g,load64(g+48),0xffffff) {return 0;}
     }
+    // The device stays current throughout the command list. Resolve the
+    // two per-batch calls once instead of looking up the window for every
+    // mesh in the shadow, pre-depth, colour and reflection passes.
+    let bind_vao=gui_gl_cached_proc(load64(d),"glBindVertexArray");
+    let draw=gui_gl_cached_proc(load64(d),"glDrawArraysInstancedBaseInstance");
+    if !bind_vao || !draw {return 0;}
     let main=0;let mirrored=0;
     while i<load64(p+80) || !main {
         let cmd=load64(p+72)+i*40;
@@ -307,7 +313,12 @@ fn en_gl_draw(e) {
             if pass!=previous {
                 let program=load64(g);if pass<=ENGINE_DEPTH_PASS {program=load64(g+144);}
                 render_gl(d,"glUseProgram",program,0,0,0,0,0);
-                en_gl_pass(d,g,pass);previous=pass;
+                en_gl_pass(d,g,pass);
+                // The prepass covers every opaque instance, including
+                // cutouts. Keep that depth read-only during shading so
+                // hidden fragments can be rejected before lighting.
+                if pass==ENGINE_OPAQUE_PASS && previous==ENGINE_DEPTH_PASS {render_depth_write(d,0);}
+                previous=pass;
             }
             if t!=bound {
                 let k=0;
@@ -318,8 +329,8 @@ fn en_gl_draw(e) {
                 }
                 bound=t;
             }
-            render_gl(d,"glBindVertexArray",load64(a+104),0,0,0,0,0);
-            render_gl(d,"glDrawArraysInstancedBaseInstance",4,0,load64(a+16),load64(cmd+32),load64(cmd+24),0);
+            ffi_call(bind_vao,load64(a+104),0,0,0,0,0);
+            ffi_call(draw,4,0,load64(a+16),load64(cmd+32),load64(cmd+24),0);
             i=i+1;
         }
     }
