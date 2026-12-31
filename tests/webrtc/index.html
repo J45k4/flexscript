@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Running</title>
+<script type="module">
+import {instantiateFlexscript} from "./wasm-host.js"
+import {connectWebRTC} from "./web.js"
+
+try {
+    const wasm = await (await fetch("./loopback.wasm")).arrayBuffer()
+    const {exports:e,instance} = await instantiateFlexscript(wasm)
+    const device = connectWebRTC(instance)
+    let result = e.main()
+    const until = performance.now() + 20000
+    function tick() {
+        device.pump()
+        if (!result) result = e.loopback()
+        if (result || performance.now() > until) {
+            device.close()
+            document.title = result === 1n ? "PASS" : "WebRTC result " + result
+        } else setTimeout(tick,10)
+    }
+    tick()
+} catch (error) {
+    document.title = String(error)
+}
+</script>

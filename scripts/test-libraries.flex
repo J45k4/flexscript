@@ -156,6 +156,11 @@ fn suite(compiler) {
     tl_compile(sdk,source,t_binary,0);
     t_assert(h_exists(h_join(share,"docs/game-multiplayer.md")),"multiplayer guide bundled");
     t_assert(h_exists(h_join(share,"libs/game/net/host.js")) && h_exists(h_join(share,"libs/game/net/client.js")),"game socket adapters bundled");
+    t_assert(h_equal(h_read("libs/webrtc/web.js"),h_read(h_join(share,"libs/webrtc/web.js"))) &&
+             h_equal(h_read("platform/wasm-host.js"),h_read(h_join(share,"platform/wasm-host.js"))),"installed WebRTC and Wasm adapters");
+    h_save(source,"import \"webrtc\"; fn main(){return rtc_available() || rtc_offer(RTC_ORDERED);}");
+    tl_compile(sdk,source,t_binary,0);
+    h_ok(h_args(sdk,"--target","wasm32",source,"-o",h_join(t_work,"peer.wasm")));
     h_save(source,"import \"game\"; import \"game/socket.flex\"; fn main(){return !game_client(1,1,0) || !game_server(1,1,1,1,0,0);}");
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,0);
     h_compile(h_join(second,"bin/flexscript"),h_join(share,"examples/relay/run.flex"),t_binary);

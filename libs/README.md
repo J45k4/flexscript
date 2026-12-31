@@ -54,6 +54,8 @@ low-level adapters in `lib/` remain available and can be imported directly.
   handle binary and URI encoding, calendar arithmetic, time zones and intervals.
 - [`websocket`](websocket/README.md): native RFC 6455 framing and upgrades, with
   incremental client/server codecs and verified TCP/TLS/mTLS stream helpers.
+- [`webrtc`](webrtc/README.md) connects browser peers over ordered, unordered
+  or lossy binary data channels. Applications choose how to exchange invites.
 - [`video`](video/README.md) reads MP4, M4A and MOV and [encodes and decodes](video/export.md)
   H.264, HEVC and AAC-LC. It supports queued recording, [live fragmented MP4
   and instant replay](video/streaming.md), Annex B and QuickTime movies.

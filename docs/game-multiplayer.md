@@ -2,6 +2,10 @@
 
 Import `"game/online.flex"` to run one authoritative server and local client prediction from the same Flexscript file. Import `"game"` for the full [engine](game.md), or `"game/multiplayer.flex"` for just the clock and replication code. All three work in native and Wasm builds. Only the optional socket adapters need a network runtime.
 
+For a browser-hosted match on a static site, [`import "webrtc";`](../libs/webrtc/README.md)
+provides peer-to-peer binary messages. Keep the simulation on one peer,
+send inputs to it and send snapshots back over separate channels for each guest.
+
 ## Quick start
 
 Save this complete eight-player room as `my-game.flex`.
