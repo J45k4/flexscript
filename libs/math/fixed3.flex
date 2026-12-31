@@ -1,9 +1,18 @@
 // Device-free fixed-point math for the game and render libraries.
 // Unit vectors use millionths, angles use millidegrees.
 fn fixed3_root(n) {
-    if n<=0 {return 0;}let bit=4611686018427387904;let r=0;
-    while bit>n {bit=bit>>2;}
-    while bit {if n>=r+bit {n=n-r-bit;r=(r>>1)+bit;}else {r=r>>1;}bit=bit>>2;}return r;
+    if n<=0 {return 0;}
+    // Start above sqrt(n), then converge monotonically to its integer floor.
+    let x=n;let shift=1;
+    if x>=4294967296 {x=x>>32;shift=shift+16;}
+    if x>=65536 {x=x>>16;shift=shift+8;}
+    if x>=256 {x=x>>8;shift=shift+4;}
+    if x>=16 {x=x>>4;shift=shift+2;}
+    if x>=4 {shift=shift+1;}
+    let r=1<<shift;
+    let next=(r+n/r)/2;
+    while next<r {r=next;next=(r+n/r)/2;}
+    return r;
 }
 fn fixed3_normalize(v) {
     let largest=0;let i=0;while i<3 {let x=load64(v+i*8);if x<0 {x=-x;}if x>largest {largest=x;}i=i+1;}

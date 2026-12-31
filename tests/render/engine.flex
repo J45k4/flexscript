@@ -875,6 +875,42 @@ fn light_changes(backend) {
     }
     engine_close(e);return 1;
 }
+fn software_fast_path() {
+    check_engine(fixed3_root(-1)==0 && fixed3_root(0)==0 && fixed3_root(1)==1 &&
+                 fixed3_root(9223372036854775807)==3037000499,"integer root boundaries");
+    let r=3037000499;let valid=1;
+    while r>0 {
+        let n=r*r;
+        if fixed3_root(n-1)!=r-1 || fixed3_root(n)!=r || fixed3_root(n+1)!=r {valid=0;}
+        r=r/2;
+    }
+    check_engine(valid,"integer roots around exact squares");
+
+    // Two windings and an offscreen triangle share one mesh. Without texture
+    // filtering or shadows, deferred and eager lighting must agree exactly.
+    let e=fixture(96,96,4,ENGINE_SOFTWARE);
+    engine_effects(e,0,0,1000);
+    engine_camera(e,0,0,2000,0,0,0,1900000,5,12000);
+    let data=engine_buffer(9*32);let i=0;
+    while i<3 {
+        let x=i*900-450;if i==2 {x=3000;}
+        let dx=350;if i==1 {dx= -350;}
+        engine_vertex(data,i*3,x-dx,-500,0,0,0,1000,0,0);
+        engine_vertex(data,i*3+1,x+dx,-500,0,0,0,1000,0,0);
+        engine_vertex(data,i*3+2,x,500,0,0,0,1000,0,0);
+        i=i+1;
+    }
+    let mesh=engine_mesh(e,data,9);engine_buffer_free(data,9*32);
+    check_engine(engine_add(e,0,mesh,engine_material(e,0xec4523)),"fast shading fixture");
+    frame(e);
+    let bytes=96*96*4;let reference=engine_buffer(bytes);
+    en_copy(reference,engine_rgba(e),bytes);
+    check_engine(!en_equal(reference,pixel(e,28,48),3) && !en_equal(reference,pixel(e,68,48),3),
+                 "both windings visible");
+    engine_profile(e,ENGINE_FAST,16667);frame(e);
+    check_engine(en_equal(reference,engine_rgba(e),bytes),"fast shading preserves both windings");
+    engine_buffer_free(reference,bytes);engine_close(e);return 1;
+}
 fn software_filters() {
     let e=fixture(13,9,4,ENGINE_SOFTWARE);
     engine_effects(e,ENGINE_POST,0,1000);frame(e);
@@ -1560,7 +1596,7 @@ fn suite(backend) {
     sunlit_air(backend);penumbra(backend);sky(backend);studio_backdrop(backend);return 1;
 }
 fn main(argc,argv) {
-    h_environment(argc,argv);hierarchy();shutter_times();policies();irradiance();preview_host();software_filters();rounded_edges();turned_normals();detail_seams();
+    h_environment(argc,argv);hierarchy();shutter_times();policies();irradiance();preview_host();software_fast_path();software_filters();rounded_edges();turned_normals();detail_seams();
     desktop_profiles();fps_walking();ray_bundle();film_layout();texture_filtering(ENGINE_SOFTWARE);suite(ENGINE_SOFTWARE);check_destructible_scene(ENGINE_SOFTWARE);
     let i=1;let gpu=0;let window=0;let rays=0;let film=0;let rdna=0;
     while i<argc {
