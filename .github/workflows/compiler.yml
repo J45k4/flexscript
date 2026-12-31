@@ -69,6 +69,7 @@ jobs:
       - name: Generate the macOS game and test sources
         run: |
           mkdir -p build/macos
+          build/stage2 --target macos-cxx tests/platforms/macos.flex -o build/macos/platform.cpp
           game=build/gameslop/laituri09
           for name in match versus navigation bots fields network capture; do
             build/stage2 --target macos-cxx "$game/tests/$name.flex" -o "build/macos/$name.cpp"
@@ -179,22 +180,32 @@ jobs:
           if ($LASTEXITCODE) { throw 'Laituri 09 image check failed' }
 
   macos:
-    name: macOS C++17 game, software renderer and TCP
+    name: macOS ${{ matrix.arch }} C++17 game, software renderer and TCP
     needs: bootstrap
-    runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            arch: x86_64
+          - runner: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - *checkout
       - *download
       - name: Extract the generated sources
         run: tar -xf "$RUNNER_TEMP/toolchain.tar" build/macos
-      - name: Run the gameplay and TCP tests
+      - name: Test native dispatch, gameplay and TCP
         run: |
-          for name in match versus navigation bots fields network capture laituri09; do
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          for name in platform match versus navigation bots fields network capture laituri09; do
             clang++ -std=c++17 -iquote . -Wl,-rpath,@executable_path/Frameworks -O1 -fno-fast-math -ffp-contract=off \
               "build/macos/$name.cpp" -o "build/macos/$name"
           done
           cd build/macos
+          ./platform "$(uname -m)"
           for name in match versus navigation bots fields network; do
             "./$name"
           done

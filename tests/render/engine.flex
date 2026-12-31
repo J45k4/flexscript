@@ -895,9 +895,9 @@ fn software_fast_path() {
     while i<3 {
         let x=i*900-450;if i==2 {x=3000;}
         let dx=350;if i==1 {dx= -350;}
-        engine_vertex(data,i*3,x-dx,-500,0,0,0,1000,0,0);
-        engine_vertex(data,i*3+1,x+dx,-500,0,0,0,1000,0,0);
-        engine_vertex(data,i*3+2,x,500,0,0,0,1000,0,0);
+        engine_vertex(data,i*3,x-dx,-500,0,-600,0,800,0,0);
+        engine_vertex(data,i*3+1,x+dx,-500,0,600,0,800,0,0);
+        engine_vertex(data,i*3+2,x,500,0,0,600,800,0,0);
         i=i+1;
     }
     let mesh=engine_mesh(e,data,9);engine_buffer_free(data,9*32);

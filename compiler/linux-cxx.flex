@@ -97,7 +97,13 @@ fn lc_builtins() {
     p_text("  return uint32_t(fs_call(f,a,b,c,d,e,g));\n");
     p_text("}\n");
     p_text("static inline U cc_op126(U p){__builtin_prefetch((const void*)p);return 0;}\n");
-    p_text("static inline U cc_op127(U f,U a){return fs_call(f,a,0,0,0,0,0);}\n");
+    p_text("static inline U cc_op127(U f,U a){");
+    if program_os==PLATFORM_MACOS {
+        // machine.call1 invokes x86-64 code. The SDK's signed FFI trampoline
+        // is the only portable entry passed through this lowering on ARM64.
+        p_text("\n#if defined(__aarch64__)\n  if(f!=U(fs_words))return 0;\n#endif\n");
+    }
+    p_text("return fs_call(f,a,0,0,0,0,0);}\n");
     return lc_atomics();
 }
 fn lc_linux_abi() {

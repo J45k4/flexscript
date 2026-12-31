@@ -5,7 +5,6 @@
 // SysV: one descriptor argument, nonvolatile registers preserved. Alpha uses
 // exact rounded /255 premultiplication and bounded integer-equivalent division.
 import "../../lib/native.flex";
-import "../../lib/platform/host.flex";
 fn im_native_emit(code) {
     // CPUID feature test, preserving RBX
     im_code(code+128,"53b8010000000fa281e10002080031c081f9000208000f94c05bc3");
@@ -25,8 +24,7 @@ fn image_acceleration(c,enabled) {
     if c<=0 {return 0;}
     if enabled<0 {return load64(c+16)!=0;}
     store64(c+16,0);store64(c+24,0);store64(c+32,0);
-    // The macOS C++ target also runs on ARM64, where x86 CPUID traps.
-    if !enabled || platform_macos() {return 0;}
+    if !enabled {return 0;}
     let code=load64(c+8);
     if !code {
         code=alloc(4096);if code<=0 {return 0;}

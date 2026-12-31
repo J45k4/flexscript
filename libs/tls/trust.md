@@ -44,7 +44,10 @@ There is no global cache. Load a new handle to pick up trust changes.
 The [Windows runtime](../../platform/windows/trust.flex) opens the current
 user's logical `ROOT` store read-only. It requests server authentication
 from `CertGetCertificateChain` for each candidate and accepts only single-root
-chains with no reported errors. Enumeration uses cached data and disables
+chains with no reported errors. If Windows reports `NTE_BAD_ALGID` for a
+certificate, the runtime excludes that certificate and continues enumeration.
+Other failures of the chain API abort the snapshot.
+Enumeration uses cached data and disables
 automatic root updates and issuer downloads. The snapshot can therefore
 omit roots that Windows would otherwise retrieve on demand.
 

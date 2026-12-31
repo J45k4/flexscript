@@ -38,7 +38,14 @@ build/hello
 
 The adapter covers the file, memory, clock, integer FFI and socket operations
 used by [Laituri 09](https://github.com/J45k4/gameslop/tree/master/laituri09#macos).
-It targets Apple silicon and Intel Macs. Unsupported calls return `-ENOSYS`.
+Apple Clang selects the CPU when it compiles the generated source. On Apple
+silicon, the image library uses scalar kernels and the SDK uses its native
+ARM64 trampoline for calls with extended argument lists. Intel Macs can
+still use x86 image kernels when the CPU and memory permissions allow it.
+Regenerate the C++ source with the updated compiler before rebuilding an
+older application for Apple silicon.
+
+Unsupported system calls return `-ENOSYS`.
 Linux clone threads, the Linux JIT and a native macOS compiler bootstrap
 are outside this subset. Use `-iquote` so the checkout's `VERSION` file
 cannot hide the standard library's `<version>` on a case-insensitive volume.
