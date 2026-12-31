@@ -1118,6 +1118,11 @@ also validates any detail views that reference the changed sheet.
 
 ## Engineering Simulation & Optimization
 
+See [motor and drive analysis](motor.md) for the nine individual studies,
+the coupled `cad_motor_review` report, geometry measurements,
+limitations and native numerical tests. Import `cad/motor.flex` for JSON
+profiles or `cad/motor-project.flex` to bind a profile to a project mesh.
+
 Portable IEEE binary64 solvers (native x86-64 hardware `f64` lowerings via
 `lib/gpu.flex`, VM and WASM compatible, zero external solver dependencies):
 
