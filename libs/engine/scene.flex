@@ -78,7 +78,7 @@ global ENGINE_ADAPTIVE= -1;
 global ENGINE_CLAMP=0;
 global ENGINE_REPEAT=1;
 global ENGINE_MIRROR=2;
-global en_node_bytes=512;
+global en_node_bytes=600;
 
 fn engine_scene(e) {return e;}
 fn engine_width(e) {return load64(e+8);}
@@ -167,6 +167,7 @@ fn en_dimensions(w,h) {
 // 368 projected diameter, 376 subtree no-cull flag, 384 colour override, 392 free link.
 // 400 projection rectangle, 464 signed projection epoch (negative if culled),
 // 472 signed group epoch, 480 pre-occlusion mesh, key, pass, intersects view.
+// 512 packed revision, 520 cached 80-byte instance independent of draw order.
 fn en_node(e,id) {
     let index=id&65535;
     if !e || id<=0 || !index || index>load64(e) {return 0;}
@@ -539,6 +540,7 @@ fn engine_update_mesh(e,id,vertices,count) {
     if !m || (load64(m+32)!=3 && load64(m+32)!=4) || count!=load64(m+16) || !vertices {return 0;}
     if en_equal(load64(m),vertices,count*32) {return 1;}
     let box=en_measure_mesh(e,vertices,count);if !box {return 0;}
+    if load64(e+7136) {en_vol_before_mesh_edit(e,m);}
     en_copy(load64(m),vertices,count*32);en_bound_mesh(m,box);store64(m+32,4);
     let passes=engine_pass_packet(e);if passes {store64(ep_geometry(passes,id)+48,1);}
     let i=1;let root=load64(e+64);

@@ -1,2 +1,4 @@
 # HTTP framing fixtures must preserve exact bytes, including CRLF boundaries.
 tests/tooling/http-responses/* binary
+# The native renderer checks the exact source bytes against the shader bundle.
+libs/engine/rays.comp text eol=lf

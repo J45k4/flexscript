@@ -109,6 +109,49 @@ fn ceiling_light(e) {
     engine_sun(e,-1,1,1,0,0);
     return engine_softbox(e,0,0,2550,0,0,0,0,1750,1440,0,0xffffff,8000,126);
 }
+fn small_casters(backend) {
+    let e=fixture(96,54,24,backend);canopy(e);frame(e);
+    let g=load64(e+7136);let bytes=en_vol_slots(g)-(g+1024);
+    let before=engine_buffer(bytes);en_copy(before,g+1024,bytes);
+    // Place a bevel across one sample on all three axes. Multiple faces
+    // share the cell, so a list of unique cell IDs would lose hits.
+    let cell=load64(g+24);let mid=cell*64+cell/4;
+    let x=load64(g)+mid;let y=load64(g+8)+mid;let z=load64(g+16)+mid;
+    let id=engine_rounded_box(e,18,20,16,3,1);let mesh=en_mesh(e,id);
+    let part=engine_add(e,0,id,engine_material(e,0x625e50));
+    engine_position(e,part,x,y,z);frame(e);
+    let s=en_vol_slots(g)+(part&65535)*en_vol_slot;
+    check_engine(load64(s)==en_mesh(e,load64(mesh+72)) && load64(s+192)==6,
+                 "small solid uses a light-grid LOD and retains repeated hits");
+    let left=load64(s+136);
+    engine_set_mesh(e,part,engine_box(e,120,20,16));frame(e);
+    check_engine(load64(s+136)<left,"mesh replacement updates light-grid bounds at the same pose");
+    engine_set_mesh(e,part,id);frame(e);
+    check_engine(load64(s+136)==left && load64(s+192)==6,"restored caster recovers bounds and coverage");
+    engine_position(e,part,x+cell,y,z);engine_rotation(e,part,11000,28000,8000);frame(e);
+    check_engine(engine_stat(e,ENGINE_TRANSFORMS)==1 && !engine_stat(e,ENGINE_GEOMETRY_BYTES),
+                 "moving a small caster reuses its geometry");
+    engine_scale(e,part,8000);frame(e);
+    check_engine(load64(s)==mesh && load64(s+192)>8,"large caster uses the original mesh and replay");
+    engine_scale(e,part,1000);engine_position(e,part,x+cell/4,y+cell/4,z+cell/4);frame(e);
+    check_engine(!load64(s+192),"a solid between coverage samples contributes no hits");
+    engine_remove(e,part);frame(e);
+    check_engine(en_equal(before,g+1024,bytes),"moving and removing a caster restores all levels and counts");
+    // A dynamic mesh can change shape at the same address and pose.
+    let narrow=en_mesh(e,engine_box(e,260,90,520));
+    let wide=en_mesh(e,engine_box(e,1240,90,520));
+    let changing=engine_dynamic_mesh(e,load64(narrow),36);
+    let panel=engine_add(e,0,changing,engine_material(e,0x625e50));
+    engine_position(e,panel,0,1370,0);frame(e);
+    let first=engine_buffer(en_vol_bytes);en_copy(first,g+1024,en_vol_bytes);
+    check_engine(engine_update_mesh(e,changing,load64(wide),36),"reshape a caster in place");
+    frame(e);
+    check_engine(!en_equal(first,g+1024,en_vol_bytes),"in-place mesh edit changes secondary shadows");
+    engine_remove(e,panel);frame(e);
+    check_engine(en_equal(before,g+1024,bytes),"removing a reshaped caster leaves no stale hits");
+    engine_buffer_free(first,en_vol_bytes);
+    engine_buffer_free(before,bytes);engine_close(e);return 1;
+}
 fn diffuse_shadows(backend) {
     let e=fixture(160,90,16,backend);let top=canopy(e);
     frame(e);let shade=load8(pixel(e,80,59));let volume=load64(e+7136);
@@ -211,6 +254,20 @@ fn retained_casters(backend) {
     frame(e);engine_position(e,b,6200,0,0);frame(e);
     check_engine(engine_stat(e,ENGINE_PACKED_BYTES)==80 && load64(load64(engine_packet(e)+56))==1,
                  "a changed offscreen caster refreshes its own slot");
+    let data=load64(engine_packet(e)+40);let expected=engine_buffer(80);
+    en_instance(e,en_node(e,b),expected);
+    engine_camera(e,6200,0,5000,6200,0,0,1900000,10,100000);frame(e);
+    check_engine(en_equal(data,expected,80) && !engine_stat(e,ENGINE_TRANSFORMS),
+                 "camera changes draw order without changing the instance payload");
+    engine_tint(e,a,0xd02263);
+    engine_camera(e,0,0,5000,0,0,0,1900000,10,100000);frame(e);
+    en_instance(e,en_node(e,a),expected);
+    check_engine(en_equal(data,expected,80),"new tint survives a return to the original slot");
+    engine_remove(e,a);let next=engine_add(e,0,mesh,m);frame(e);
+    en_instance(e,en_node(e,next),expected);
+    check_engine((next&65535)==(a&65535) && en_equal(data,expected,80),
+                 "reused node slot starts with its own transform and material");
+    engine_buffer_free(expected,80);
     engine_close(e);return 1;
 }
 fn tracking(backend) {
@@ -1554,7 +1611,8 @@ fn film_device(rays) {
     engine_buffer_free(a,bytes);engine_buffer_free(b,bytes);engine_close(e);return 1;
 }
 fn suite(backend) {
-    first_person(backend);tracking(backend);motion(backend);retained_casters(backend);diffuse_shadows(backend);photo_policy(backend);
+    first_person(backend);tracking(backend);motion(backend);retained_casters(backend);small_casters(backend);
+    diffuse_shadows(backend);photo_policy(backend);
     visibility(backend);instancing(backend);articulated(backend);layers(backend);clipping(backend);mapped_surfaces(backend);
     light_changes(backend);display_detail(backend);dense_detail(backend);automatic_lighting(backend);brushed_metal(backend);
     sunlit_air(backend);penumbra(backend);sky(backend);studio_backdrop(backend);return 1;
