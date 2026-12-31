@@ -56,20 +56,31 @@ jobs:
           build/build-tools --compiler build/stage2
       - name: Cross-compile the Windows x64 compiler
         run: build/stage2 --target windows-x86_64 compiler/main.flex -o build/flexscript.exe
-      - name: Generate the macOS example and test sources
+      # Use the same game sources on all three platforms. Compile them with
+      # the SDK under test, independently of the game's standalone SDK pin.
+      - name: Check out Laituri 09 for desktop integration tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: J45k4/gameslop
+          ref: 9b7dc305d59b820b6c99b89f33f1be314e237067
+          path: build/gameslop
+          sparse-checkout: laituri09
+          persist-credentials: false
+      - name: Generate the macOS game and test sources
         run: |
           mkdir -p build/macos
-          for name in match versus navigation bots fields network; do
-            build/stage2 --target macos-cxx tests/quay/$name.flex -o build/macos/$name.cpp
+          game=build/gameslop/laituri09
+          for name in match versus navigation bots fields network capture; do
+            build/stage2 --target macos-cxx "$game/tests/$name.flex" -o "build/macos/$name.cpp"
           done
-          build/stage2 --target macos-cxx examples/quay/main.flex -o build/macos/quay.cpp
+          build/stage2 --target macos-cxx "$game/main.flex" -o build/macos/laituri09.cpp
 
-      # Artifact ZIPs discard execute bits. Carry only the required binaries
-      # in a tar file, including the two original seeds for the ELF validator.
+      # Artifact ZIPs discard execute bits. Keep the toolchain, game sources
+      # and both original seeds for the ELF validator together in a tar file.
       - name: Archive the verified toolchain
         run: |
           tar -cf "$RUNNER_TEMP/toolchain.tar" build/stage2 build/core build/tools build/flexscript.exe build/macos \
-            build/seed/flexscript-0.0.1-linux-x86_64 build/tools-seed/flexscript-0.0.5-linux-x86_64
+            build/gameslop/laituri09 build/seed/flexscript-0.0.1-linux-x86_64 build/tools-seed/flexscript-0.0.5-linux-x86_64
       - name: Share the toolchain with this run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -145,15 +156,26 @@ jobs:
         env:
           SDL_VIDEODRIVER: dummy
         run: |
-          tar -xf "$env:RUNNER_TEMP/toolchain.tar" build/flexscript.exe
+          tar -xf "$env:RUNNER_TEMP/toolchain.tar" build/flexscript.exe build/gameslop/laituri09
           if ($LASTEXITCODE) { throw 'Cannot extract Windows compiler' }
           ./scripts/install-windows-graphics.ps1
           ./scripts/build-windows.ps1
-          ./scripts/test-quay-network.ps1
-          ./build/flexscript.exe examples/quay/main.flex -o build/quay.exe
-          if ($LASTEXITCODE) { throw 'Quay build failed' }
-          ./build/quay.exe --capture build/quay.png
-          if ($LASTEXITCODE) { throw 'Quay capture failed' }
+          $game = 'build/gameslop/laituri09'
+          foreach ($name in 'network', 'capture') {
+            ./build/flexscript.exe "$game/tests/$name.flex" -o "build/$name.exe"
+            if ($LASTEXITCODE) { throw "Laituri 09 $name build failed" }
+          }
+          ./build/flexscript.exe "$game/main.flex" -o build/laituri09.exe
+          if ($LASTEXITCODE) { throw 'Laituri 09 build failed' }
+          Set-Location build
+          ./network.exe
+          if ($LASTEXITCODE) { throw 'Laituri 09 networking failed' }
+          ./laituri09.exe --capture satama.png
+          if ($LASTEXITCODE) { throw 'Laituri 09 capture failed' }
+          ./laituri09.exe --menu --capture menu.png
+          if ($LASTEXITCODE) { throw 'Laituri 09 menu capture failed' }
+          ./capture.exe satama.png menu.png
+          if ($LASTEXITCODE) { throw 'Laituri 09 image check failed' }
 
   macos:
     name: macOS C++17 game, software renderer and TCP
@@ -167,14 +189,14 @@ jobs:
         run: tar -xf "$RUNNER_TEMP/toolchain.tar" build/macos
       - name: Run the gameplay and TCP tests
         run: |
-          for name in match versus navigation bots fields network quay; do
+          for name in match versus navigation bots fields network capture laituri09; do
             clang++ -std=c++17 -iquote . -Wl,-rpath,@executable_path/Frameworks -O1 -fno-fast-math -ffp-contract=off \
               "build/macos/$name.cpp" -o "build/macos/$name"
           done
-          for name in match versus navigation bots fields; do
-            "build/macos/$name"
+          cd build/macos
+          for name in match versus navigation bots fields network; do
+            "./$name"
           done
-          pwsh -File scripts/test-quay-network.ps1 -Program build/macos/network
       - name: Load the official SDL frameworks and render a frame
         env:
           SDL_VIDEODRIVER: dummy
@@ -193,10 +215,10 @@ jobs:
           }
           install_framework SDL SDL2 2.32.10 4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f
           install_framework SDL_ttf SDL2_ttf 2.24.0 677404e23a1a5f6efcbe64697471c5161283e4af5a6403dcb92235d7d83805cd
-          build/macos/quay --capture build/macos/frame.png
-          file build/macos/frame.png | grep 'PNG image data, 1280 x 720'
-          build/macos/quay --menu --capture build/macos/frame.png
-          file build/macos/frame.png | grep 'PNG image data, 1280 x 720'
+          cd build/macos
+          ./laituri09 --capture satama.png
+          ./laituri09 --menu --capture menu.png
+          ./capture satama.png menu.png
 
   proofs:
     name: Flexscript proof engines
@@ -320,17 +342,23 @@ jobs:
             fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin \
             fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 \
             libsqlite3-0 libsodium-dev libzstd1 openssl tzdata python3 python3-pil
-      - name: Test Quay game modes, map navigation, TCP and rendering
+      - name: Test Laituri 09 game modes, map navigation, TCP and rendering
         env:
           SDL_VIDEODRIVER: dummy
         run: |
-          for name in match versus navigation bots fields; do
-            build/stage2 "tests/quay/$name.flex" -o "build/quay-$name"
-            "build/quay-$name"
+          game=build/gameslop/laituri09
+          mkdir -p build/laituri09
+          for name in match versus navigation bots fields network capture; do
+            build/stage2 "$game/tests/$name.flex" -o "build/laituri09/$name"
           done
-          pwsh -File scripts/test-quay-network.ps1 -Compiler build/stage2
-          build/stage2 examples/quay/main.flex -o build/quay
-          build/quay --capture build/quay.png
+          build/stage2 "$game/main.flex" -o build/laituri09/laituri09
+          cd build/laituri09
+          for name in match versus navigation bots fields network; do
+            "./$name"
+          done
+          ./laituri09 --capture satama.png
+          ./laituri09 --menu --capture menu.png
+          ./capture satama.png menu.png
       - name: Test native application examples
         run: |
           build/tools/test-tetris --compiler build/stage2

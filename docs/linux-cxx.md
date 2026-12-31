@@ -37,7 +37,7 @@ build/hello
 ```
 
 The adapter covers the file, memory, clock, integer FFI and socket operations
-used by [Laituri 09](../examples/quay/README.md#build-from-source).
+used by [Laituri 09](https://github.com/J45k4/gameslop/tree/master/laituri09#macos).
 It targets Apple silicon and Intel Macs. Unsupported calls return `-ENOSYS`.
 Linux clone threads, the Linux JIT and a native macOS compiler bootstrap
 are outside this subset. Use `-iquote` so the checkout's `VERSION` file

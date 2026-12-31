@@ -50,7 +50,7 @@ selects [interactive ray tracing](libs/engine/README.md#interactive-ray-tracing)
 on compatible Vulkan and WebGPU devices. In [Sunroom](examples/render/kitchen/README.md),
 adjust the daylight and curtains or choose **Walk** to explore the kitchen
 with the [first-person camera](docs/game.md#attach-a-first-person-camera).
-[Laituri 09](examples/quay/README.md) combines the engine with five
+[Laituri 09](https://github.com/J45k4/gameslop/tree/master/laituri09) combines the engine with five
 arenas, solo and cooperative bot matches and direct TCP multiplayer.
 
 The [native RDNA4 renderer](libs/render/path/README.md) runs ordinary
