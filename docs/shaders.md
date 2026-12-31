@@ -97,7 +97,7 @@ fn tint(value: vec3f, amount: f32) -> vec3f {
   the entry function, including conditionally assigned outputs.
 
 Math builtins include `sin`, `cos`, `acos`, `atan`, `atan2(y, x)`, `abs`, `sign`,
-`sqrt`, `inversesqrt`, `exp`, `log` (natural logarithm), `floor`, `ceil`, `round`, `fract`, `mod`, `normalize`,
+`sqrt`, `inversesqrt`, `exp`, `log` (natural logarithm), `exp2`, `log2`, `floor`, `ceil`, `round`, `fract`, `mod`, `normalize`,
 `length`, `distance`, `dot`, `cross`, `reflect`, `transpose`, `min`, `max`, `clamp`,
 `mix`, `step`, `smoothstep`, and `pow`. Floating-point `mod(x, y)` uses
 `x - y * floor(x / y)`. Integer remainder uses `%`.
@@ -108,6 +108,10 @@ as indexing an array with a potentially negative instance ID.
 
 ## Textures and derivatives
 
+- `texture_load(image, coords, level)` reads an unfiltered texel as `vec4f`.
+  Use `vec2i` for 2D and `vec3i` for 3D images, an `i32` mip level and
+  in-bounds coordinates. `origin_top_left()` returns true for the WGSL target
+  and false for the GL targets.
 - `sample(image, uv)` uses implicit LOD in fragment shaders.
   `sample_level(image, uv, lod)` takes an explicit f32 level in any stage.
   `sample_grad(image, uv, dx, dy)` takes explicit gradients. Use `vec2f`

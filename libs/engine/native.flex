@@ -34,6 +34,7 @@ fn en_shutdown(e) {
 }
 fn en_boot(e,request,dir,allow_gl) {
     let title=load64(e+488);
+    if engine_pass_packet(e) {return allow_gl && en_gl_open(e,title);}
     if (request==ENGINE_AUTO || request==ENGINE_RDNA) && en_rdna_open(e,dir) {
         if en_canvas(e,title) {return 1;}
         en_shutdown(e);
@@ -64,6 +65,15 @@ fn engine_open(title,w,h,capacity,backend) {
     if lib {ffi_close(lib);}return e;
 }
 fn engine_create(w,h,capacity,backend) {return engine_open(0,w,h,capacity,backend);}
+// Select a programmable device for AUTO. The fixed-function software and
+// RDNA rasterizers cannot execute user-defined GPU functions.
+fn en_pass_device(e) {
+    if engine_backend(e)==ENGINE_GL {return 1;}
+    if load64(e+32)!=ENGINE_AUTO {return 0;}
+    en_shutdown(e);en_invalidate(e);
+    if en_boot(e,ENGINE_GL,0,1) {return 1;}
+    en_boot(e,ENGINE_AUTO,load64(e+7520),0);return 0;
+}
 // Recreate the requested device from the retained CPU assets. An AUTO
 // engine can return from software to an accelerated device this way.
 fn engine_recover(e) {
@@ -212,6 +222,7 @@ fn engine_render(e) {
     store64(e+7528,0);let t=en_clock(e);let fallbacks=0;
     while !en_submit(e) {
         let b=engine_backend(e);
+        if engine_pass_packet(e) {return 0;}
         if load64(e+32) || load64(e+7600) || b==ENGINE_SOFTWARE || !b || engine_frame_invalid(e) {return 0;}
         // Preserve the scene and invalidate only device state.
         en_shutdown(e);en_invalidate(e);
@@ -219,6 +230,18 @@ fn engine_render(e) {
         fallbacks=fallbacks+1;
     }
     store64(e+7528,1);en_stat(e,ENGINE_FALLBACKS,fallbacks);engine_timing(e,en_max(0,en_clock(e)-t));return 1;
+}
+// Bottom-up packed RGB8 for video encoders. Read the retained attachment
+// even when the visible window has already swapped or the frame was reused.
+fn engine_read_rgb8(e,pixels,bytes) {
+    if !e || !load64(e+7528) || engine_backend(e)!=ENGINE_GL {return 0;}
+    let d=load64(e+40);let target=load64(e+10240+56);
+    if load64(engine_packet(e)+112) {target=load64(e+10240+72);}
+    if !target || !render_live(d) {return 0;}
+    render_gl(d,"glBindFramebuffer",0x8ca8,load64(target+16),0,0,0,0);
+    render_gl(d,"glReadBuffer",0x8ce0,0,0,0,0,0);
+    let ok=render_read_rgb8(d,0,0,engine_width(e),engine_height(e),pixels,bytes);
+    render_gl(d,"glBindFramebuffer",0x8ca8,0,0,0,0,0);return ok;
 }
 // Borrowed tightly packed, top-down RGBA8. Read the device at most once
 // per submitted image, even across many presentation-only frames.
@@ -254,7 +277,9 @@ fn engine_capture(e,path) {
     return comp_png(path,pixels,engine_width(e),engine_height(e));
 }
 fn en_photo_device(e,samples) {
-    if engine_backend(e)==ENGINE_RDNA && samples>1 {
+    // A memory-limited film already accumulates on the host. Keep the
+    // retained preview (including the RDNA raster fallback) alive.
+    if engine_backend(e)==ENGINE_RDNA && samples>1 && !en_host_shutter(e) {
         if load64(e+32) {return 0;}
         en_shutdown(e);en_invalidate(e);if !en_boot(e,ENGINE_AUTO,0,1) {return 0;}
     }

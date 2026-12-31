@@ -1,4 +1,4 @@
-// Retained scene and immutable assets. All bulk storage is engine-local.
+// Retained scene and assets. All bulk storage is engine-local.
 // Scene coordinates are millimetres. Angles are millidegrees, basis vectors
 // are millionths, and uniform scale is in thousandths. Zero is the root.
 import "../render/view.flex";
@@ -51,6 +51,7 @@ import "../render/view.flex";
 // 17328 requested width and height before fitting the interactive sensor.
 // 17344 optional first-person controller, 17352 borrowed game solids,
 // 17360 solids valid, 17368 transform and bound counts from early queries.
+// 17384 mesh staging buffer, 17392 byte capacity, 17400 programmable packet.
 global en_header_bytes=17408;
 global ENGINE_AUTO=0;
 global ENGINE_SOFTWARE=1;
@@ -219,6 +220,10 @@ fn en_tex(e,id) {
     return load64(e+88)+id*128;
 }
 fn engine_add(e,parent,mesh,material) {
+    if e && load64(e+17400) && mesh {return 0;}
+    return en_insert(e,parent,mesh,material);
+}
+fn en_insert(e,parent,mesh,material) {
     if !e || !load64(e+96) {return 0;}
     let p=load64(e+64);
     if parent {p=en_node(e,parent);if !p {return 0;}}
@@ -311,14 +316,16 @@ fn engine_tint(e,id,rgb) {
 fn en_colour(n,m) {if load64(n+384)>=0 {return load64(n+384);}return load64(m);}
 fn engine_set_mesh(e,id,mesh) {
     let n=en_node(e,id);if !n || !load64(n+40) || !en_mesh(e,mesh) {return 0;}
+    if load64(e+17400) && !ep_compatible(e,id,mesh) {return 0;}
     if load64(n+40)==mesh {return 1;}
     store64(n+40,mesh);en_mark(n,1);en_reset_budget(e);return en_change(e,1);
 }
 
-// Immutable asset descriptors. 0 source data, 8 bytes, 16 vertex count
+// Asset descriptors. 0 source data, 8 bytes, 16 vertex count
 // (or zero for textures), 24/32 texture dimensions. Meshes use 24 for
 // three 20-bit box half extents and a common shift, 32 for
-// automatic LOD (0 disabled, 1 candidate, 2 generated). 40 bounding sphere
+// automatic LOD (0 disabled, 1 candidate, 2 generated), dynamic mesh
+// (3 resident, 4 pending upload), or 5 programmable geometry. 40 bounding sphere
 // (textures use 40/48 for the mip count and total device bytes and
 // 56/64 for lazy software colour levels and their allocation size),
 // 72 coarse mesh ID, 80 threshold, 88 use stamp, 96 resident and tentative pin bits,
@@ -334,9 +341,12 @@ fn en_asset(e,src,bytes,count,w,h,mips) {
         }
     }
     let i=1;let total=load64(e+offset);
+    // Two independently deforming patches must never alias, even when
+    // both start perfectly flat. Immutable meshes still deduplicate.
+    if count && w {i=total+1;}
     while i<=total {
         let a=base+i*128;
-        if load64(a+8)==bytes && (count || (load64(a+24)==w && load64(a+40)==levels)) &&
+        if load64(a+8)==bytes && ((count && load64(a+32)<3) || (!count && load64(a+24)==w && load64(a+40)==levels)) &&
            en_equal(src,load64(a),bytes) {return i;}
         i=i+1;
     }
@@ -462,7 +472,7 @@ fn engine_vertex(buf,i,x,y,z,nx,ny,nz,u,v) {
     render_float(p+12,nx,1000);render_float(p+16,ny,1000);render_float(p+20,nz,1000);
     render_float(p+24,u,1000);render_float(p+28,v,1000);return i+1;
 }
-fn engine_mesh(e,vertices,count) {
+fn en_measure_mesh(e,vertices,count) {
     if !e || !vertices || count<3 || count>3145728 || count%3 {return 0;}
     let box=e+7168;let k=0;
     while k<24 {store64(box+k,100000000);store64(box+k+24,-100000000);k=k+8;}
@@ -482,10 +492,10 @@ fn engine_mesh(e,vertices,count) {
         }
         i=i+1;
     }
-    let old=load64(e+112);let id=en_asset(e,vertices,count*32,count,0,0,0);
-    if id<=old {return id;}
-    let m=en_mesh(e,id);let sum=0;k=0;
-    if count>=12288 && count<=786432 {store64(m+32,1);}
+    return box;
+}
+fn en_bound_mesh(m,box) {
+    let sum=0;let k=0;
     while k<24 {
         let centre=(load64(box+k)+load64(box+k+24))/2;
         store64(m+40+k,centre);
@@ -501,7 +511,35 @@ fn engine_mesh(e,vertices,count) {
         let half=load64(box+24+k*8)-load64(m+40+k*8)+2;
         extents=extents|(((half+(1<<shift)-1)>>shift)<<(20*k));k=k+1;
     }
-    store64(m+24,extents);return id;
+    store64(m+24,extents);return 1;
+}
+fn en_new_mesh(e,vertices,count,dynamic) {
+    if !e || load64(e+17400) {return 0;}
+    let box=en_measure_mesh(e,vertices,count);if !box {return 0;}
+    let old=load64(e+112);let id=en_asset(e,vertices,count*32,count,dynamic,0,0);
+    if id<=old {return id;}
+    let m=en_mesh(e,id);en_bound_mesh(m,box);
+    if dynamic {store64(m+32,3);}
+    else if count>=12288 && count<=786432 {store64(m+32,1);}
+    return id;
+}
+fn engine_mesh(e,vertices,count) {return en_new_mesh(e,vertices,count,0);}
+fn engine_dynamic_mesh(e,vertices,count) {return en_new_mesh(e,vertices,count,1);}
+// Fixed topology. Validate before mutating, skip identical uploads, and
+// refit every instance (including hidden ones) on the next scene update.
+fn engine_update_mesh(e,id,vertices,count) {
+    let m=en_mesh(e,id);
+    if !m || (load64(m+32)!=3 && load64(m+32)!=4) || count!=load64(m+16) || !vertices {return 0;}
+    if en_equal(load64(m),vertices,count*32) {return 1;}
+    let box=en_measure_mesh(e,vertices,count);if !box {return 0;}
+    en_copy(load64(m),vertices,count*32);en_bound_mesh(m,box);store64(m+32,4);
+    let i=1;let root=load64(e+64);
+    while i<=load64(e) {
+        let n=root+i*en_node_bytes;
+        if load64(n)>0 && load64(n+40)==id {en_mark(n,1);}
+        i=i+1;
+    }
+    return en_change(e,1);
 }
 fn engine_packed_mesh(e,data,count) {
     if !e || !data || count<3 || count%3 || count>3145728 {return 0;}
@@ -511,7 +549,7 @@ fn engine_packed_mesh(e,data,count) {
 }
 fn engine_lod(e,mesh,coarse,under_pixels) {
     let m=en_mesh(e,mesh);let c=en_mesh(e,coarse);
-    if !m || (coarse && (!c || load64(c+16)>=load64(m+16) ||
+    if !m || load64(m+32)>=3 || (coarse && (!c || load64(c+32)>=3 || load64(c+16)>=load64(m+16) ||
        under_pixels<1 || under_pixels>16384)) {return 0;}
     if coarse {
         // Bounds used before LOD selection must also contain the proxy.

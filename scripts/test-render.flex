@@ -12,6 +12,7 @@ fn test_engine(compiler,argc,argv) {
         if h_equal(arg,"--window") {h_add(args,"--window");h_add(scene,"--window");}
         if h_equal(arg,"--rays") {h_add(args,"--rays");rays=1;}
         if h_equal(arg,"--film") {h_add(args,"--film");}
+        if h_equal(arg,"--engine-rdna") {h_add(args,"--rdna");}
         if h_equal(arg,"--benchmark") {h_add(args,"--benchmark");}
         if h_equal(arg,"--web") {web=1;}
         i=i+1;
@@ -25,6 +26,7 @@ fn test_engine(compiler,argc,argv) {
         h_ok(h_args("env",lib,compiler,"tests/render/ray-kitchen.flex","-o",h_at(scene,0)));
         h_print(1,h_out(h_ok(scene)));
     }
+    h_ok(h_args("env",lib,compiler,"examples/render/impact.flex","-o","build/render/impact"));
     if web {
         let packer="build/render/orrery-page";
         h_ok(h_args(compiler,"examples/render/orrery-page.flex","-o",packer,0,0));
@@ -34,6 +36,12 @@ fn test_engine(compiler,argc,argv) {
         h_ok(h_args(compiler,"examples/render/kitchen-page.flex","-o",packer,0,0));
         h_print(1,h_out(h_ok(h_args(packer,"--compiler",compiler,0,0,0))));
         h_print(1,h_out(h_ok(h_args("node","tests/render/kitchen.mjs","build/render/kitchen.wasm",0,0,0))));
+        packer="build/render/impact-page";
+        h_ok(h_args(compiler,"examples/render/impact-page.flex","-o",packer,0,0));
+        h_print(1,h_out(h_ok(h_args(packer,"--compiler",compiler,0,0,0))));
+        h_print(1,h_out(h_ok(h_args("node","tests/render/impact.mjs","build/render/impact.wasm",0,0,0))));
+        h_ok(h_args(compiler,"--target","wasm32","tests/render/programs-web.flex","-o","build/render/programs.wasm"));
+        h_print(1,h_out(h_ok(h_args("node","tests/render/programs.mjs","build/render/programs.wasm",0,0,0))));
     }
     h_timeout=timeout;
     return 1;

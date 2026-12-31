@@ -134,6 +134,85 @@ in AUTO. [Automatic photography](#automatic-photography) selects a still
 renderer independently. It includes the [RDNA4 path tracer](../render/path/README.md)
 and needs no preview kernel directory.
 
+### Programmable passes
+
+Use `engine_passes(e)` immediately after creation to give a scene custom
+lighting and post-processing. Pass two typed functions to
+`engine_pipeline(e,vertex,fragment)`. See the [complete Flexscript example
+and resource declarations](../../docs/flex-pipelines.md#retained-engine-passes).
+Use the ordinary hierarchy, poses, camera, visibility, resize, capture and
+render calls. The engine batches compatible instances and skips unchanged
+uploads. A settled camera can reuse the previous image.
+
+On Linux, `ENGINE_AUTO` selects OpenGL 4.5 for these programs. In a browser
+`connectEngine` tries WebGPU and then WebGL 2. A programmable scene needs
+one of these devices. Explicit software and RDNA raster requests cannot run
+custom programs. The stock material graph, automatic ray tracing, triangle
+picking and multisample photography require the standard scene layout.
+
+#### Resources
+
+- `engine_block(e,slot,data,bytes)` snapshots a uniform block. Use slots
+  0 through 7, a fixed size in multiples of 16 bytes, up to 16 KiB per
+  block. Identical writes skip the upload. Block 8 contains an engine
+  `vec4i` with the variant in `x`, then a column-major `mat4f` with the
+  world transform in metres. Batched nodes use an identity matrix and
+  supply their placement through instance attributes.
+- `engine_image(e,slot,data,w,h,channels,flags)` registers a tightly packed
+  R8 or RGBA8 image at slot 0 through 7. Use `ENGINE_LINEAR`,
+  `ENGINE_TILED` and `ENGINE_MIPMAPS` as needed. For an image without
+  mipmaps, update its backing store and call
+  `engine_image_rows(e,slot,first,count)`. Edits in the same frame merge
+  into one upload. Reserve a slot with `engine_scene_image(e,slot)` for
+  reading the rendered scene from output layers.
+- `engine_geometry(e,format,data,count,indices,elements,index_width,radius)`
+  registers a triangle list. Count is the number of vertices. For indexed
+  drawing use unsigned 2- or 4-byte indices and a multiple of three
+  elements. Otherwise pass zeros for the three index arguments. Supply a
+  conservative bounding radius in millimetres, including vertex motion.
+- Keep vertex, index and image storage alive through `engine_close`.
+  `engine_stream(e,mesh,data,count,revision)` updates non-indexed vertex
+  data in place. Change the revision when the bytes change at a stable
+  address. Device recovery reads the latest application data.
+
+| Vertex layout | Attributes in location order |
+| --- | --- |
+| `ENGINE_GENERATED` | No vertex buffer. Use `vertex_index: u32` |
+| `ENGINE_XYZ_NORMAL_RGBA_TAG` | `vec3f` position, `vec3f` normal, normalized RGBA8 as `vec4f`, `f32` tag in 32 bytes |
+| `ENGINE_XY_UV_RGBA` | Two signed 16-bit pairs as `vec2i`, normalized RGBA8 as `vec4f` in 12 bytes |
+
+#### Drawing
+
+`engine_drawable(e,parent,program,mesh,order,flags,variant)` returns a
+normal node handle. Use `engine_flags` for visibility flags such as
+`ENGINE_NO_CULL` on a screen triangle. The draw order runs from 0 to
+65535. Give overlapping transparent layers distinct orders. Within an
+order the engine groups matching render states. Variants range from 0
+through 255. Up to 64 programs can be registered in a scene.
+
+Combine `ENGINE_TEST`, `ENGINE_WRITE`, `ENGINE_CULL_BACK` and
+`ENGINE_CLEAR_DEPTH` as needed. Choose at most one blending mode from
+`ENGINE_BLEND`, `ENGINE_ADDITIVE`, `ENGINE_PREMULTIPLIED` and
+`ENGINE_ADD_MASK`. All `ENGINE_OUTPUT` layers must come last. The first
+opens a separate target for compositing, leaving the scene image readable.
+
+`engine_draw_range(e,node,count,instances)` uses the full geometry at
+count zero. Set instances to zero to skip the draw. For hardware instancing
+in a single node use `instance_index: u32`. To combine several nodes into
+one draw, set one instance per node and call
+`engine_instance(e,node,layout,tag,index)`.
+
+- `ENGINE_TILE4` supplies the four low-to-high bytes of the tag as
+  `vec4u` at location 0 for generated geometry.
+- `ENGINE_UPRIGHT` supplies two `vec4f` values at locations 4 and 5 for
+  `ENGINE_XYZ_NORMAL_RGBA_TAG`. They contain world XYZ in metres and scale,
+  followed by yaw sine, yaw cosine, tag and index.
+
+`engine_draw_distance(e,node,limit,cutover,coarse,variant)` adds a distance
+limit and an optional coarser mesh beyond the cutover. Both distances are
+in millimetres. Zero disables the corresponding test. Keep both meshes
+within the declared bound and use the same vertex layout.
+
 ### Interactive ray tracing
 
 On Linux x86-64, `ENGINE_AUTO` looks for a discrete GPU first and then an
@@ -488,8 +567,21 @@ allocate `count * 32` bytes with `engine_buffer`, fill them with
 `engine_mesh(e,buf,count)`. Normals and UVs are in thousandths. Each vertex
 stores eight binary32 components with positions in metres.
 `engine_packed_mesh(e,data,count)` accepts the SDK's 36-byte packed vertices.
-Mesh and texture constructors copy and deduplicate immutable data.
+`engine_mesh` and texture constructors copy and deduplicate immutable data.
 Release scratch space with `engine_buffer_free(buf,bytes)`.
+
+For changing geometry use `engine_dynamic_mesh(e,buf,count)`. It creates
+an independent mesh, even when two inputs start identical. Call
+`engine_update_mesh(e,id,buf,count)` with the same vertex count. All
+instances referencing that mesh receive new bounds. Invalid updates leave
+the mesh intact. Identical data causes no upload. OpenGL, WebGL 2 and
+WebGPU reuse resident vertex buffers. Dynamic meshes cannot be linked
+into display LOD chains.
+
+The optional [destruction adapter](destruction.flex) builds rigid fragments
+once and deforms terrain with dynamic tiles. See the [destruction guide
+and Impact example](../game/destruction/README.md) for a complete simulation,
+including delayed spatial audio, native capture and an offline browser build.
 
 On native targets, `engine_load_model(e,parent,path)` uses the SDK asset
 readers and returns a group of static material batches. `engine_load_mesh(e,path)`
@@ -904,5 +996,14 @@ node tests/render/browser.mjs build/render/kitchen.wasm chromium --hardware --co
 node tests/render/browser.mjs build/render/kitchen.wasm chromium --compact --software --photo
 node tests/render/browser.mjs build/render/orrery.wasm chromium --rays
 node tests/render/browser.mjs build/render/orrery.wasm chromium --hardware --rays
+node tests/render/browser.mjs build/render/orrery.wasm chromium --hardware --programs
 node tests/render/browser.mjs build/render/kitchen.wasm chromium --hardware --rays --photo
+node tests/render/browser.mjs build/render/impact.wasm chromium
+node tests/render/browser.mjs build/render/impact.wasm chromium --webgl
+node tests/render/browser.mjs build/render/impact.wasm chromium --software
 ```
+
+On a supported Radeon device, pass `--engine-rdna` with
+`FLEXSCRIPT_RDNA_KERNELS` set to the matching raster kernel directory.
+This adds a live terrain deformation and rigid fragment test to the
+standard suite.

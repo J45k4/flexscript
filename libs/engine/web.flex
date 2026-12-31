@@ -59,8 +59,10 @@ fn en_film_step(e,out,i,samples,aperture,focus,softness) {
     store64(e+8056,ENGINE_PHOTO_NO_DEVICE);return 0;
 }
 fn en_clock(e) {return 0;}
+fn en_pass_device(e) {return load64(e+32)!=ENGINE_SOFTWARE;}
 fn en_present_rgba(e,rgba) {return 1;}
 fn engine_browser_attach(e,backend,hdr) {
+    if engine_pass_packet(e) && backend==ENGINE_SOFTWARE {return 0;}
     if !engine_running(e) || (load64(e+32) && load64(e+32)!=backend) ||
        (backend!=ENGINE_WEBGPU && backend!=ENGINE_WEBGL2 && backend!=ENGINE_SOFTWARE) {return 0;}
     engine_shutter_cancel(e);en_web_ray_close(e);en_invalidate(e);
@@ -75,6 +77,7 @@ fn engine_browser_plan(e) {
     store64(e+7528,0);return en_web_plan(e);
 }
 fn engine_browser_draw(e) {
+    if engine_pass_packet(e) {return 0;}
     if engine_backend(e)!=ENGINE_SOFTWARE || !en_sw_draw(e) {return 0;}
     store64(e+7528,1);return 1;
 }

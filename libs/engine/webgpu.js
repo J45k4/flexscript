@@ -221,6 +221,8 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         get lost() { return lost || !!fault },
         upload(id, data, count, w, h, levels) {
             if (!count) { assets.set(id, image(w, h, data, levels)); return }
+            const existing = assets.get(id)
+            if (existing) { queue.writeBuffer(existing.buffer, 0, data); return }
             if (data.length > device.limits.maxBufferSize) throw Error("WebGPU mesh exceeds device limit")
             const buffer = device.createBuffer({size: data.length, usage: buffers.COPY_DST | buffers.VERTEX})
             queue.writeBuffer(buffer, 0, data)

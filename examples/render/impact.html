@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impact · Flexscript</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:15px system-ui,sans-serif;color:#f7f8f6;background:#0d1318;--gold:#ffb75a}
+body{margin:0;min-height:100dvh;display:grid;place-items:center}
+main{width:min(1360px,100%,max(500px,calc(160dvh - 240px)));padding:clamp(12px,2.4vw,36px)}
+header,footer,.row{display:flex;align-items:center;gap:14px}
+header{margin-bottom:18px}
+header svg{color:var(--gold)}
+h1{font-size:clamp(21px,2.2vw,30px);letter-spacing:-.04em;margin:0;font-weight:600}
+code,small,dt,output{font:500 12px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+small,dt{color:#a7b3b9;letter-spacing:.12em;text-transform:uppercase;font-size:10px}
+#backend{margin-left:auto;color:#b9c9cc}
+figure{margin:0;position:relative;background:#1a2229;border:1px solid #344049;overflow:hidden;border-radius:10px}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/10;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+figcaption{position:absolute;left:0;bottom:0;right:0;pointer-events:none;display:flex;align-items:end;justify-content:space-between;padding:34px 20px 17px;background:linear-gradient(transparent,#071016c9)}
+dl{display:flex;margin:0;gap:clamp(16px,4vw,45px)}
+dd{margin:4px 0 0;font:500 21px ui-monospace,monospace}
+#time{color:var(--gold);font-size:15px}
+footer{margin-top:18px;flex-wrap:wrap;gap:8px}
+button{color:inherit;border:1px solid #394550;background:#1a242e;display:flex;gap:8px;align-items:center;justify-content:center;padding:11px 16px;border-radius:7px;min-height:44px;font:600 14px system-ui;cursor:pointer}
+button:hover:enabled{filter:brightness(1.16)}
+button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+#action{background:var(--gold);border-color:transparent;color:#21180c;min-width:123px}
+button[aria-pressed=true]{color:var(--gold);border-color:#9c7242}
+#hint{margin-left:auto;color:#98aab6;font-size:13px}
+#status{margin:10px 0 0;color:#ffcb98}
+#status:empty{display:none}
+@media(max-width:720px){header small,#hint{display:none}header{gap:9px}button{padding:9px 10px;font-size:13px}#action{min-width:95px}figcaption{padding:20px 11px 10px}dd{font-size:17px}dt{font-size:9px}}
+</style>
+<main>
+<header>
+<svg width="29" height="32" viewBox="0 0 30 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M15 1 28 8 18 14 12 9 2 10Z M2 13l9-1 1 7 3 2-1 10-12-8Z M28 11l-11 6 2 5-2 8 11-7Z"/></svg>
+<h1>Impact</h1><small>Flexscript physics</small><code id="backend">Loading scene…</code>
+</header>
+<figure>
+<canvas width="960" height="600" aria-label="Fracture simulation. Drag to orbit the test chamber."></canvas>
+<figcaption><dl><div><dt>Fragments</dt><dd id="pieces">–</dd></div><div><dt>Impacts</dt><dd id="hits">–</dd></div><div><dt>At rest</dt><dd id="rest">–</dd></div></dl><output id="time">0.00 s</output></figcaption>
+</figure>
+<footer>
+<button id="action" disabled>Detonate</button>
+<button id="reset" disabled>Reset</button>
+<button id="slow" aria-pressed="false" disabled>¼ speed</button>
+<button id="audio" aria-pressed="false" disabled>Sound off</button>
+<span id="hint">Drag to orbit · Space to play or pause</span>
+</footer>
+<p id="status" role="alert"></p>
+</main>
+<script type="module">
+import { connectEngine } from "../../libs/engine/web.js"
+const $ = id => document.getElementById(id)
+const canvas = document.querySelector("canvas")
+const action = $("action"), reset = $("reset"), slow = $("slow"), audio = $("audio")
+function fail(error) {
+    $("status").textContent = error.message
+    for (const button of document.querySelectorAll("button")) button.disabled = true
+    console.error(error)
+}
+async function start() {
+    const response = await fetch("./impact.wasm")
+    const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(), {
+        flex: {syscall() { throw Error("Unexpected host call in debris physics") }}
+    })
+    const api = instance.exports
+    const scene = api.main()
+    if (!scene) throw Error("Unable to create the test chamber")
+    const engine = api.impact_engine(scene)
+    const host = await connectEngine(canvas, instance, engine)
+    const count = api.impact_count(scene)
+    $("pieces").textContent = count
+    let yaw=18000, pitch=14700, previous=0, due=0, running=false, finished=false, quarter=false
+    let context, mix, scheduled=0, queued=false, drag
+    const sources = new Set()
+    function silence() {
+        for (const source of sources) source.stop()
+        sources.clear()
+        scheduled=0
+    }
+    function request() {
+        if (queued) return
+        queued = true
+        requestAnimationFrame(frame)
+    }
+    function label() {
+        action.textContent = finished ? "Replay" : running ? "Pause" : api.impact_time(scene) ? "Resume" : "Detonate"
+    }
+    function sound() {
+        if (!context || !mix.gain.value) return
+        const data = new Int16Array(api.memory.buffer, Number(api.impact_audio(scene)), 800)
+        const clip = context.createBuffer(2, 400, 24000)
+        for (let c=0; c<2; ++c) {
+            const out = clip.getChannelData(c)
+            for (let i=0; i<400; ++i) out[i] = data[2*i+c] / 32768
+        }
+        const src = context.createBufferSource()
+        src.buffer = clip
+        src.playbackRate.value = quarter ? .25 : 1
+        src.connect(mix)
+        sources.add(src)
+        src.onended=() => sources.delete(src)
+        scheduled = Math.max(context.currentTime + .012, scheduled)
+        src.start(scheduled)
+        scheduled += clip.duration / src.playbackRate.value
+    }
+    function frame(now) {
+        queued = false
+        try {
+            if (running) {
+                due += previous ? Math.min(125,now-previous) * (quarter ? .015 : .060) : 1
+                previous=now
+                while (due>=1) {
+                    if (!api.impact_step(scene)) throw Error("The simulation could not advance")
+                    sound()
+                    due--
+                    if (api.impact_rest(scene)===count && api.impact_time(scene)>120n) {
+                        running=false
+                        finished=true
+                        label()
+                        break
+                    }
+                }
+            }
+            if (!api.impact_sync(scene) || !host.render()) throw Error("Frame submission failed")
+            $("backend").textContent = host.backend.toUpperCase()
+            $("hits").textContent = api.impact_hits(scene)
+            $("rest").textContent = api.impact_rest(scene)
+            $("time").textContent = (Number(api.impact_time(scene))/60).toFixed(2)+" s"
+            if (running) request()
+        } catch(error) { fail(error) }
+    }
+    function restart() {
+        silence()
+        running=finished=false
+        due=previous=0
+        if (!api.impact_reset(scene)) return fail(Error("Unable to reset the chamber"))
+        label()
+        request()
+    }
+    action.onclick = () => {
+        if (finished) restart()
+        running=!running
+        if (!running) silence()
+        previous=0
+        label()
+        request()
+    }
+    reset.onclick=restart
+    slow.onclick=() => { quarter=!quarter; slow.setAttribute("aria-pressed",quarter) }
+    audio.onclick=async () => {
+        if (!context) {
+            context=new AudioContext()
+            mix=context.createGain()
+            mix.gain.value=0
+            mix.connect(context.destination)
+        }
+        await context.resume()
+        mix.gain.value=mix.gain.value ? 0 : .42
+        if (!mix.gain.value) silence()
+        audio.textContent=mix.gain.value ? "Sound on" : "Sound off"
+        audio.setAttribute("aria-pressed",!!mix.gain.value)
+    }
+    canvas.onpointerdown=event => {
+        if (drag) return
+        canvas.setPointerCapture(event.pointerId)
+        drag={id:event.pointerId,x:event.clientX,y:event.clientY}
+    }
+    canvas.onlostpointercapture=() => { drag=undefined }
+    canvas.onpointermove=event => {
+        if (drag?.id!==event.pointerId) return
+        yaw=(yaw-Math.round((event.clientX-drag.x)*220))%360000
+        pitch=Math.max(3000,Math.min(78000,pitch+Math.round((event.clientY-drag.y)*180)))
+        drag.x=event.clientX;drag.y=event.clientY
+        api.impact_view(scene,BigInt(yaw),BigInt(pitch))
+        request()
+    }
+    addEventListener("keydown",event => {
+        if (event.code!=="Space" || event.repeat || event.target.tagName==="BUTTON") return
+        event.preventDefault()
+        action.click()
+    })
+    addEventListener("resize",request)
+    document.addEventListener("visibilitychange",() => { previous=0 })
+    addEventListener("pagehide", event => {
+        if (event.persisted) return
+        running=false
+        host.close()
+        api.engine_close(engine)
+        context?.close()
+    })
+    for (const button of document.querySelectorAll("button")) button.disabled=false
+    request()
+}
+start().catch(fail)
+</script>
+</html>

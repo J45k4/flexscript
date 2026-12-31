@@ -138,6 +138,10 @@ fn sg_builtin(name,size) {
     if s_equal(name,size,"mod",3) {return 40;}if s_equal(name,size,"select",6) {return 41;}
     if s_equal(name,size,"sample_compare_level",20) {return 42;}
     if s_equal(name,size,"log",3) {return 43;}
+    if s_equal(name,size,"log2",4) {return 44;}
+    if s_equal(name,size,"exp2",4) {return 45;}
+    if s_equal(name,size,"texture_load",12) {return 46;}
+    if s_equal(name,size,"origin_top_left",15) {return 47;}
     return 0;
 }
 fn sg_arg_type(args,i) {return load64(load64(args+i*8)+8);}
@@ -175,10 +179,17 @@ fn sg_call_type(id,args,count) {
     let expected=1;
     if id==10 || id==11 || id==12 || id==13 || id==16 || id==17 || id==25 || id==28 ||
        id==36 || id==37 || id==38 || id==40 {expected=2;}
-    if id==14 || id==15 || id==18 || id==20 || id==29 || id==41 || id==42 {expected=3;}
+    if id==14 || id==15 || id==18 || id==20 || id==29 || id==41 || id==42 || id==46 {expected=3;}
+    if id==47 {expected=0;}
     if id==24 {expected=4;}
     if count!=expected {s_fail("wrong shader builtin argument count");}
+    if id==47 {return 2;}
     let ty=sg_arg_type(args,0);let scalar=sg_scalar(ty);
+    if id==46 {
+        if ty!=16 && ty!=21 {s_fail("texture_load requires a 2D or 3D texture");}
+        let coord=8;if ty==21 {coord=9;}
+        sg_require(sg_arg_type(args,1),coord);sg_require(sg_arg_type(args,2),1);return 7;
+    }
     if id==17 || id==18 || id==24 {
         if ty!=16 && ty!=18 && ty!=21 {s_fail("sample requires a declared texture");}
         let coord=5;if ty==18 || ty==21 {coord=6;}sg_require(sg_arg_type(args,1),coord);
@@ -441,6 +452,17 @@ fn sg_declaration(kind) {
         if kind>=6 && s_is("unit") {
             s_next();s_expect(40);unit=s_literal();s_expect(41);
             if unit<0 || unit>63 {s_fail("shader texture unit out of range");}
+        }
+        if sg_pipeline==2 {
+            // Blocks 0..7 and draw state 8 are common to both stages.
+            // Give each 2D image a WGSL texture/sampler pair while keeping
+            // its logical slot as the GL texture unit.
+            if kind==3 && slot>8 {s_fail("engine uniform binding must be 0..8");}
+            if kind>=6 {
+                if kind!=6 {s_fail("engine images must be Texture2D");}
+                if slot>7 || slot!=unit {s_fail("engine texture binding must be 0..7 and match its unit");}
+                slot=10+2*unit;
+            }
         }
         if kind==4 {if s_is("read_write") {kind=5;}else if !s_is("read") {s_fail("buffer requires read or read_write");}s_next();}
         if kind<6 && !sg_shareable(ty) {s_fail("shader resource type is not host-shareable");}

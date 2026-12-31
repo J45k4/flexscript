@@ -154,9 +154,10 @@ fn engine_expose(e,out,samples,aperture,focus,softness) {
     // the receiving device's own sample budget.
     let automatic=samples==ENGINE_AUTO;
     if automatic {samples=en_film_samples;}
+    if automatic && engine_pass_packet(e) {samples=1;}
     if !out || !en_lens_valid(e,samples,aperture,focus,softness) {return 0;}
     en_photo_reset(e,ENGINE_PHOTO_PREVIEW);
-    if en_film_step(e,out,-1,samples,aperture,focus,softness)>0 {return 1;}
+    if samples>1 && en_film_step(e,out,-1,samples,aperture,focus,softness)>0 {return 1;}
     if automatic {samples=en_raster_samples(e);}
     if !en_shutter_begin(e,samples) {return 0;}
     if samples==1 {

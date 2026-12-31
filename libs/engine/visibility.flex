@@ -194,7 +194,8 @@ fn en_visibility(e) {
         i=i+1;
     }
     en_stat(e,ENGINE_VISIBLE,used);en_stat(e,ENGINE_CULLED,load64(root+320)-used);
-    store64(p+144,used);en_sort(list,load64(e+424),used);
+    store64(p+144,used);
+    if !load64(e+17400) {en_sort(list,load64(e+424),used);}
     return used;
 }
 fn engine_visible(e,id) {

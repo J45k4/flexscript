@@ -21,6 +21,20 @@ fn suite(compiler) {
     pipeline_bad(h_cat(prefix,"fn bad() -> vec4f {return vec4f(host_value());}fn main(){return render_pipeline(0,vertex,bad);}"),"unknown shader function");
     pipeline_bad(h_cat(prefix,"struct Input {position: vec4f} fn bad(input: Input) -> vec4f {return input.position;}fn main(){return render_pipeline(0,vertex,bad);}"),"interface types differ");
     pipeline_bad(h_cat(prefix,"fn recurse(x: f32) -> f32 {return recurse(x);}fn bad() -> vec4f {return vec4f(recurse(1.0));}fn main(){return render_pipeline(0,vertex,bad);}"),"recursion");
+    // Both calls reuse the same functions. Immediate materials and retained
+    // engine passes have different texture slot conventions and cache keys.
+    let paint=h_cat(prefix,"fn engine_program(d,v,f,w,z){return d+load8(v)+load8(f)+w+z;}\n");
+    paint=h_cat(paint,"fn surface(vertex_index: u32, tint: Uniform<vec4f>) -> vec4f {return tint;}\n");
+    paint=h_cat(paint,"fn finish(tex: Texture2D) -> vec4f {return texture_load(tex,vec2i(0),0);}\n");
+    t_native(h_cat(paint,"fn main(){return render_pipeline(0,surface,finish)+engine_pipeline(host_value(),surface,finish);}"),147,"");
+    let head=h_cat(paint,"uniform base: array<vec4f,2> binding(0); texture mask binding(0);\n");
+    let shared=h_cat(head,"struct Sample {color: vec4f, depth: f32} fn coat() -> Sample {return Sample(base[0]+texture_load(mask,vec2i(0),0),exp2(log2(0.5)));}\n");
+    t_native(h_cat(shared,"fn main(){return engine_pipeline(0,vertex,coat);}"),70,"");
+    pipeline_bad(h_cat(paint,"fn bad(t: Texture3D) -> vec4f {return vec4f(0.0);}fn main(){return engine_pipeline(0,vertex,bad);}"),"engine images must be Texture2D");
+    pipeline_bad(h_cat(paint,"texture tex binding(8);fn bad() -> vec4f {return sample(tex,vec2f(0.0));}fn main(){return engine_pipeline(0,vertex,bad);}"),"engine texture binding");
+    pipeline_bad(h_cat(paint,"uniform tint: vec4f binding(9);fn bad() -> vec4f {return tint;}fn main(){return engine_pipeline(0,vertex,bad);}"),"engine uniform binding");
+    pipeline_bad(h_cat(head,"fn bad(tint: Uniform<vec4f>) -> vec4f {return tint*base[0];}fn main(){return engine_pipeline(0,vertex,bad);}"),"overlapping shader resource bindings");
+    pipeline_bad(h_cat(paint,"struct Bad {rgb: vec4f, depth: f32}fn bad() -> Bad {return Bad(vec4f(0.0),0.0);}fn main(){return engine_pipeline(0,vertex,bad);}"),"fragment result requires color");
     return t_done();
 }
 fn main(argc,argv) {return t_entry(argc,argv);}

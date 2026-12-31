@@ -1,12 +1,14 @@
 // Typed functions in .flex files are specialized at direct pipeline calls.
 // Preserve line breaks while removing GPU declarations from the CPU parser.
-// Records: name, source path, struct flag, fields/parameters, count, result,
+// Records: name, source path, kind (0 function, 1 struct, 2 shared binding), fields/parameters, count, result,
 // body text, original declaration, dependency state, source location.
 global pl_table=0;
 global pl_count=0;
 global pl_binding=0;
 global pl_cache=0;
 global pl_cached=0;
+global pl_backend=1;
+global pl_retained=0;
 
 fn pl_alloc(n) {
     let p=alloc(n);if p<=0 {fail("pipeline allocation failed");}return p;
@@ -23,7 +25,7 @@ fn pl_lookup(p,n) {
     return 0;
 }
 fn pl_type(name) {
-    let f=pl_lookup(name,length(name));if f && load64(f+16) {return f;}return 0;
+    let f=pl_lookup(name,length(name));if f && load64(f+16)==1 {return f;}return 0;
 }
 fn pl_name() {
     if s_token!=256 {s_fail("expected pipeline identifier");}
@@ -43,6 +45,19 @@ fn pl_collect(start,structure) {
     store64(f,name);store64(f+8,source_path);store64(f+16,structure);
     let origin=pl_alloc(24);store64(origin,source);store64(origin+8,source_size);
     store64(origin+16,start);store64(f+72,origin);
+    if structure==2 {
+        // Explicit bindings may be shared by entry points and typed helpers.
+        // Only declarations reached by this stage are included in its ABI.
+        while s_token!=59 {
+            if !s_token || s_token==123 || s_token==125 {s_fail("expected ; after GPU binding");}
+            s_next();
+        }
+    }else {pl_signature(f,structure);}
+    store64(f+56,pl_copy(source+start,s_pos-start));
+    let i=start;while i<s_pos {if load8(source+i)!=10 {store8(source+i,32);}i=i+1;}
+    pos=s_pos;s_shader_mode=0;sg_pipeline=0;next();return 0;
+}
+fn pl_signature(f,structure) {
     let params=pl_alloc(32*24);store64(f+24,params);
     let end=41;if structure {end=125;s_expect(123);}else {s_expect(40);}
     let n=0;
@@ -71,14 +86,17 @@ fn pl_collect(start,structure) {
         }
         store64(f+48,pl_copy(source+body,s_pos-body));
     }
-    store64(f+56,pl_copy(source+start,s_pos-start));
-    let i=start;while i<s_pos {if load8(source+i)!=10 {store8(source+i,32);}i=i+1;}
-    pos=s_pos;s_shader_mode=0;sg_pipeline=0;next();return 0;
+    return 0;
 }
 fn pl_scan() {
     let depth=0;
     while token {
         if depth==0 && is("struct") {pl_collect(token_start,1);}
+        else if depth==0 && (is("uniform") || is("texture") || is("texture3d") || is("texture_cube") || is("depth_texture")) {
+            // These are also legal CPU parameter and variable names.
+            let start=token_start;next();
+            if token==256 {pl_collect(start,2);}
+        }
         else if depth==0 && is("fn") {
             let start=token_start;next();
             if token==256 {
@@ -115,6 +133,23 @@ fn pl_slot(w,kind,name,ty,role,index) {
 }
 fn pl_resource(w,p,stage) {
     let name=load64(p);let ty=load64(p+8);let wrapper=load64(p+16);
+    // The engine has separate uniform and image tables. Keep both cursors
+    // across stages and cached specializations. Explicit bindings can be
+    // shared by both stages without taking an implicit argument slot.
+    if pl_retained {
+        if !wrapper && up_text(ty,"Texture2D") {
+            let image=pl_binding>>8;
+            if image>=8 {fail("too many engine images");}
+            pl_add(w,"texture ");pl_add(w,name);pl_add(w," binding(");pl_num(w,image);pl_add(w,")\n");
+            pl_binding=pl_binding+256;return 0;
+        }
+        if up_text(ty,"TextureCube") || up_text(ty,"Texture3D") {fail("engine images must be Texture2D");}
+        if wrapper && !up_text(wrapper,"Uniform") {fail("engine pipelines expect Uniform or Texture2D");}
+        let block=pl_binding&255;
+        if block>=8 {fail("too many engine uniform blocks");}
+        pl_slot(w,"uniform ",name,ty," binding(",block);
+        pl_binding=pl_binding+1;return 0;
+    }
     if pl_binding>31 {fail("too many pipeline resources");}
     if wrapper && (up_text(wrapper,"Buffer") || up_text(wrapper,"ReadBuffer")) {
         if stage!=3 {fail("pipeline buffers require compute");}
@@ -202,13 +237,18 @@ fn pl_dependencies(f) {
 fn pl_structs(w) {
     let i=0;while i<pl_count {
         let f=pl_table+i*80;
-        if load64(f+16) && load64(f+64) {
+        if load64(f+16)==1 && load64(f+64) {
             pl_line(w,"struct ",load64(f)," {");
             let j=0;while j<load64(f+32) {
                 let p=load64(f+24)+24*j;pl_line(w,load64(p),": ",load64(p+8));j=j+1;
             }
             pl_add(w,"}\n");
         }
+        i=i+1;
+    }
+    i=0;while i<pl_count {
+        let binding=pl_table+i*80;
+        if load64(binding+16)==2 && load64(binding+64) {pl_source(w,binding,load64(binding+56));}
         i=i+1;
     }
     return 0;
@@ -230,7 +270,14 @@ fn pl_entry(w,f,stage,vertex) {
         else if up_text(result,"vec4f") {pl_add(w,"output plPosition: vec4f builtin(position)\n");}
         else {fail("invalid vertex result type");}
     }else if stage==2 {
-        if !up_text(result,"vec4f") {fail("fragment function must return vec4f");}
+        if out {
+            let fields=load64(out+24);
+            if load64(out+32)!=2 || !up_text(load64(fields),"color") || !up_text(load64(fields+8),"vec4f") ||
+               !up_text(load64(fields+24),"depth") || !up_text(load64(fields+32),"f32") {
+                fail("fragment result requires color: vec4f and depth: f32");
+            }
+            pl_add(w,"output plDepth: f32 builtin(frag_depth)\n");
+        }else if !up_text(result,"vec4f") {fail("fragment function must return vec4f");}
         pl_add(w,"output plColor: vec4f location(0)\n");
     }else if !up_text(result,"void") {fail("compute function must return void");}
     let i=0;while i<pl_count {
@@ -243,7 +290,7 @@ fn pl_entry(w,f,stage,vertex) {
     pl_add(w,") -> ");pl_add(w,result);pl_add(w," ");pl_source(w,f,load64(f+48));
     pl_add(w,"\nfn main() -> void {\n");
     if stage==1 {if out {pl_add(w,"let plResult = ");}else {pl_add(w,"plPosition = ");}}
-    if stage==2 {pl_add(w,"plColor = ");}
+    if stage==2 {if out {pl_add(w,"let plResult = ");}else {pl_add(w,"plColor = ");}}
     pl_add(w,"plEntry(");
     if record {
         pl_add(w,load64(record));pl_add(w,"(");i=0;
@@ -253,17 +300,24 @@ fn pl_entry(w,f,stage,vertex) {
         pl_add(w,")");
     }
     pl_add(w,")\n");
+    if stage==2 && out {pl_add(w,"plColor = plResult.color\nplDepth = plResult.depth\n");}
     if stage==1 && out {
         i=0;while i<load64(out+32) {
-            pl_add(w,"plOut");pl_num(w,i);pl_line(w," = plResult.",load64(load64(out+24)+i*24),"");i=i+1;
+            let field=load64(load64(out+24)+i*24);
+            pl_add(w,"plOut");pl_num(w,i);pl_line(w," = plResult.",field,"");
+            if pl_backend==2 && up_text(field,"position") {
+                pl_add(w,"plOut");pl_num(w,i);pl_add(w,".z = (plResult.position.z + plResult.position.w) * 0.5\n");
+            }
+            i=i+1;
         }
     }
+    if stage==1 && !out && pl_backend==2 {pl_add(w,"plPosition.z = (plPosition.z + plPosition.w) * 0.5\n");}
     return pl_add(w,"}\n}\n");
 }
 // Shared vertex functions and repeated calls need only one specialization.
 // The fragment ABI also depends on the preceding vertex bindings.
 fn pl_stage(cpu,f,stage,vertex,x,y,z) {
-    let key=stage+(x<<8)+(y<<17)+(z<<26)+(pl_binding<<35);
+    let key=stage+(pl_backend<<4)+(pl_retained<<6)+(x<<8)+(y<<17)+(z<<26)+(pl_binding<<35);
     let i=0;
     while i<pl_cached {
         let c=pl_cache+i*48;
@@ -282,7 +336,7 @@ fn pl_stage(cpu,f,stage,vertex,x,y,z) {
 }
 fn pl_emit(cpu,f,stage,vertex,x,y,z) {
     let w=pl_writer(4194304);
-    sg_pipeline=1;pl_dependencies(f);
+    sg_pipeline=1+pl_retained;pl_dependencies(f);
     pl_add(w,"plugin flex.pipeline v1 {}\nshader ");
     if stage==1 {pl_add(w,"vertex");}
     if stage==2 {pl_add(w,"fragment");}
@@ -290,7 +344,7 @@ fn pl_emit(cpu,f,stage,vertex,x,y,z) {
         pl_add(w,"compute(");pl_num(w,x);pl_add(w,",");pl_num(w,y);pl_add(w,",");pl_num(w,z);pl_add(w,")");
     }
     pl_add(w," {\n");pl_structs(w);pl_entry(w,f,stage,vertex);
-    shader_target=1;
+    shader_target=pl_backend;
     let glsl=seta_shader_frontend(load64(w),load64(w+8),load64(f+8));
     shader_target=0;sg_pipeline=0;sg_span_count=0;
     pl_add(cpu,",\"");let start=0;let i=0;
@@ -325,12 +379,14 @@ fn pl_rewrite(index) {
     select_module(index);let m=modules+index*64;pos=load64(m+48);next();
     let w=0;let start=0;
     while token {
-        if is("render_pipeline") || is("compute_pipeline") {
+        if is("render_pipeline") || is("compute_pipeline") || is("engine_pipeline") {
+            let retained=is("engine_pipeline");
             let compute=is("compute_pipeline");let site=token_start;let open=pos;next();
             if token!=40 {fail("expected pipeline call");}
             if !w {w=pl_writer(16777216);}
             pl_append(w,source+start,site-start);
-            if compute {pl_add(w,"render_compute");}else {pl_add(w,"render_material");}
+            if retained {pl_add(w,"engine_program");}
+            else if compute {pl_add(w,"render_compute");}else {pl_add(w,"render_material");}
             next();let depth=0;
             while token && (token!=44 || depth) {
                 if token==40 {depth=depth+1;}
@@ -338,7 +394,7 @@ fn pl_rewrite(index) {
                 next();
             }
             let args_start=token_start;pl_append(w,source+open,token_start-open);expect(44);
-            let fn1=pl_reference();expect(44);pl_binding=0;
+            let fn1=pl_reference();expect(44);pl_binding=0;pl_backend=1;pl_retained=retained;
             if compute {
                 let x=pl_dimension();let y=1;let z=1;
                 if token==44 {next();y=pl_dimension();}
@@ -347,8 +403,16 @@ fn pl_rewrite(index) {
                 pl_stage(w,fn1,3,0,x,y,z);
             }else {
                 let fn2=pl_reference();
+                if retained && wasm_target {pl_backend=3;}
                 pl_stage(w,fn1,1,0,1,1,1);
                 pl_stage(w,fn2,2,fn1,1,1,1);
+                if retained {
+                    if wasm_target {
+                        pl_binding=0;pl_backend=2;
+                        pl_stage(w,fn1,1,0,1,1,1);
+                        pl_stage(w,fn2,2,fn1,1,1,1);
+                    }else {pl_add(w,",0,0");}
+                }
             }
             // The embedded literal has escaped newlines. Preserve source line
             // numbers for diagnostics in the rest of the CPU module.

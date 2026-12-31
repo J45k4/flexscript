@@ -253,6 +253,13 @@ Import `render/geometry.flex` separately. The optional geometry routines use a s
 
 ## Breakable structures
 
+For an object that breaks into irregular convex pieces, see the
+[destruction guide](../libs/game/destruction/README.md). The optional
+`game/destruction.flex` module includes seeded cuts, rigid debris, ground
+contacts, craters, travelling ground waves and impact events for positional
+audio. The [Impact scene](../examples/render/impact-scene.flex) uses it with
+the retained renderer. It can coexist with the structural lattice below.
+
 Import `game/fracture.flex` separately. Create a fixed lattice with `fracture_grid(width,height,depth)`. Each axis accepts 1–256 cells with at most 1,048,576 cells in total. Check for a zero return on invalid dimensions. Call `fracture_at(grid,x,y,z)` to get an eight-byte cell or zero outside the grid. Set its material and lateral support loss with `fracture_set(cell,kind,loss)`. Kind 0 clears a cell and loss 255 marks non-supporting fill.
 
 `fracture_damage(cell,amount)` returns true only when an occupied cell is destroyed. After edits, `fracture_solve(grid)` computes remaining support from the bottom layer upward and returns the number of detached cells. The game decides when and how to animate their collapse. The model approximates support for interactive play.

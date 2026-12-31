@@ -100,9 +100,15 @@ export function webGLDevice(canvas, source, capacity) {
         get lost() { return gl.isContextLost() },
         upload(id, data, count, w, h, levels) {
             if (!count) { assets.set(id, { texture: texture(w, h, data, true, false, levels) }); return }
+            const existing = assets.get(id)
+            if (existing) {
+                gl.bindBuffer(array, existing.buffer)
+                gl.bufferSubData(array, 0, data)
+                return
+            }
             const vao = gl.createVertexArray()
             gl.bindVertexArray(vao)
-            assets.set(id, { vao, count, buffer: buffer(array, data, gl.STATIC_DRAW) })
+            assets.set(id, { vao, count, buffer: buffer(array, data, w ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW) })
             for (let i = 0; i < 8; ++i) {
                 gl.enableVertexAttribArray(i)
                 if (i < 3) gl.vertexAttribPointer(i, i === 2 ? 2 : 3, gl.FLOAT, false, 32, i * 12)

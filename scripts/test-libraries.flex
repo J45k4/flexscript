@@ -72,6 +72,7 @@ fn suite(compiler) {
              h_exists(h_join(share,"tests/render/rays.flex")) && h_exists(h_join(share,"tests/render/ray-kitchen.flex")) &&
              h_exists(h_join(share,"libs/engine/ray-scene.flex")) && h_exists(h_join(share,"lib/vulkan.flex")) &&
              h_exists(h_join(share,"libs/engine/web.js")) && h_exists(h_join(share,"libs/engine/webgl.js")) &&
+             h_exists(h_join(share,"libs/engine/passes.js")) &&
              h_exists(h_join(share,"libs/engine/webgpu.js")) && h_exists(h_join(share,"examples/render/orrery-page.flex")) &&
              h_exists(h_join(share,"examples/render/meridian.webp")) &&
              h_exists(h_join(share,"scripts/test-render.flex")) && h_exists(h_join(share,"tests/render/engine.flex")),
@@ -85,6 +86,11 @@ fn suite(compiler) {
              h_exists(h_join(share,"examples/render/kitchen.html")) && h_exists(h_join(share,"examples/render/kitchen-web.flex")) &&
              h_exists(h_join(share,"examples/render/sunroom.webp")), "bundled Sunroom viewer and photograph");
     h_compile(sdk,h_join(share,"examples/render/kitchen.flex"),t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
+    t_assert(h_exists(h_join(share,"libs/game/destruction.flex")) &&
+             h_exists(h_join(share,"libs/engine/destruction.flex")) &&
+             h_exists(h_join(share,"examples/render/impact-page.flex")) &&
+             h_exists(h_join(share,"tests/render/impact.mjs")), "bundled destruction example and checks");
+    h_compile(sdk,h_join(share,"examples/render/impact.flex"),t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
     let location=h_args(sdk,"--print-sdk",0,0,0,0);
     t_assert(h_equal(h_real(h_trim(h_out(h_ok(location)))),h_real(share)),"installed SDK location");
     h_setenv("FLEXSCRIPT_LIB",h_join(prefix,"share/flexscript/libs/"));

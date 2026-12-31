@@ -194,6 +194,9 @@ fn en_rdna_budget(e,c,w) {
         while i<=load64(e+112+table*16) {
             let a=load64(e+72+table*16)+i*128;
             if load64(a+88)==serial {
+                // Converted triangle leaves encode vertex positions. Rebuild
+                // only the edited mesh, once it becomes visible again.
+                if !table && load64(a+32)==4 {en_rdna_drop(a);store64(a+32,3);}
                 assets=assets+en_rdna_storage(a,a==load64(p+168));
                 if load64(a+104) {en_inc(e,ENGINE_CACHE_HITS,1);}
             }else {cold=cold+load64(a+112);}

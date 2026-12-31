@@ -85,10 +85,12 @@ fn engine_photo_method_name(e) {
 // presenter can save its current image but cannot integrate exposures.
 fn engine_photo_samples(e) {
     if !engine_running(e) {return 0;}
+    if engine_pass_packet(e) {return 1;}
     let film=en_film_recommended(e);if film {return film;}
     return en_raster_samples(e);
 }
 fn en_raster_samples(e) {
+    if engine_pass_packet(e) {return 1;}
     let b=engine_backend(e);
     if (b==ENGINE_GL || b==ENGINE_WEBGPU || b==ENGINE_WEBGL2) &&
        load64(engine_packet(e)+184) && (load64(e+168)&ENGINE_POST) {return 16;}
@@ -112,6 +114,7 @@ fn engine_shutter_offset(i,count,duration) {
 }
 
 fn en_lens_valid(e,samples,aperture,focus,softness) {
+    if engine_pass_packet(e) && samples>1 {return 0;}
     if !engine_running(e) || samples<1 || samples>256 || aperture<0 || aperture>10000 ||
        focus<0 || focus>100000000 || softness<0 || softness>500 {return 0;}
     if samples>1 && engine_subject(e) && (!en_world(e) || !en_follow(e)) {return 0;}

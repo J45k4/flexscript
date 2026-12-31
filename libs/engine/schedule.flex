@@ -1,4 +1,4 @@
-import "visibility.flex";
+import "passes.flex";
 import "environment.flex";
 import "occlusion.flex";
 
@@ -366,7 +366,7 @@ fn en_op(p,asset,create) {
     store64(op,asset);store64(op+8,create);store64(p+96,count+1);
     store64(asset+96,create);return 1;
 }
-// Immutable CPU data survives evictions and device loss. Only the current
+// CPU data survives evictions and device loss. Only the current
 // working set is pinned. Evict cold buffers before allocating replacements.
 fn en_budget(e) {
     let p=engine_packet(e);let serial=load64(e+160);let table=0;
@@ -422,8 +422,10 @@ fn en_budget(e) {
                     en_op(p,a,0);used=used-load64(a+8+table*40);en_inc(e,ENGINE_RETIRED,1);
                 }
                 if stage && !age {
-                    if load64(a+96) {en_inc(e,ENGINE_CACHE_HITS,1);}else {
+                    let changed=!table && load64(a+32)==4;
+                    if load64(a+96) && !changed {en_inc(e,ENGINE_CACHE_HITS,1);}else {
                         en_op(p,a,1);
+                        if changed {store64(a+32,3);}
                         if !table {en_inc(e,ENGINE_GEOMETRY_BYTES,load64(a+8));}
                         else {en_inc(e,ENGINE_TEXTURE_BYTES,load64(a+8));}
                     }
@@ -445,6 +447,7 @@ fn en_budget(e) {
 // Call after releasing device objects, or after a device is lost.
 fn en_invalidate(e) {
     if !e {return 0;}
+    if engine_pass_packet(e) {ep_invalidate(engine_pass_packet(e));}
     let table=0;
     while table<2 {
         let i=1;
@@ -526,6 +529,10 @@ fn en_plan_raster(e) {
     // A film exposure has its own counters and does not replace the
     // interactive draw list. Keep the list's two retained counts with it.
     let coarse=load64(e+8072);let hidden=load64(e+8080);
+    if engine_pass_packet(e) {
+        let ok=ep_plan(e,engine_pass_packet(e),coarse);
+        store64(e+8072,engine_stat(e,ENGINE_COARSE));return ok;
+    }
     let steps=0;
     while 1 {
         let ok=en_schedule(e,coarse,hidden);

@@ -8,6 +8,17 @@ The SDK maintains the world transforms, bounds, visible set, display detail,
 GPU caches, draw order and lighting passes. Applications that share this
 code benefit when they rebuild with an updated SDK.
 
+For custom lighting, procedural geometry or post-processing, pass two
+[typed Flexscript functions](flex-pipelines.md#retained-engine-passes) to
+`engine_pipeline`. The same source runs on desktop OpenGL, WebGPU and WebGL 2.
+The [programmable scene API](../libs/engine/README.md#programmable-passes)
+covers geometry, texture updates, instancing and image compositing.
+
+For a breakable object and deformable ground, see
+[Impact](../libs/game/destruction/README.md). It uses the same scene
+on native and browser targets. Add `import "engine/destruction.flex";`
+to use the fragment and terrain helpers.
+
 This native program renders one image. Positions and dimensions are
 millimetres, angles are millidegrees, and the camera looks along negative Z
 by default. The same geometry and lighting calls work in WebAssembly.

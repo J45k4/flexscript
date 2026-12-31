@@ -982,6 +982,7 @@ fn en_sw_draw(e) {
     en_stat(e,ENGINE_DRAW_CALLS,engine_stat(e,ENGINE_BATCHES));return 1;
 }
 fn engine_pick(e,x,y) {
+    if engine_pass_packet(e) {return 0;}
     if !e || x<0 || y<0 || x>=engine_width(e) || y>=engine_height(e) || (load64(e+152)&3) {return 0;}
     let p=engine_packet(e);let pick=en_vec(e+10880,x,y,2000000000000);store64(pick+24,0);
     let i=0;let u=x-engine_width(e)/2;let v=engine_height(e)/2-y;

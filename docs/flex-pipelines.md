@@ -18,6 +18,73 @@ The example exits with zero on success. Run the compiler checks with
 `build/flexscript-pipelines scripts/test-pipelines.flex -o build/test-pipelines`
 and `build/test-pipelines build/flexscript-pipelines`.
 
+## Retained engine passes
+
+Use `engine_pipeline(scene, vertex, fragment)` to draw scene nodes with
+typed Flexscript functions. This complete native example draws a gradient
+using one generated triangle. Its functions also compile for the browser.
+
+```flex
+import "engine";
+
+struct SkyPoint { position: vec4f, uv: vec2f }
+
+fn corner(vertex_index: u32) -> SkyPoint {
+    let uv = vec2f(select(0.0, 2.0, vertex_index == 1u),
+                   select(0.0, 2.0, vertex_index == 2u));
+    return SkyPoint(vec4f(uv*2.0 - 1.0, 0.0, 1.0), uv);
+}
+fn sky(p: SkyPoint) -> vec4f {
+    let horizon = vec3f(0.98, 0.56, 0.36);
+    return vec4f(mix(horizon, vec3f(0.12, 0.16, 0.31), p.uv.y), 1.0);
+}
+fn main() {
+    let e = engine_create(640, 360, 8, ENGINE_AUTO);
+    if !e || !engine_passes(e) {return 1;}
+    let program = engine_pipeline(e, corner, sky);
+    let tri = engine_geometry(e, ENGINE_GENERATED, 0, 3, 0, 0, 0, 0);
+    let node = engine_drawable(e, 0, program, tri, 0, 0, 0);
+    let ok = engine_flags(e, node, ENGINE_NO_CULL) && engine_render(e)
+             && engine_capture(e, "sky.png");
+    engine_close(e);
+    return !ok;
+}
+```
+
+Start a programmable scene with `engine_passes` before creating nodes.
+On Wasm, create all initial pipelines before calling `connectEngine`.
+The compiler emits both WebGPU and WebGL 2 shaders for the browser, and
+OpenGL 4.5 shaders on Linux. Only reachable typed functions and resources
+enter each stage. The runtime keeps the compiled programs across frames.
+
+Engine vertex functions use clip depth from `-w` to `w`. WebGPU emission
+converts it to `0` through `w`. Window coordinates and render-target image
+origins differ by API. `origin_top_left()` is true for WebGPU. A fragment
+function can also return a record with `color: vec4f` followed by `depth: f32`
+to write its own depth in the interval `[0,1]`.
+
+`Uniform<T>` and `Texture2D` parameters use separate block and image
+tables. Each starts at slot zero, with vertex parameters first. A resource
+shared between stages or accessed by a helper can be declared at module
+scope. Use distinct slots within each table. Explicit bindings do not
+advance the parameter counters.
+
+```flex
+uniform lights: array<vec4f, 4> binding(0);
+texture surfaceMap binding(0);
+struct Draw { variant: vec4i, transform: mat4f }
+uniform draw: Draw binding(8);
+
+fn paint(p: SkyPoint) -> vec4f {
+    return sample(surfaceMap, p.uv) * lights[draw.variant.x];
+}
+```
+
+In this example, supply four colors with `engine_block(e,0,data,64)`, an
+image with `engine_image` and a variant between 0 and 3. Block 8 is the
+engine's per-draw state. See the [complete two-pass fixture](../tests/render/programs.flex)
+and [scene API](../libs/engine/README.md#programmable-passes).
+
 ## Graphics
 
 ```flex
@@ -99,7 +166,8 @@ uniform and buffer-readback use. Close a compute program early with
 
 - Use direct function names at the call site. The compiler specializes the
   reachable typed helpers, checks the stage interface and embeds GLSL for
-  native OpenGL 4.5. The driver compiles the embedded text at pipeline creation.
+  native OpenGL 4.5. Wasm engine pipelines carry GLSL ES 3.00 and WGSL.
+  The driver compiles the embedded text at pipeline creation.
   The compiler does not need external shader files or a shader generation step.
 - Typed functions use the [shader arithmetic and control-flow subset](shaders.md).
   Typed helpers can be imported from other `.flex` modules. A no-argument GPU
