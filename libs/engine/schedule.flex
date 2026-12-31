@@ -63,9 +63,12 @@ fn en_instance(e,n,dst) {
         render_float(p+8,load64(b+48)*scale,1000000000);
         render_float(p+12,load64(n+128+i*8),1000);i=i+1;
     }
+    return en_paint(e,n,dst+48);
+}
+fn en_paint(e,n,dst){
     let m=en_mat(e,load64(n+48));
     let opacity=load64(m+8);if load64(m+80)>0 {opacity= -load64(m+80);}
-    en_rgb(dst+48,en_colour(n,m));render_float(dst+60,opacity,255);
+    en_rgb(dst,en_colour(n,m));render_float(dst+12,opacity,255);
     // Like texture flags, the brush code uses disjoint two-unit bands.
     // Clearcoat still occupies [0,1] and glass keeps a negative IOR.
     let finish=load64(m+40);let option=((finish>>16)&65535)+2000*(finish>>32);
@@ -75,7 +78,7 @@ fn en_instance(e,n,dst) {
     // Keep an 80-byte instance even for mapped PBR. Integer texture flags
     // occupy the otherwise unused range above perceptual roughness [0,1].
     let maps=(load64(m+64)!=0)+2*(load64(m+72)!=0)+4*(load64(m+80)<0)+8*load64(m+88);
-    en_f4(dst+64,load64(m+24),1000-load64(m+32)+2000*maps,metal,option,1000);return 1;
+    en_f4(dst+16,load64(m+24),1000-load64(m+32)+2000*maps,metal,option,1000);return 1;
 }
 fn en_pack(e,count) {
     let p=engine_packet(e);let stamps=load64(e+432);let list=load64(e+416);
@@ -102,6 +105,11 @@ fn en_pack(e,count) {
     en_stat(e,ENGINE_UPDATED_RANGES,runs);return 1;
 }
 fn en_casts(e,n) {
+    let passes=engine_pass_packet(e);
+    if passes {
+        let b=ep_object(passes,load64(n));
+        if load64(b)!=load64(n) || !load64(b+112) || !load64(b+48) {return 0;}
+    }
     return load64(n+40) && !(load64(n+56)&(ENGINE_NO_SHADOW|ENGINE_OVERLAY)) &&
            !en_alpha(en_mat(e,load64(n+48)));
 }
@@ -148,7 +156,7 @@ fn en_reflected(e,n,p) {
 // Offscreen casters get their own tail only on a shadow refresh. Main
 // draws keep stable instance slots even when the light or camera moves.
 fn en_shadows(e,count) {
-    let p=engine_packet(e);let size=0;
+    let p=engine_packet(e);let size=0;let passes=engine_pass_packet(e);
     if (load64(e+168)&ENGINE_SHADOW) && load64(e+288) && count && en_scene_quality(e) {
         size=load64(e+336);
         if load64(e+6904) {
@@ -162,7 +170,7 @@ fn en_shadows(e,count) {
     }
     if size!=load64(p+24) {store64(e+464,1);}
     store64(p+24,size);store64(p+120,0);
-    en_reflection(e,p);
+    if !passes {en_reflection(e,p);}
     let relight=size && load64(e+464);
     if !relight && !load64(p+216) {return count;}
     let root=load64(e+64);let lo=e+7168;let hi=lo+24;
@@ -193,6 +201,9 @@ fn en_shadows(e,count) {
     let y=(load64(lo+8)+load64(hi+8))/2;let b=load64(hi+8)-y+1;
     let z=(load64(lo+16)+load64(hi+16))/2;let c=load64(hi+16)-z+1;
     let radius=fixed3_root(a*a+b*b+c*c)+10;
+    if passes && load64(passes+4816) {
+        x=load64(passes+4792);y=load64(passes+4800);z=load64(passes+4808);radius=load64(passes+4816);
+    }
     if !render_view_ortho(e+2048,x,y,z,-load64(e+256),-load64(e+264),-load64(e+272),
                           radius,radius,radius,size,size,RENDER_UP_Y) {return -1;}
     store64(e+472,radius);

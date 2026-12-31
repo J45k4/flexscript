@@ -234,16 +234,27 @@ fn pl_dependencies(f) {
     }
     return 0;
 }
+// A public material record can contain a type from an imported module.
+// The importer is scanned first, but the GPU needs its field types first.
+fn pl_struct(w,f) {
+    if load64(f+64)==4 {return 0;}
+    if load64(f+64)==3 {fail("recursive pipeline struct");}
+    store64(f+64,3);
+    let j=0;while j<load64(f+32) {
+        let nested=pl_type(load64(load64(f+24)+24*j+8));
+        if nested {pl_struct(w,nested);}
+        j=j+1;
+    }
+    pl_line(w,"struct ",load64(f)," {");
+    j=0;while j<load64(f+32) {
+        let p=load64(f+24)+24*j;pl_line(w,load64(p),": ",load64(p+8));j=j+1;
+    }
+    pl_add(w,"}\n");store64(f+64,4);return 1;
+}
 fn pl_structs(w) {
     let i=0;while i<pl_count {
         let f=pl_table+i*80;
-        if load64(f+16)==1 && load64(f+64) {
-            pl_line(w,"struct ",load64(f)," {");
-            let j=0;while j<load64(f+32) {
-                let p=load64(f+24)+24*j;pl_line(w,load64(p),": ",load64(p+8));j=j+1;
-            }
-            pl_add(w,"}\n");
-        }
+        if load64(f+16)==1 && load64(f+64) {pl_struct(w,f);}
         i=i+1;
     }
     i=0;while i<pl_count {

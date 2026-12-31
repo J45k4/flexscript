@@ -41,6 +41,62 @@ export async function exercisePrograms(wasm,bridge) {
             a.engine_close(e)
             a.engine_buffer_free(s,200n)
         }
+
+        const scene = a.engine_create(160n,120n,16n,kind), state = a.engine_buffer(224n)
+        check(scene && state && a.paint_lighting(scene,state),"create lit planes")
+        const canvas = document.createElement("canvas")
+        const lit = await connectEngine(canvas,instance,scene)
+        const counts = i => Number(a.engine_stat(scene,BigInt(i)))
+        const show = () => check(lit.render() && lit.backend===name,"lost lit "+name)
+        const sample = x => canvas.getContext("2d").getImageData(x,60,1,1).data
+        const caster = new DataView(a.memory.buffer).getBigUint64(Number(state)+16,true)
+        try {
+            show()
+            const key = sample(116)[0]
+            check(counts(7)===5 && counts(22)===1 && sample(44)[0]<65 && key>135,
+                  name+" soft shadow, built-in and custom material")
+            show()
+            check(!counts(7) && !counts(10) && !counts(22),name+" idle reuse of the light map")
+            check(a.engine_flags(scene,caster,8n),"disable casting")
+            show()
+            check(sample(44)[0]>135 && !counts(17) && counts(22),name+" remove shadow")
+            check(a.engine_emitter(scene,1n,1200n,0n,800n,0xff0802n,1800n,120n,600n),"place light")
+            show()
+            const hot = sample(116)
+            check(hot[0]>key+35 && hot[1]<key+15 && sample(44)[0]<key+10 &&
+                  !counts(22) && counts(10)===544,name+" local emitter only updates light rig")
+            a.engine_emitter(scene,1n,0n,0n,0n,0n,0n,0n,0n)
+            a.engine_flags(scene,caster,0n)
+            a.engine_sun(scene,-1n,0n,1n,240n,900n)
+            show()
+            check(sample(44)[0]>135 && sample(98)[0]<65,name+" custom material receives moving shadow")
+            check(a.engine_studio(scene),"create environment")
+            show()
+            check(counts(23)===1048576 && sample(44)[0]>160,name+" image-based light")
+            check(a.paint_maps(scene,caster,0n),"set material maps")
+            show()
+            check(sample(67)[0]>sample(67)[2]+80 && counts(23)===48 && !counts(22),name+" mapped material")
+            check(a.paint_maps(scene,caster,1n),"replace base map")
+            show()
+            check(sample(67)[2]>sample(67)[0]+80 && counts(23)===16 && !counts(17),name+" reuse normal and ORM")
+            const mapped = sample(67)
+            check(a.paint_glow(scene,caster),"apply a custom material after attachment")
+            show()
+            check(sample(67)[1]>mapped[1]+80 && sample(67)[2]===mapped[2] &&
+                  !counts(10) && !counts(22),name+" material effect retains maps and depth")
+            check(a.engine_surface_shader(scene,caster,0n),"restore standard surface")
+            show()
+            check(sample(67)[1]===mapped[1] && !counts(22),name+" restore original colour")
+            await lit.restore()
+            show()
+            check(counts(22) && counts(23)===1048576+48 && sample(44)[0]>160 &&
+                  sample(67)[2]>sample(67)[0]+80,name+" restore lit scene and visible material maps")
+            console.log("Renderer check",name,"standard and custom lighting, soft shadows, emitter, probe and recovery")
+        } finally {
+            lit.close()
+            a.engine_close(scene)
+            a.engine_buffer_free(state,224n)
+        }
     }
     return "Both programmable backends passed"
 }

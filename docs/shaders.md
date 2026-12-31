@@ -12,10 +12,36 @@ build/stage2 --target glsl-es examples/seta/shaders/triangle-vertex.seta -o buil
 build/stage2 --target wgsl examples/seta/shaders/triangle-vertex.seta -o build/triangle.wgsl
 ```
 
-`.seta` selects SetaScript automatically; `--language seta` also works. Each file
-contains an empty `plugin ... v1 {}` header and one shader module. Compile each
+`.seta` selects SetaScript automatically. `--language seta` also works. Each entry
+file contains an empty `plugin ... v1 {}` header and one shader module. Compile each
 stage separately. These targets accept shader modules, not ordinary CPU
 programs, and cannot be combined with `--word-io buffered` or another target.
+
+## Shared shader functions
+
+The bundled compiler accepts local imports between the plugin header
+and the shader. An imported file may contain imports, structs and typed
+helper functions. Keep the shader stage, resources and `main` in the entry
+file. For example, put the following in `paint.flex`.
+
+```flex
+fn tint(c: vec3f) -> vec3f { return c * vec3f(1.0,0.7,0.4); }
+```
+
+```seta
+plugin visuals.paint v1 {}
+import "paint.flex";
+shader fragment {
+    output pixel: vec4f location(0)
+    fn main() -> void { pixel = vec4f(tint(vec3f(0.8)),1.0) }
+}
+```
+
+Relative imports resolve from the importing file. Repeated dependencies
+are loaded once. The same helper source can be imported by a typed
+Flexscript pipeline. For example, the standard engine fragment shader
+and [programmable materials](flex-pipelines.md#shading-a-material) share
+[surface.flex](../libs/render/shaders/surface.flex).
 
 ## A fragment shader
 
@@ -295,9 +321,8 @@ the water. Appearance lives in the material configuration and SetaScript shader.
 
 This is a general shader compiler target with an initial typed subset. It does
 not yet provide a material DSL or automatically replace Setaworld's handwritten
-shaders. Shader files currently cannot import CPU modules or other shader
-files; the CPU frontend's [SetaScript imports](frontend-extensions.md#setascript-imports)
-are future work for shader targets. Atomics, barriers, dynamic loop
+shaders. Shader imports cannot load CPU programs or remote URLs.
+Atomics, barriers, dynamic loop
 bounds, multi-component swizzle writes and conditional `?:` expressions are
 not implemented. Use `if`/`else` for lazy conditional evaluation. Return a
 struct to carry multiple results from a helper.

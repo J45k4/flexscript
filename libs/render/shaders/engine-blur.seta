@@ -1,11 +1,7 @@
 plugin render.engine_blur v1 {}
+import "frame.flex";
 shader fragment {
-    struct Frame {
-        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
-        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
-        pan: vec4f, forward: vec4f
-    }
-    uniform frame: Frame binding(0)
+    uniform frame: EngineFrame binding(0)
     texture source binding(1)
     input uv: vec2f location(0)
     output pixel: vec4f location(0)

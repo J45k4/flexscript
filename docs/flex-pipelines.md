@@ -85,6 +85,64 @@ image with `engine_image` and a variant between 0 and 3. Block 8 is the
 engine's per-draw state. See the [complete two-pass fixture](../tests/render/programs.flex)
 and [scene API](../libs/engine/README.md#programmable-passes).
 
+### Shading a material
+
+Call `engine_passes(e)` once before creating any meshes or nodes. For an
+ordinary opaque material use `engine_add(e,parent,mesh,material)` as usual.
+To paint a luminous stripe over the same material, supply just a fragment
+function. This example uses a standard UV mesh such as `engine_sphere`.
+
+```flex
+fn band(v: EngineVertex) -> vec4f {
+    let light = engine_material_radiance(v);
+    let stripe = 1.0 - smoothstep(0.005,0.01,abs(v.uv.y - 0.5));
+    let glow = vec3f(0.05,0.8,1.3) * stripe;
+    return vec4f(engine_display(light + glow),1.0);
+}
+fn striped(e,mesh,material) {
+    let colour = engine_pipeline(e,engine_uv_vertex,band);
+    let node = engine_add(e,0,mesh,material);
+    if !node || !colour || !engine_surface_shader(e,node,colour) {return 0;}
+    return node;
+}
+```
+
+Use `engine_surface_shader(e,node,0)` to restore the stock finish. The
+node keeps its material, maps and shadow caster throughout. Register
+each pipeline once and share its handle across instances. See
+[materials.flex](../examples/render/materials.flex) for a runnable scene.
+`engine_uv_vertex` and `engine_mesh_vertex` return an `EngineVertex` with
+clip `position`, world position `world` in metres, `normal`, tinted RGB
+`colour` and `uv`. Use the latter vertex function for tagged RGBA geometry,
+which has no UVs. If you animate a vertex, reuse its world position for
+`engine_project(world)` and `engine_shadow_vertex(world)` in the two passes.
+
+Pick a helper based on how much of the material you want to supply.
+
+- `engine_material_radiance(v)` evaluates the node's finish and maps.
+  Call it in uniform control flow because it takes screen derivatives.
+- `engine_lit(world,normal,colour,roughness,metallic)` gives display RGB.
+- `engine_radiance(world,normal,colour,roughness,metallic,coat,ao)`
+  gives linear RGB for combining with emission, fog or other light.
+  Use display RGB for the base colour. Roughness, metallic, clearcoat and
+  ambient visibility are in 0 through 1. Use 1 for an unoccluded surface.
+- `engine_mapped_radiance(world,axis,normal,colour,roughness,metallic,coat,ao,variance)`
+  separates the geometric normal from the perturbed shading normal.
+  Pass zero variance for a smooth normal field.
+- `engine_eye()`, `engine_sun_direction()`, `engine_sky_light(direction)`
+  and `engine_shadow(world,axis)` expose the current view, direction to
+  the sun, diffuse sky light and directional visibility.
+- `engine_lamp_radiance(delta,n,eye,albedo,roughness,metallic,power,reach,radius)`
+  adds a finite source in a shared local coordinate system. Pass a vector
+  to the lamp, unit normal and direction to the viewer, **linear** albedo
+  and RGB power, and distances in metres. The scene's four ordinary light
+  slots are already evaluated by the surface helpers.
+
+Use `engine_display(linear)` once after combining linear contributions.
+Application blocks and images use slots 0 through 7 in their respective
+tables. The engine provides `epDraw` at uniform slot 8 and reserves
+uniform slot 9 and images 8 through 12 for lighting and material maps.
+
 ## Graphics
 
 ```flex

@@ -220,7 +220,7 @@ fn en_tex(e,id) {
     return load64(e+88)+id*128;
 }
 fn engine_add(e,parent,mesh,material) {
-    if e && load64(e+17400) && mesh {return 0;}
+    if engine_pass_packet(e) && mesh {return engine_lit_mesh(e,parent,mesh,material,0);}
     return en_insert(e,parent,mesh,material);
 }
 fn en_insert(e,parent,mesh,material) {
@@ -245,11 +245,13 @@ fn en_after(n,stop) {
 }
 fn engine_remove(e,id) {
     let root=en_node(e,id);if !root {return 0;}
+    let passes=engine_pass_packet(e);
     en_unlink(root);
     let n=root;
     while n {
         let next=load64(n+16);
         if !next {next=en_after(n,root);}
+        if passes && load64(n+40) {ep_caster(passes,ep_object(passes,load64(n)),0);}
         if load64(e+7904)==load64(n) {store64(e+7904,0);store64(e+7960,0);}
         store64(n,-load64(n)-65536);
         store64(n+392,load64(e+96));store64(e+96,n);
@@ -296,13 +298,16 @@ fn engine_set_material(e,id,material) {
     let n=en_node(e,id);if !n || !load64(n+40) || !en_mat(e,material) {return 0;}
     let old=en_mat(e,load64(n+48));if old==en_mat(e,material) {return 1;}
     let m=en_mat(e,material);
+    let passes=engine_pass_packet(e);
+    if passes && load64(ep_object(passes,id)+120) &&
+       !ep_solid(m,load64(ep_geometry(passes,load64(n+40))+40)) {return 0;}
     let mask=8;
     if load64(m+48)!=load64(old+48) || en_alpha(old)!=en_alpha(m) ||
        (load64(old+8)==0)!=(load64(m+8)==0) || load64(old+80)!=load64(m+80) {
         mask=2;store64(n+464,0);
     }
     if mask==2 {en_reset_budget(e);}
-    store64(n+48,material);en_change(e,mask);store64(n+232,load64(e+144));
+    store64(n+48,material);ep_repaint(e,id);en_change(e,mask);store64(n+232,load64(e+144));
     if en_alpha(old)!=en_alpha(m) || load64(old+80)>0 || load64(m+80)>0 {
         store64(e+464,1);store64(e+7144,1);
     }
@@ -311,7 +316,7 @@ fn engine_set_material(e,id,material) {
 fn engine_tint(e,id,rgb) {
     let n=en_node(e,id);if !n || !load64(n+40) || rgb< -1 || rgb>0xffffff {return 0;}
     if load64(n+384)==rgb {return 1;}
-    store64(n+384,rgb);en_change(e,8);store64(n+232,load64(e+144));return 1;
+    store64(n+384,rgb);ep_repaint(e,id);en_change(e,8);store64(n+232,load64(e+144));return 1;
 }
 fn en_colour(n,m) {if load64(n+384)>=0 {return load64(n+384);}return load64(m);}
 fn engine_set_mesh(e,id,mesh) {
@@ -351,12 +356,15 @@ fn en_asset(e,src,bytes,count,w,h,mips) {
         i=i+1;
     }
     let limit=load64(e+136);if count {limit=limit+2*load64(e);}
-    if i>limit {return 0;}
+    let passes=engine_pass_packet(e);
+    if i>limit || (passes && count && i>65535) {return 0;}
     let data=en_alloc(bytes);if !data {return 0;}
     en_copy(data,src,bytes);let a=base+i*128;
     en_vec(a,data,bytes,count);store64(a+24,w);store64(a+32,h);
     if !count {store64(a+40,levels);store64(a+48,size);}
-    store64(e+offset,i);return i;
+    store64(e+offset,i);
+    if passes && count {ep_mesh(e,passes,i,data,count,0,0,0,ENGINE_XYZ_NORMAL_UV);}
+    return i;
 }
 fn engine_texture(e,rgba,w,h) {
     if !e || !rgba || w<1 || h<1 || w>4096 || h>4096 {return 0;}
@@ -514,7 +522,6 @@ fn en_bound_mesh(m,box) {
     store64(m+24,extents);return 1;
 }
 fn en_new_mesh(e,vertices,count,dynamic) {
-    if !e || load64(e+17400) {return 0;}
     let box=en_measure_mesh(e,vertices,count);if !box {return 0;}
     let old=load64(e+112);let id=en_asset(e,vertices,count*32,count,dynamic,0,0);
     if id<=old {return id;}
@@ -533,6 +540,7 @@ fn engine_update_mesh(e,id,vertices,count) {
     if en_equal(load64(m),vertices,count*32) {return 1;}
     let box=en_measure_mesh(e,vertices,count);if !box {return 0;}
     en_copy(load64(m),vertices,count*32);en_bound_mesh(m,box);store64(m+32,4);
+    let passes=engine_pass_packet(e);if passes {store64(ep_geometry(passes,id)+48,1);}
     let i=1;let root=load64(e+64);
     while i<=load64(e) {
         let n=root+i*en_node_bytes;

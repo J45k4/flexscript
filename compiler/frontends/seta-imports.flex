@@ -6,8 +6,11 @@ global si_seen=0;
 
 fn seta_frontend_modules() {
     select_module(0);seta_begin(source,source_size,1,source_path);
+    si_sources();return seta_finish();
+}
+fn si_sources() {
     si_seen=alloc(256*8);if si_seen<0 {s_fail("frontend allocation failed");}
-    si_visit(0,0);select_module(0);return seta_finish();
+    si_visit(0,0);select_module(0);return s_file(0);
 }
 // Depth-first, in import statement order. A file is included after its own
 // imports. Repeated files and cycle back-edges are skipped: every function is
@@ -23,6 +26,7 @@ fn si_visit(module,file) {
         // Loader limits (file count, 64 MiB total) are reported at this import.
         select_module(module);token_start=at;
         let child=load_module(path);
+        if child>=256 {s_file(file);ir_error("too many SetaScript files (maximum 256 including entry)",at);}
         if !load64(si_seen+child*8) {
             let m=modules+child*64;si_visit(child,seta_add_file(load64(m+8),load64(m+16),load64(m)));
         }

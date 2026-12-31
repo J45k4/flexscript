@@ -1,7 +1,8 @@
 // Programmable passes share the retained scene, hierarchy, visibility,
-// transforms and frame lifetime. Materials with their own lighting model
-// supply a shader pair and an ordered layer instead of the built-in PBR graph.
+// transforms, lights and frame lifetime. Use a standard lit mesh, a custom
+// surface with engine lighting or a fully independent shader pair per layer.
 import "visibility.flex";
+import "lighting.flex";
 
 // Per-node raster state. The first OUTPUT layer samples the scene colour
 // and draws to a separate attachment. Further OUTPUT layers composite on it.
@@ -19,6 +20,7 @@ global ENGINE_OUTPUT=128;
 global ENGINE_GENERATED=0;
 global ENGINE_XYZ_NORMAL_RGBA_TAG=1;
 global ENGINE_XY_UV_RGBA=2;
+global ENGINE_XYZ_NORMAL_UV=3;
 global ENGINE_TILE4=1;
 global ENGINE_UPRIGHT=2;
 global ENGINE_LINEAR=1;
@@ -31,25 +33,37 @@ global ENGINE_TILED=4;
 // 80 instance capacity, 88..96 dirty byte interval, 104 allocation size,
 // 112 neutral material, 120 scene sampler slot+1. 128 eight 48-byte uniform
 // slots, 512 eight 96-byte image slots, 1280 up to 64 shader pairs.
-// 4352..4607 native resources and scratch. All pointers belong to this engine.
+// 4352..4607 native resources and scratch. 4608 lighting block descriptor,
+// 4656 probe image, 4752..4760 colour and depth programs, 4768 caster count,
+// 4776 commands including offscreen casters, 4784 shadow draw count,
+// 4792..4816 optional shadow centre and radius, 4824..4832 shadow stats,
+// 4840 UV program, 4848 custom caster count, 4856 resident map bytes,
+// 4864 and 5440 light copies.
+// All pointers belong to this engine.
 fn engine_pass_packet(e){if !e {return 0;}return load64(e+17400);}
-fn ep_block(p,i){return p+128+i*48;}
-fn ep_image(p,i){return p+512+i*96;}
+fn ep_block(p,i){if i==9 {return p+4608;}return p+128+i*48;}
+fn ep_image(p,i){if i==8 {return p+4656;}return p+512+i*96;}
 fn ep_shader(p,i){return p+1280+(i-1)*48;}
 fn ep_geometry(p,id){return load64(p+32)+id*112;}
-fn ep_object(p,id){return load64(p+24)+(id&65535)*112;}
+// 112 holds the caster program. 120 remembers the original built-in
+// surface so a temporary effect can be cleared without replacing the node.
+fn ep_object(p,id){return load64(p+24)+(id&65535)*128;}
 fn engine_passes(e){
     if !engine_running(e) || engine_pass_packet(e) || engine_count(e) || load64(e+112) || !en_pass_device(e) {return 0;}
     let slots=load64(e);let meshes=load64(e+136)+2*slots;
-    let bytes=4608+112*(slots+meshes+2)+slots*(256+32);
+    let bytes=6016+128*(slots+1)+112*(meshes+1)+slots*(256+32);
     let p=en_alloc(bytes);if !p {return 0;}
     let mat=engine_material(e,0xffffff);if !mat {en_release(p,bytes);return 0;}
     store64(p+104,bytes);store64(p+112,mat);
-    let q=p+4608;store64(p+24,q);q=q+(slots+1)*112;
+    let q=p+6016;store64(p+24,q);q=q+(slots+1)*128;
     store64(p+32,q);q=q+(meshes+1)*112;
     store64(p+40,q);store64(p+56,q+slots*256);store64(p+72,slots);store64(p+80,slots*32);
     store64(e+17400,p);
-    engine_effects(e,0,256,1000);engine_limits(e,0,0,load64(e+344),60);
+    en_vec(ep_block(p,9),1,p+4864,544);
+    // The application schedules its own compositing and depth layers.
+    // Retain the scene's existing exposure, sun and shadow policy.
+    store64(e+168,load64(e+168)&ENGINE_SHADOW);
+    engine_limits(e,0,0,load64(e+344),60);
     return p;
 }
 // Keep the source strings, immutable geometry and texture backing stores
@@ -59,6 +73,12 @@ fn engine_program(e,vertex,fragment,wgsl_vertex,wgsl_fragment){
     let i=load64(p+8)+1;let a=ep_shader(p,i);
     store64(a,vertex);store64(a+8,fragment);store64(a+16,wgsl_vertex);store64(a+24,wgsl_fragment);
     store64(a+40,i);store64(p+8,i);en_change(e,4);return i;
+}
+// A custom depth program can displace vertices using any shared block or
+// image. Material-only edits and the standard mesh path keep cached depth.
+fn ep_displace(e,p){
+    if load64(p+4848) {store64(e+464,1);}
+    return en_change(e,4);
 }
 fn engine_block(e,slot,data,bytes){
     let p=engine_pass_packet(e);
@@ -71,7 +91,7 @@ fn engine_block(e,slot,data,bytes){
         if load64(b+16)!=bytes {return 0;}
         if en_equal(load64(b+8),data,bytes) {return 1;}
     }
-    en_copy(load64(b+8),data,bytes);store64(b+24,1);return en_change(e,4);
+    en_copy(load64(b+8),data,bytes);store64(b+24,1);return ep_displace(e,p);
 }
 fn engine_image(e,slot,data,w,h,channels,flags){
     let p=engine_pass_packet(e);
@@ -79,7 +99,7 @@ fn engine_image(e,slot,data,w,h,channels,flags){
        (channels!=1 && channels!=4) || flags<0 || flags>7 {return 0;}
     let b=ep_image(p,slot);if load64(b) {return 0;}
     en_vec(b,1,data,w);en_vec(b+24,h,channels,flags);
-    store64(b+56,h);return en_change(e,4);
+    store64(b+56,h);return ep_displace(e,p);
 }
 fn engine_image_rows(e,slot,first,count){
     let p=engine_pass_packet(e);
@@ -87,20 +107,31 @@ fn engine_image_rows(e,slot,first,count){
     let b=ep_image(p,slot);
     if !load64(b+8) || first>=load64(b+24) || count>load64(b+24)-first || (load64(b+40)&ENGINE_MIPMAPS) {return 0;}
     if !load64(b+56) || first<load64(b+48) {store64(b+48,first);}
-    store64(b+56,en_max(load64(b+56),first+count));return en_change(e,4);
+    store64(b+56,en_max(load64(b+56),first+count));return ep_displace(e,p);
 }
 fn engine_scene_image(e,slot){
     let p=engine_pass_packet(e);
     if !p || slot<0 || slot>=8 || load64(p+120) || load64(ep_image(p,slot)) {return 0;}
     store64(ep_image(p,slot),1);store64(p+120,slot+1);return en_change(e,4);
 }
-fn ep_stride(format){if format==1 {return 32;}if format==2 {return 12;}return 0;}
+fn ep_stride(format){
+    if format==ENGINE_XYZ_NORMAL_RGBA_TAG || format==ENGINE_XYZ_NORMAL_UV {return 32;}
+    if format==ENGINE_XY_UV_RGBA {return 12;}return 0;
+}
+// Standard procedural and imported meshes retain their engine-owned
+// storage, measured bounds, identity and LODs. Only the GPU view changes.
+fn ep_mesh(e,p,id,data,count,indices,elements,index_width,format){
+    let g=ep_geometry(p,id);let size=count;if elements {size=elements;}
+    en_vec(g,data,ep_stride(format)*count,indices);en_vec(g+24,index_width*elements,index_width,format);
+    store64(g+48,1);store64(g+80,size);store64(g+88,1);
+    store64(p+16,id);en_change(e,4);return id;
+}
 // For generated vertices, count is the draw size or the number of logical
 // vertices addressable by the index buffer. Declare conservative bounds for
 // vertex displacement. Fullscreen shaders may set ENGINE_NO_CULL on a node.
 fn engine_geometry(e,format,data,count,indices,elements,index_width,radius){
     let p=engine_pass_packet(e);
-    if !p || format<0 || format>2 || (format && !data) || count<1 || count>16777216 ||
+    if !p || format<0 || format>3 || (format && !data) || count<1 || count>16777216 ||
        elements<0 || elements>16777216 || radius<0 || radius>100000000 {return 0;}
     if elements {
         if !indices || elements%3 || (index_width!=2 && index_width!=4) {return 0;}
@@ -113,12 +144,10 @@ fn engine_geometry(e,format,data,count,indices,elements,index_width,radius){
     }else if count%3 || index_width {return 0;}
     let id=load64(e+112)+1;
     if id>65535 || id>load64(e+136)+2*load64(e) {return 0;}
-    let m=load64(e+72)+id*128;let g=ep_geometry(p,id);
+    let m=load64(e+72)+id*128;
     let size=count;if elements {size=elements;}
     store64(m+16,size);store64(m+32,5);store64(m+64,radius);
-    en_vec(g,data,ep_stride(format)*count,indices);en_vec(g+24,index_width*elements,index_width,format);
-    store64(g+48,1);store64(g+80,size);store64(g+88,1);
-    store64(e+112,id);store64(p+16,id);en_change(e,4);return id;
+    store64(e+112,id);return ep_mesh(e,p,id,data,count,indices,elements,index_width,format);
 }
 // Update a streamed non-indexed mesh without allocating another asset.
 // Revision belongs to the caller. A changed pointer also forces an upload.
@@ -128,7 +157,7 @@ fn engine_stream(e,mesh,data,count,revision){
     let g=ep_geometry(p,mesh);if load64(g+24) || !load64(g+40) {return 0;}
     if data==load64(g) && count==load64(g+80) && revision==load64(g+88) {return 1;}
     store64(g,data);store64(g+8,count*ep_stride(load64(g+40)));store64(g+48,1);
-    store64(g+80,count);store64(g+88,revision);store64(m+16,count);return en_change(e,2);
+    store64(g+80,count);store64(g+88,revision);store64(m+16,count);return en_change(e,1);
 }
 fn ep_binding(e,id){
     let p=engine_pass_packet(e);if !p || !en_node(e,id) {return 0;}
@@ -136,17 +165,81 @@ fn ep_binding(e,id){
 }
 fn ep_compatible(e,id,mesh){
     let b=ep_binding(e,id);let m=en_mesh(e,mesh);
-    if !b || !m || load64(m+32)!=5 || load64(b+40)>load64(m+16) {return 0;}
+    if !b || !m || load64(b+40)>load64(m+16) {return 0;}
     let p=engine_pass_packet(e);let base=load64(en_node(e,id)+40);
     return load64(ep_geometry(p,base)+40)==load64(ep_geometry(p,mesh)+40);
 }
 fn engine_drawable(e,parent,shader,mesh,order,flags,variant){
     let p=engine_pass_packet(e);let m=en_mesh(e,mesh);
-    if !p || !m || load64(m+32)!=5 || shader<1 || shader>load64(p+8) || order<0 || order>65535 ||
+    if !p || !m || shader<1 || shader>load64(p+8) || order<0 || order>65535 ||
        flags<0 || flags>255 || (flags&112)>64 || variant<0 || variant>255 {return 0;}
     let id=en_insert(e,parent,mesh,load64(p+112));if !id {return 0;}
-    let b=ep_object(p,id);render__view_zero(b,112);
+    let b=ep_object(p,id);render__view_zero(b,128);
     en_vec(b,id,shader,order);en_vec(b+24,flags,variant,0);store64(b+48,1);
+    return id;
+}
+fn ep_caster(p,b,shader){
+    let old=load64(b+112);let standard=load64(p+4760);
+    store64(p+4768,load64(p+4768)+(shader!=0)-(old!=0));
+    store64(p+4848,load64(p+4848)+(shader!=0 && shader!=standard)-(old!=0 && old!=standard));
+    store64(b+112,shader);return 1;
+}
+// A custom depth stage can read the draw's paint or material maps.
+// The built-in depth vertex only depends on the object transform.
+fn ep_repaint(e,id){
+    let p=engine_pass_packet(e);if !p || !load64(p+4848) {return 1;}
+    let depth=load64(ep_object(p,id)+112);
+    if depth && depth!=load64(p+4760) {store64(e+464,1);}
+    return 1;
+}
+// A programmable caster supplies its light-space vertex function and the
+// standard engine_shadow_depth fragment (or a cutout variant). The ordinary
+// transform, geometry, instance range and pose blocks are reused verbatim.
+fn engine_shadow_shader(e,id,shader){
+    let b=ep_binding(e,id);let p=engine_pass_packet(e);
+    if !b || shader<0 || shader>load64(p+8) || (load64(b+24)&ENGINE_OUTPUT) {return 0;}
+    if load64(b+112)==shader {return 1;}
+    ep_caster(p,b,shader);return en_change(e,1);
+}
+// A large world can dedicate shadow resolution to a region of interest.
+// All distances in mm. Zero radius restores automatic caster bounds.
+fn engine_shadow_region(e,x,y,z,radius){
+    let p=engine_pass_packet(e);
+    if !p || !en_coord(x) || !en_coord(y) || !en_coord(z) || radius<0 || radius>100000000 {return 0;}
+    let a=p+4792;
+    if load64(a)==x && load64(a+8)==y && load64(a+16)==z && load64(a+24)==radius {return 1;}
+    en_vec(a,x,y,z);store64(a+24,radius);return en_change(e,1);
+}
+fn ep_solid(m,format){
+    if !m || en_alpha(m) || load64(m+80) || load64(m+40)<0 {return 0;}
+    return format==ENGINE_XYZ_NORMAL_UV ||
+           (format==ENGINE_XYZ_NORMAL_RGBA_TAG && !load64(m+48) && !(load64(m+40)>>32));
+}
+// Change only the colour program of an engine_add / engine_lit_mesh node.
+// Its material, maps, order, pose and shadow program remain attached.
+fn engine_surface_shader(e,id,shader){
+    let b=ep_binding(e,id);
+    if !b || !load64(b+120) || shader<0 || shader>load64(engine_pass_packet(e)+8) {return 0;}
+    if !shader {shader=load64(b+120);}
+    if shader==load64(b+8) {return 1;}
+    store64(b+8,shader);return en_change(e,2);
+}
+fn engine_lit_mesh(e,parent,mesh,material,order){
+    let p=engine_pass_packet(e);
+    if !p || !en_mesh(e,mesh) || order<0 || order>65535 {return 0;}
+    let format=load64(ep_geometry(p,mesh)+40);
+    if !ep_solid(en_mat(e,material),format) {return 0;}
+    let slot=p+4752;if format==ENGINE_XYZ_NORMAL_UV {slot=p+4840;}
+    if !load64(slot) {
+        if load64(p+8)+1+(!load64(p+4760))>64 {return 0;}
+        if format==ENGINE_XYZ_NORMAL_UV {store64(slot,engine_pipeline(e,engine_uv_vertex,engine_mesh_fragment));}
+        else {store64(slot,engine_pipeline(e,engine_mesh_vertex,engine_mesh_fragment));}
+        if !load64(p+4760) {store64(p+4760,engine_pipeline(e,engine_mesh_shadow,engine_shadow_depth));}
+    }
+    let id=engine_drawable(e,parent,load64(slot),mesh,order,ENGINE_TEST|ENGINE_WRITE,0);
+    if !id {return 0;}
+    store64(ep_object(p,id)+120,load64(slot));
+    engine_set_material(e,id,material);engine_shadow_shader(e,id,load64(p+4760));
     return id;
 }
 fn engine_draw_range(e,id,count,instances){
@@ -155,18 +248,19 @@ fn engine_draw_range(e,id,count,instances){
        (load64(b+88) && count>load64(en_mesh(e,load64(b+96))+16)) ||
        count>load64(en_mesh(e,load64(en_node(e,id)+40))+16) {return 0;}
     if count==load64(b+40) && instances==load64(b+48) {return 1;}
-    store64(b+40,count);store64(b+48,instances);return en_change(e,2);
+    store64(b+40,count);store64(b+48,instances);return en_change(e,2+(load64(b+112)!=0));
 }
 // Pack one little-endian byte tuple for tiled/procedural geometry or
 // xyz,scale and yaw sine/cosine,tag,index for upright scene instances.
 fn engine_instance(e,id,layout,tag,index){
     let b=ep_binding(e,id);
-    if !b || layout<0 || layout>2 || tag<0 || tag>4294967295 || index<0 || index>16777215 {return 0;}
+    if !b || layout<0 || layout>2 || tag<0 || tag>4294967295 || index<0 || index>16777215 ||
+       (layout && load64(b+120)) {return 0;}
     let format=load64(ep_geometry(engine_pass_packet(e),load64(en_node(e,id)+40))+40);
     if (layout && load64(b+48)>1) || (layout==ENGINE_TILE4 && format!=ENGINE_GENERATED) ||
        (layout==ENGINE_UPRIGHT && (format!=ENGINE_XYZ_NORMAL_RGBA_TAG || tag>16777215)) {return 0;}
     if load64(b+56)==layout && load64(b+64)==tag && load64(b+72)==index {return 1;}
-    en_vec(b+56,layout,tag,index);return en_change(e,2);
+    en_vec(b+56,layout,tag,index);return en_change(e,2+(load64(b+112)!=0));
 }
 fn engine_draw_distance(e,id,limit,cutover,coarse,variant){
     let b=ep_binding(e,id);
@@ -187,13 +281,19 @@ fn ep_invalidate(p){
         let t=ep_image(p,i);store64(t+64,0);store64(t+48,0);store64(t+56,load64(t+24));
         i=i+1;
     }
+    store64(ep_block(p,9)+32,0);store64(ep_block(p,9)+24,1);
+    render__view_zero(ep_image(p,8),96);
     i=1;while i<=load64(p+8) {store64(ep_shader(p,i)+32,0);i=i+1;}
     i=1;while i<=load64(p+16) {
         let g=ep_geometry(p,i);store64(g+48,1);en_vec(g+56,0,0,0);store64(g+96,0);i=i+1;
     }
-    render__view_zero(p+4352,256);store64(p,0);return 1;
+    render__view_zero(p+4352,256);store64(p+4856,0);store64(p,0);return 1;
 }
 
+fn ep_key(b,variant,mesh){
+    return (load64(b+16)<<42)|(load64(b+56)<<40)|(load64(b+24)<<32)|
+           (load64(b+8)<<24)|(variant<<16)|mesh;
+}
 // Frustum tests use the shared scene hierarchy and projection cache. Once
 // visibility is known, refine the level of detail and sort by layer, then
 // compatible pipeline state. Equal keys keep stable traversal order.
@@ -202,7 +302,7 @@ fn ep_sort(e,p){
     let x=en_eye(e+1024,0);let y=en_eye(e+1024,8);let z=en_eye(e+1024,16);
     while i<count {
         let n=load64(list+i*8);let b=ep_object(p,load64(n));
-        let show=load64(b+48);let mesh=load64(n+40);let variant=load64(b+32);
+        let show=load64(b+48);let mesh=load64(n+328);let variant=load64(b+32);
         if show && (load64(b+80) || load64(b+88)) {
             let dx=load64(n+128)-x;let dy=load64(n+136)-y;let dz=load64(n+144)-z;
             let dist=dx*dx+dy*dy+dz*dz;
@@ -212,9 +312,7 @@ fn ep_sort(e,p){
             }
         }
         if show {
-            let key=(load64(b+16)<<42)|(load64(b+56)<<40)|(load64(b+24)<<32)|
-                    (load64(b+8)<<24)|(variant<<16)|mesh;
-            store64(n+328,mesh);store64(n+344,key);
+            store64(n+328,mesh);store64(n+344,ep_key(b,variant,mesh));
             store64(list+used*8,n);used=used+1;
         }else {store64(n+360,0);}
         i=i+1;
@@ -229,25 +327,29 @@ fn ep_dirty(range,first,end){
 }
 // Slot 8 is the engine-owned object block. Use a 256 byte stride to permit
 // dynamic buffer offsets on GL, WebGL2 and WebGPU without repacking.
-fn ep_transform(p,n,variant,layout,at){
+fn ep_transform(e,p,n,variant,layout,at){
     let tmp=p+4480;
-    store64(tmp,variant);store64(tmp+8,0);
+    store64(tmp+8,0);
     if layout {
+        store64(tmp,variant);
         // A batch has no single object transform. Using the first member's
         // transform would change the entire batch as it leaves the frustum.
         en_f4(tmp+16,1,0,0,0,1);en_f4(tmp+32,0,1,0,0,1);
         en_f4(tmp+48,0,0,1,0,1);en_f4(tmp+64,0,0,0,1,1);
+        en_f4(tmp+80,1,1,1,1,1);en_f4(tmp+96,0,820,0,0,1000);
     }else {
+        store64(tmp,variant+((load64(en_mat(e,load64(n+48))+56)!=0)<<32));
         let basis=n+152;let scale=load64(n+224);
         let i=0;while i<3 {
             en_f4(tmp+16+i*16,load64(basis)*scale,load64(basis+8)*scale,load64(basis+16)*scale,0,1000000000);
             basis=basis+24;i=i+1;
         }
         en_f4(tmp+64,load64(n+128),load64(n+136),load64(n+144),1000,1000);
+        en_paint(e,n,tmp+80);
     }
     let dst=load64(p+40)+at;
-    if !load64(p+4392) || !en_equal(dst,tmp,80) {
-        en_copy(dst,tmp,80);ep_dirty(p+4400,at,at+80);
+    if !load64(p+4392) || !en_equal(dst,tmp,112) {
+        en_copy(dst,tmp,112);ep_dirty(p+4400,at,at+112);
     }
     return 1;
 }
@@ -266,44 +368,101 @@ fn ep_pack(p,n,b,layout,at){
     }
     return at+size;
 }
-// Command offsets: 0 object block, 80 shader, 88 geometry, 96 flags,
-// 104 variant, 112 element count, 120 instance count, 128 layout,
-// 136 byte offset in the instance buffer. Merge adjacent identical runs.
-fn ep_commands(e,p,count){
+// Command offsets: 0 transform, 80 paint, 96 finish, 112 shader, 120 mesh,
+// 128 flags, 136 variant, 144 elements, 152 instances, 160 layout,
+// 168 instance byte offset, 176 depth shader, 184 material map triple.
+// Retain the main draw indices across shadow refreshes. Offscreen
+// casters form a temporary tail.
+fn ep_commands(e,p,visible,count){
     let i=0;let list=load64(e+416);let total=0;let bytes=0;
     let last= -1;let cmd=0;let post=0;let instances=0;let tris=0;
+    let shadows=0;let shadowTris=0;let shadowInstances=0;
     while i<count {
         let n=load64(list+i*8);let b=ep_object(p,load64(n));let key=load64(n+344);
         let g=ep_geometry(p,load64(n+328));let layout=load64(b+56);
         let elements=load64(b+40);if !elements {elements=load64(g+80);}
         if elements>load64(g+80) {return 0;}
         let amount=load64(b+48);let flags=load64(b+24);
-        if flags&ENGINE_OUTPUT {post=1;}else if post {return 0;}
+        let variant=(key>>16)&255;let depth=0;
+        if load64(b+112) && en_casts(e,n) {depth=ep_shader(p,load64(b+112));}
+        if i<visible {
+            if flags&ENGINE_OUTPUT {post=1;}else if post {return 0;}
+            instances=instances+amount;tris=tris+elements/3*amount;
+        }else {
+            if i==visible {store64(p+48,total);last= -1;}
+            // en_shadows groups the tail by full-detail mesh. Adjacent
+            // matching casters can share a draw, separate from the main list.
+            variant=load64(b+32);key=ep_key(b,variant,load64(n+328));
+        }
         if layout && (amount!=1 || bytes>=load64(p+80)) {return 0;}
-        if layout && key==last && elements==load64(cmd+112) {
-            store64(cmd+120,load64(cmd+120)+1);
+        if layout && key==last && elements==load64(cmd+144) && depth==load64(cmd+176) {
+            store64(cmd+152,load64(cmd+152)+1);
         }else {
             cmd=load64(p+40)+total*256;
-            let variant=(key>>16)&255;
-            ep_transform(p,n,variant,layout,total*256);
-            en_vec(cmd+80,ep_shader(p,load64(b+8)),g,flags);en_vec(cmd+104,variant,elements,amount);
-            store64(cmd+128,layout);store64(cmd+136,bytes);total=total+1;
+            ep_transform(e,p,n,variant,layout,total*256);
+            en_vec(cmd+112,ep_shader(p,load64(b+8)),g,flags);en_vec(cmd+136,variant,elements,amount);
+            en_vec(cmd+160,layout,bytes,depth);total=total+1;
+            let maps=0;if !layout {maps=load64(en_mat(e,load64(n+48))+48);}
+            store64(cmd+184,maps);
+            if depth {shadows=shadows+1;}
         }
         if layout {bytes=ep_pack(p,n,b,layout,bytes);}
-        instances=instances+amount;tris=tris+elements/3*amount;
+        if depth {shadowTris=shadowTris+elements/3*amount;shadowInstances=shadowInstances+amount;}
         last=key;i=i+1;
     }
     store64(engine_packet(e)+112,post);
-    store64(p+48,total);store64(p+64,bytes);store64(p+4416,instances);store64(p+4424,tris);
+    if visible==count {store64(p+48,total);}
+    store64(p+4776,total);store64(p+4784,shadows);
+    store64(p+64,bytes);store64(p+4416,instances);store64(p+4424,tris);
+    store64(p+4824,shadowInstances);store64(p+4832,shadowTris);
     store64(p+4392,1);return 1;
+}
+// The same frame and emitter bytes consumed by the ordinary raster path.
+// Compare the final scene snapshot, so changing one object or editing a
+// light and restoring it before submission need not transfer the light rig.
+fn ep_lights(e,p){
+    let b=ep_block(p,9);let dst=load64(b+8);let tmp=p+5440;
+    en_uniform(e,ENGINE_OPAQUE_PASS,tmp);
+    en_copy(tmp+256,e+5120,256);
+    // No CPU light grid for programmable vertices. Its first lane lets
+    // receivers distinguish a camera-following crop from a full-world fit.
+    render_float(tmp+512,load64(p+4816)!=0,1);
+    if !en_equal(dst,tmp,544) {en_copy(dst,tmp,544);store64(b+24,1);}
+    let t=ep_image(p,8);let probe=load64(engine_packet(e)+168);
+    if probe && load64(t+8)!=load64(probe) {
+        en_vec(t,1,load64(probe),512);en_vec(t+24,512,4,ENGINE_LINEAR);
+        store64(t+48,0);store64(t+56,512);
+    }
+    return 1;
 }
 // Dirty states are pending (1), staged for this frame (2) or resident (0).
 // The host sees only final frame snapshots. Multiple terrain edits merge
 // into a single row interval. Unchanged frames issue no device writes.
 fn ep_stage(e,p){
-    let i=0;let resident=0;
-    while i<8 {
-        let b=ep_block(p,i);let t=ep_image(p,i);
+    // Opaque stock materials refer to the normal interned texture assets.
+    // Include offscreen casters when an application depth shader can
+    // sample a material map. Stock depth uses positions alone.
+    let frame=engine_packet(e);store64(frame+96,0);
+    let i=0;let count=load64(p+48);
+    let custom=load64(frame+120) && load64(p+4848);
+    if custom {count=load64(p+4776);}
+    if (load64(e+152)&11) || custom {
+        while i<count {
+            let maps=load64(load64(p+40)+i*256+184);let k=0;
+            while maps && k<24 {
+                let t=load64(maps+k);
+                if t && !load64(t+96) {
+                    en_op(frame,t,1);en_inc(e,ENGINE_TEXTURE_BYTES,load64(t+8));
+                    store64(p+4856,load64(p+4856)+load64(t+48));
+                }
+                k=k+8;
+            }
+            i=i+1;
+        }
+    }
+    i=0;let resident=load64(p+4856);
+    while i<9 {
+        let b=ep_block(p,i+(i==8));let t=ep_image(p,i);
         if load64(b+24)==1 {
             store64(b+24,2);en_inc(e,ENGINE_UNIFORM_BYTES,load64(b+16));
         }else {store64(b+24,0);}
@@ -327,23 +486,34 @@ fn ep_stage(e,p){
     en_stat(e,ENGINE_INSTANCE_BYTES,bytes);en_stat(e,ENGINE_PACKED_BYTES,bytes);
     en_stat(e,ENGINE_UPLOAD_BYTES,bytes+engine_stat(e,ENGINE_TEXTURE_BYTES)+
             engine_stat(e,ENGINE_GEOMETRY_BYTES)+engine_stat(e,ENGINE_UNIFORM_BYTES));
-    resident=resident+load64(p+80)+load64(p+72)*256;
+    let screen=engine_width(e)*engine_height(e);
+    let target=4;if engine_backend(e)==ENGINE_GL {target=8;}
+    resident=resident+load64(p+80)+load64(p+72)*256+8*load64(frame+24)*load64(frame+24)+
+             screen*target*(1+load64(frame+112));
     en_stat(e,ENGINE_RESIDENT_BYTES,resident);en_stat(e,ENGINE_GPU_BYTES,resident);
     return 1;
 }
 fn ep_plan(e,p,coarse){
     let frame=engine_packet(e);let dirty=load64(e+152);
     store64(p+88,0);store64(p+96,0);store64(p+4400,0);store64(p+4408,0);
-    if dirty&3 || !load64(p+4392) {
-        if !ep_commands(e,p,ep_sort(e,p)) {return 0;}
+    store64(frame+120,0);
+    if dirty&11 || !load64(p+4392) || load64(e+464) {
+        let visible=ep_sort(e,p);let total=visible;
+        en_defaults(e,visible);
+        if load64(p+4768) {total=en_shadows(e,visible);}
+        else {store64(frame+24,0);}
+        if total<0 || !ep_commands(e,p,visible,total) {return 0;}
     }else {
         let used=load64(frame+144);
         en_stat(e,ENGINE_VISIBLE,used);en_stat(e,ENGINE_CULLED,load64(load64(e+64)+320)-used);
         en_stat(e,ENGINE_COARSE,coarse);
     }
-    if dirty {store64(frame+16,load64(e+224));en_clear(e,frame);}
+    if dirty {store64(frame+16,load64(e+224));en_clear(e,frame);ep_lights(e,p);}
     ep_stage(e,p);
-    en_stat(e,ENGINE_INSTANCES,load64(p+4416));en_stat(e,ENGINE_TRIANGLES,load64(p+4424));
-    en_stat(e,ENGINE_BATCHES,load64(p+48));en_stat(e,ENGINE_PASSES,1+load64(frame+112));
+    let refresh=load64(frame+120);
+    en_stat(e,ENGINE_INSTANCES,load64(p+4416)+refresh*load64(p+4824));
+    en_stat(e,ENGINE_TRIANGLES,load64(p+4424)+refresh*load64(p+4832));
+    en_stat(e,ENGINE_BATCHES,load64(p+48)+refresh*load64(p+4784));
+    en_stat(e,ENGINE_PASSES,1+load64(frame+112)+refresh);
     store64(e+152,0);store64(e+464,0);return 1;
 }

@@ -8,11 +8,15 @@ The SDK maintains the world transforms, bounds, visible set, display detail,
 GPU caches, draw order and lighting passes. Applications that share this
 code benefit when they rebuild with an updated SDK.
 
-For custom lighting, procedural geometry or post-processing, pass two
-[typed Flexscript functions](flex-pipelines.md#retained-engine-passes) to
-`engine_pipeline`. The same source runs on desktop OpenGL, WebGPU and WebGL 2.
-The [programmable scene API](../libs/engine/README.md#programmable-passes)
-covers geometry, texture updates, instancing and image compositing.
+For a mix of ordinary materials and custom effects, call `engine_passes(e)`
+before creating meshes or nodes. Keep `engine_add` and `engine_pbr` for
+opaque surfaces. Use [typed Flexscript functions](flex-pipelines.md#shading-a-material)
+with `engine_pipeline` for special materials, procedural geometry or
+post-processing. Both kinds of surfaces share the scene's lighting,
+environment, soft shadows and display transform on desktop OpenGL,
+WebGPU and WebGL 2. Try [the three finishes](../examples/render/materials.flex)
+or see the [programmable scene API](../libs/engine/README.md#programmable-passes)
+for supported effects, texture updates, instancing and image compositing.
 
 For a breakable object and deformable ground, see
 [Impact](../libs/game/destruction/README.md). It uses the same scene

@@ -1,11 +1,7 @@
 plugin render.engine_vertex v1 {}
+import "frame.flex";
 shader vertex {
-    struct Frame {
-        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
-        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
-        pan: vec4f, forward: vec4f
-    }
-    uniform frame: Frame binding(0)
+    uniform frame: EngineFrame binding(0)
     input point: vec3f location(0)
     input normal: vec3f location(1)
     input st: vec2f location(2)

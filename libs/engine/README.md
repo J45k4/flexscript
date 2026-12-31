@@ -136,28 +136,82 @@ and needs no preview kernel directory.
 
 ### Programmable passes
 
-Use `engine_passes(e)` immediately after creation to give a scene custom
-lighting and post-processing. Pass two typed functions to
-`engine_pipeline(e,vertex,fragment)`. See the [complete Flexscript example
-and resource declarations](../../docs/flex-pipelines.md#retained-engine-passes).
-Use the ordinary hierarchy, poses, camera, visibility, resize, capture and
-render calls. The engine batches compatible instances and skips unchanged
+Use `engine_passes(e)` immediately after creation when a scene needs custom
+shaders. Keep using `engine_add(e,parent,mesh,material)` for ordinary opaque
+surfaces. Boxes, spheres, imported UV meshes and dynamic meshes get the
+scene's sun, soft shadows and exposure. The first reflective finish brings
+in studio lighting under the default policy. All of these work with a
+custom shader on a neighbouring object.
+
+Try [the materials example](../../examples/render/materials.flex). The
+copper and enamel spheres use `engine_pbr`. Only the blue instrument uses a
+custom shader. The scene has no lighting setup.
+
+```sh
+mkdir -p build/render
+FLEXSCRIPT_LIB="$PWD/libs" flexscript examples/render/materials.flex -o build/render/materials
+build/render/materials build/render/materials.png build/render/stock.png
+```
+
+The optional second image shows the same scene after clearing the
+instrument's surface shader. The blue glaze and its lighting remain.
+
+`engine_lit_mesh(e,parent,mesh,material,order)` sets an explicit drawing
+order. `engine_add` uses order zero. UV surfaces support albedo, normal
+and occlusion/roughness/metallic maps, clearcoat, anisotropy, thin
+transmission and emission. Tagged colour vertices take an untextured
+finish. Unsupported combinations such as a cutout or glass material on
+a built-in programmable draw return zero. Use `engine_update_mesh` for
+an engine-owned dynamic mesh. Use `engine_stream` for borrowed geometry.
+
+For a special surface, pass two typed functions to
+`engine_pipeline(e,vertex,fragment)`. Attach the program to an ordinary
+mesh with `engine_surface_shader(e,node,program)`. Use program zero to
+restore the built-in shader. See [shading a material](../../docs/flex-pipelines.md#shading-a-material)
+for an example that adds emission to a textured object. The ordinary
+hierarchy, poses, camera, visibility, resize, capture and render calls all
+apply. The engine batches compatible instances and skips unchanged
 uploads. A settled camera can reuse the previous image.
+
+#### Lights and shadows
+
+Use `engine_sun`, `engine_sun_colour`, `engine_sun_radius`, the four
+`engine_emitter` or `engine_softbox` slots and `engine_environment` as
+in a standard scene. `engine_effects(e,ENGINE_SHADOW,size,exposure)`
+selects a shadow resolution and exposure. Built-in meshes cast and
+receive directional shadows. `ENGINE_NO_SHADOW` disables casting.
+`engine_shadow_region(e,x,y,z,radius)` concentrates resolution on part
+of a large world. Specify millimetres. Radius zero restores the automatic
+fit to the scene.
+
+Surface overrides keep the mesh's caster. Fully custom `engine_drawable`
+nodes receive shadows through the lighting helpers. To **cast** a shadow
+or change the caster, use `engine_shadow_shader(e,node,program)`.
+For undeformed meshes use `engine_pipeline(e,engine_mesh_shadow,engine_shadow_depth)`.
+For animation, compute the same world position in both vertex functions
+and return `engine_shadow_vertex(world)` in the depth function. The engine
+reuses the draw's mesh, transform, instance range and pose data. Program
+zero removes a caster. The map is reused until a change affects depth.
 
 On Linux, `ENGINE_AUTO` selects OpenGL 4.5 for these programs. In a browser
 `connectEngine` tries WebGPU and then WebGL 2. A programmable scene needs
 one of these devices. Explicit software and RDNA raster requests cannot run
-custom programs. The stock material graph, automatic ray tracing, triangle
-picking and multisample photography require the standard scene layout.
+custom programs. Programmable scenes use raster lighting and own their
+sky drawing and compositing. Automatic ray tracing, indirect-light
+gathering, local light occlusion, planar reflections, triangle picking and
+multisample photography require the standard scene layout.
 
 #### Resources
 
 - `engine_block(e,slot,data,bytes)` snapshots a uniform block. Use slots
   0 through 7, a fixed size in multiples of 16 bytes, up to 16 KiB per
-  block. Identical writes skip the upload. Block 8 contains an engine
-  `vec4i` with the variant in `x`, then a column-major `mat4f` with the
-  world transform in metres. Batched nodes use an identity matrix and
-  supply their placement through instance attributes.
+  block. Identical writes skip the upload. Block 8 contains `EngineDraw`.
+  Its first 80 bytes remain a `vec4i` with the variant in `x` and base
+  texture presence in `y`, then a column-major `mat4f` with the world
+  transform in metres. The next 32 bytes hold paint and finish. Batched
+  nodes use an identity matrix and supply their placement through
+  instance attributes. The engine reserves block 9 and images 8 through
+  12 for lighting, depth and material maps.
 - `engine_image(e,slot,data,w,h,channels,flags)` registers a tightly packed
   R8 or RGBA8 image at slot 0 through 7. Use `ENGINE_LINEAR`,
   `ENGINE_TILED` and `ENGINE_MIPMAPS` as needed. For an image without
@@ -178,6 +232,7 @@ picking and multisample photography require the standard scene layout.
 | Vertex layout | Attributes in location order |
 | --- | --- |
 | `ENGINE_GENERATED` | No vertex buffer. Use `vertex_index: u32` |
+| `ENGINE_XYZ_NORMAL_UV` | `vec3f` position, `vec3f` normal, `vec2f` texture coordinates in 32 bytes |
 | `ENGINE_XYZ_NORMAL_RGBA_TAG` | `vec3f` position, `vec3f` normal, normalized RGBA8 as `vec4f`, `f32` tag in 32 bytes |
 | `ENGINE_XY_UV_RGBA` | Two signed 16-bit pairs as `vec2i`, normalized RGBA8 as `vec4f` in 12 bytes |
 

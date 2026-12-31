@@ -455,12 +455,17 @@ fn sg_declaration(kind) {
         }
         if sg_pipeline==2 {
             // Blocks 0..7 and draw state 8 are common to both stages.
+            // Scene lighting and per-object maps have private bindings
+            // so adding a material never renumbers application resources.
             // Give each 2D image a WGSL texture/sampler pair while keeping
             // its logical slot as the GL texture unit.
-            if kind==3 && slot>8 {s_fail("engine uniform binding must be 0..8");}
+            if kind==3 && slot>8 && !(slot==9 && s_equal(name,size,"epLighting",10)) {s_fail("engine uniform binding must be 0..8");}
             if kind>=6 {
                 if kind!=6 {s_fail("engine images must be Texture2D");}
-                if slot>7 || slot!=unit {s_fail("engine texture binding must be 0..7 and match its unit");}
+                let private_image=(slot==8 && s_equal(name,size,"epProbe",7)) ||
+                    (slot==9 && s_equal(name,size,"epShadow",8)) || (slot==10 && s_equal(name,size,"epBaseMap",9)) ||
+                    (slot==11 && s_equal(name,size,"epNormalMap",11)) || (slot==12 && s_equal(name,size,"epOrmMap",8));
+                if (slot>7 && !private_image) || slot!=unit {s_fail("engine texture binding must be 0..7 and match its unit");}
                 slot=10+2*unit;
             }
         }
@@ -499,14 +504,36 @@ fn sg_struct_declaration() {
     sg_struct_count=sg_struct_count+1;s_semicolon();return 0;
 }
 fn sg_signatures() {
-    s_next();if !s_is("plugin") {s_fail("expected plugin header");}s_next();s_name();s_next();while s_token==46 {s_next();s_name();s_next();}
-    if !s_is("v1") {s_fail("expected plugin version v1");}s_next();s_expect(123);s_expect(125);
+    // Pipeline stages already contain their reachable Flexscript helpers.
+    // Standalone stages use the same local-only module graph as SetaScript.
+    s_file_index=0;
+    if sg_pipeline {
+        s_next();s_plugin_header();
+    }else {
+        seta_files(ir_source,ir_source_size,ir_path);
+        let entry=si_sources();s_pos=load64(entry+24);s_next();
+    }
     if !s_is("shader") {s_fail("shader target requires a shader declaration");}s_next();
     if s_is("vertex") {sg_stage=1;}else if s_is("fragment") {sg_stage=2;}else if s_is("compute") {sg_stage=3;}else {s_fail("expected vertex, fragment or compute shader stage");}s_next();
     if shader_target==3 && sg_stage==3 {s_fail("WebGL2 does not support compute shaders");}
     if sg_stage==3 {s_expect(40);let i=0;let product=1;while i<3 {let value=s_literal();if value<1 || value>256 {s_fail("shader workgroup dimension must be 1..256");}store64(sg_work+i*8,value);product=product*value;i=i+1;if i<3 {s_expect(44);}}s_expect(41);if product>256 {s_fail("shader workgroup exceeds 256 invocations");}}
-    s_expect(123);let functions_started=0;
-    while s_token!=125 {
+    if !sg_pipeline && s_order_count>1 {
+        let resume=s_start;let i=0;
+        while i<s_order_count-1 {
+            let f=s_file(load64(s_order+i*8));s_pos=load64(f+24);s_next();
+            sg_members(1);i=i+1;
+        }
+        s_file(0);s_pos=resume;s_next();
+    }
+    s_expect(123);sg_members(0);s_expect(125);
+    if s_token {s_fail("only one shader module is supported per file");}if sg_entry<0 {s_fail("missing shader main function");}
+    if sg_stage==1 {let found=0;let i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 && load64(p+40)==1 {found=1;}i=i+1;}if !found {s_fail("vertex shader requires builtin(position) output");}}
+    return 0;
+}
+fn sg_members(imported) {
+    let functions_started=0;
+    while (imported && s_token) || (!imported && s_token!=125) {
+        if imported && !s_is("struct") && !s_is("fn") {s_fail("shader imports may only declare structs and functions");}
         let kind=0;if s_is("input") {kind=1;}if s_is("output") {kind=2;}if s_is("uniform") {kind=3;}if s_is("buffer") {kind=4;}
         if s_is("texture") {kind=6;}if s_is("depth_texture") {kind=7;}if s_is("texture_cube") {kind=8;}if s_is("texture3d") {kind=9;}
         if s_is("struct") {if functions_started {s_fail("shader interface declarations must precede functions");}sg_struct_declaration();}
@@ -519,11 +546,11 @@ fn sg_signatures() {
                 if sg_find(params,count,24,arg,length)>=0 {s_fail("duplicate shader parameter");}store64(params+count*24,arg);store64(params+count*24+8,length);s_next();s_expect(58);let ty=sg_type();if ty==15 {s_fail("void shader parameter");}store64(params+count*24+16,ty);count=count+1;if s_token==44 {s_next();}else {more=0;}
             }}s_expect(41);s_expect(270);let result=sg_type();if sg_texture(result) || result>=256 {s_fail("invalid shader return type");}
             store64(f+16,result);store64(f+24,params);store64(f+32,count);store64(f+40,s_start);
-            if s_equal(name,size,"main",4) {sg_entry=sg_function_count;if count || load64(f+16)!=15 {s_fail("shader main must take no parameters and return void");}}
+            store64(f+56,s_file_index);
+            if s_equal(name,size,"main",4) {if imported {s_fail("shader imports cannot define main");}sg_entry=sg_function_count;if count || load64(f+16)!=15 {s_fail("shader main must take no parameters and return void");}}
             s_expect(123);let braces=1;while braces {if !s_token {s_fail("unterminated shader function");}if s_token==123 {braces=braces+1;if braces>128 {s_fail("shader block nesting exceeds 128");}}else if s_token==125 {braces=braces-1;}s_next();}sg_function_count=sg_function_count+1;
         }
-    }s_expect(125);if s_token {s_fail("only one shader module is supported per file");}if sg_entry<0 {s_fail("missing shader main function");}
-    if sg_stage==1 {let found=0;let i=0;while i<sg_decl_count {let p=sg_decls+i*64;if load64(p+24)==2 && load64(p+40)==1 {found=1;}i=i+1;}if !found {s_fail("vertex shader requires builtin(position) output");}}
+    }
     return 0;
 }
 fn sg_no_recursion() {
@@ -539,6 +566,7 @@ fn seta_shader_frontend(text,size,path) {
     if sg_work<0 || sg_decls<0 || sg_functions<0 || sg_locals<0 || sg_nodes<0 || sg_edges<0 || sg_structs<0 || sg_output<0 {s_fail("shader frontend allocation failed");}
     sg_signatures();sg_current=0;
     while sg_current<sg_function_count {let f=sg_functions+sg_current*64;sg_local_count=0;sg_local_id=0;sg_depth=1;let i=0;let params=load64(f+24);
+        if !sg_pipeline {s_file(load64(f+56));}
         while i<load64(f+32) {let p=params+i*24;sg_local(load64(p),load64(p+8),load64(p+16),sg_texture(load64(p+16)));i=i+1;}
         s_pos=load64(f+40);s_next();sg_depth=0;let block=sg_block();store64(f+48,block);if load64(f+16)!=15 && !load64(block+48) {s_fail("shader function must return on every path");}sg_current=sg_current+1;
     }sg_no_recursion();sg_emit_interface();let i=0;

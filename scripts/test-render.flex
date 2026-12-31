@@ -4,11 +4,11 @@ fn test_engine(compiler,argc,argv) {
     let timeout=h_timeout;h_timeout=120000;
     let binary="build/render/test-engine";
     h_ok(h_args(compiler,"tests/render/engine.flex","-o",binary,0,0));
-    let args=h_args(binary,"--check-film",compiler,0,0,0);let i=1;let web=0;let rays=0;
+    let args=h_args(binary,"--check-film",compiler,0,0,0);let i=1;let web=0;let rays=0;let gpu=0;
     let scene=h_args("build/render/test-ray-kitchen",0,0,0,0,0);
     while i<argc {
         let arg=load64(argv+i*8);
-        if h_equal(arg,"--gpu") || h_equal(arg,"--engine-gl") {h_add(args,"--gpu");}
+        if h_equal(arg,"--gpu") || h_equal(arg,"--engine-gl") {h_add(args,"--gpu");gpu=1;}
         if h_equal(arg,"--window") {h_add(args,"--window");h_add(scene,"--window");}
         if h_equal(arg,"--rays") {h_add(args,"--rays");rays=1;}
         if h_equal(arg,"--film") {h_add(args,"--film");}
@@ -22,6 +22,8 @@ fn test_engine(compiler,argc,argv) {
     let build=h_args("env",lib,compiler,"examples/render/orrery.flex","-o","build/render/orrery");
     h_ok(build);
     h_ok(h_args("env",lib,compiler,"examples/render/kitchen.flex","-o","build/render/kitchen"));
+    h_ok(h_args("env",lib,compiler,"examples/render/materials.flex","-o","build/render/materials"));
+    if gpu {h_ok(h_args("build/render/materials","build/render/materials.png","build/render/stock.png",0,0,0));}
     if rays {
         h_ok(h_args("env",lib,compiler,"tests/render/ray-kitchen.flex","-o",h_at(scene,0)));
         h_print(1,h_out(h_ok(scene)));

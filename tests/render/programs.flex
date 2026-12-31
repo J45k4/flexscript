@@ -52,3 +52,57 @@ fn paint_init(e,s){
     en_vec(s,a,b,group);en_vec(s+24,screen,triangle,background);store64(s+48,output);
     return 1;
 }
+
+// Two adjacent planes. Left uses the zero-shader helper, right a typed
+// game material. Sunlight from +X projects a small blocker onto the left.
+fn testLitPixel(v: EngineVertex) -> vec4f {
+    return vec4f(engine_lit(v.world,v.normal,v.colour,0.82,0.0),1.0);
+}
+fn testGlowPixel(v: EngineVertex) -> vec4f {
+    let light=engine_material_radiance(v);
+    return vec4f(engine_display(light + vec3f(0.0,1.8,0.0)),1.0);
+}
+fn paint_glow(e,node){
+    let program=engine_pipeline(e,engine_uv_vertex,testGlowPixel);
+    return program && engine_surface_shader(e,node,program);
+}
+fn paint_lighting(e,s){
+    if !engine_passes(e) || !engine_camera(e,0,0,3000,0,0,0,1500000,10,20000) ||
+       !engine_effects(e,ENGINE_SHADOW,512,1000) || !engine_sun(e,1,0,1,240,900) ||
+       !engine_sun_radius(e,35) {return 0;}
+    let v=s+32;let i=0;
+    while i<6 {
+        let p=v+i*32;
+        let x= -1200;let y= -1200;
+        if i==1 || i==2 || i==4 {x=1200;}
+        if i==2 || i==4 || i==5 {y=1200;}
+        en_f4(p,x,y,0,0,1000);render_float(p+16,0,1);render_float(p+20,1,1);
+        store8(p+24,148);store8(p+25,148);store8(p+26,148);store8(p+27,255);
+        i=i+1;
+    }
+    let mesh=engine_geometry(e,ENGINE_XYZ_NORMAL_RGBA_TAG,v,6,0,0,0,1800);
+    let matte=engine_material(e,0xffffff);
+    let left=engine_lit_mesh(e,0,mesh,matte,0);
+    let right=engine_drawable(e,0,engine_pipeline(e,engine_mesh_vertex,testLitPixel),mesh,0,ENGINE_TEST|ENGINE_WRITE,0);
+    // The usual engine_add path and ordinary UV primitives share the
+    // scene with the application-owned coloured vertices above.
+    let caster=engine_add(e,0,engine_box(e,2400,2400,32),matte);
+    en_vec(s,left,right,caster);store64(s+24,mesh);
+    return left && right && caster && engine_position(e,left,-1200,0,0) &&
+           engine_position(e,right,1200,0,0) && engine_scale(e,caster,250) &&
+           engine_position(e,caster,-300,0,900);
+}
+fn paint_tile(e,v,rgba) {
+    let word=rgba|(rgba<<32);
+    store64(v,word);store64(v+8,word);
+    return engine_texture(e,v,2,2);
+}
+fn paint_maps(e,caster,blue) {
+    let v=engine_buffer(16);if !v {return 0;}
+    let rgba=0xff1616f0;if blue {rgba=0xfff06216;}
+    let albedo=paint_tile(e,v,rgba);let normal=paint_tile(e,v,0xffff8080);
+    let orm=paint_tile(e,v,0xff13daff);engine_buffer_free(v,16);
+    let m=engine_pbr(e,0xffffff,120,670,0,0,albedo);
+    m=engine_brush(e,engine_maps(e,m,normal,orm),130);
+    return albedo && normal && orm && engine_set_material(e,caster,m);
+}

@@ -369,6 +369,7 @@ fn engine_sun(e,x,y,z,ambient,strength) {
     if !fixed3_normalize(p) {return 0;}
     if !en_equal(p,e+256,24) {en_copy(e+256,p,24);en_change(e,1);}
     if ambient!=load64(e+280) || strength!=load64(e+288) {
+        if (strength!=0)!=(load64(e+288)!=0) {store64(e+464,1);}
         store64(e+280,ambient);store64(e+288,strength);en_change(e,4);
     }
     return 1;

@@ -30,6 +30,10 @@ fn suite(compiler) {
     let head=h_cat(paint,"uniform base: array<vec4f,2> binding(0); texture mask binding(0);\n");
     let shared=h_cat(head,"struct Sample {color: vec4f, depth: f32} fn coat() -> Sample {return Sample(base[0]+texture_load(mask,vec2i(0),0),exp2(log2(0.5)));}\n");
     t_native(h_cat(shared,"fn main(){return engine_pipeline(0,vertex,coat);}"),70,"");
+    let record=h_cat(paint,"struct Rig { lamp: Lamp } struct Lamp { colour: vec4f } uniform rig: Rig binding(2);");
+    t_native(h_cat(record,"fn lit() -> vec4f {return rig.lamp.colour;}fn main(){return engine_pipeline(0,vertex,lit);}"),70,"");
+    let cycle=h_cat(paint,"struct Rig { lamp: Lamp } struct Lamp { rig: Rig } uniform rig: Rig binding(2);");
+    pipeline_bad(h_cat(cycle,"fn lit() -> vec4f {let l = rig.lamp;return vec4f(0.0);}fn main(){return engine_pipeline(0,vertex,lit);}"),"recursive pipeline struct");
     pipeline_bad(h_cat(paint,"fn bad(t: Texture3D) -> vec4f {return vec4f(0.0);}fn main(){return engine_pipeline(0,vertex,bad);}"),"engine images must be Texture2D");
     pipeline_bad(h_cat(paint,"texture tex binding(8);fn bad() -> vec4f {return sample(tex,vec2f(0.0));}fn main(){return engine_pipeline(0,vertex,bad);}"),"engine texture binding");
     pipeline_bad(h_cat(paint,"uniform tint: vec4f binding(9);fn bad() -> vec4f {return tint;}fn main(){return engine_pipeline(0,vertex,bad);}"),"engine uniform binding");

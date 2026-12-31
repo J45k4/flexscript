@@ -106,7 +106,7 @@ fn en_gl_volume(e,d,g,p) {
     }
     return 1;
 }
-fn en_gl_sync(e,d,g,p) {
+fn en_gl_assets(d,g,p) {
     let i=0;
     while i<load64(p+96) {
         let op=load64(p+88)+i*16;let a=load64(op);
@@ -124,7 +124,11 @@ fn en_gl_sync(e,d,g,p) {
         }
         i=i+1;
     }
-    i=0;
+    return 1;
+}
+fn en_gl_sync(e,d,g,p) {
+    if !en_gl_assets(d,g,p) {return 0;}
+    let i=0;
     while i<load64(p+64) {
         let r=load64(p+56)+i*16;let offset=load64(r)*80;
         render_gl(d,"glNamedBufferSubData",load64(g+16),offset,load64(r+8)*80,load64(p+40)+offset,0,0);i=i+1;

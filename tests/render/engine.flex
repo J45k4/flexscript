@@ -1474,7 +1474,7 @@ fn main(argc,argv) {
         i=i+1;
     }
     if film || rays {film_device(film,rays);}
-    if gpu {suite(ENGINE_GL);check_destructible_scene(ENGINE_GL);check_programs();diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();}
+    if gpu {suite(ENGINE_GL);check_destructible_scene(ENGINE_GL);check_programs();check_program_lighting();diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();}
     if rdna {check_destructible_scene(ENGINE_RDNA);}
     if window {window_scene(ENGINE_GL);window_scene(ENGINE_SOFTWARE);}
     if rays {ray_device(window);}
