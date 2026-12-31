@@ -178,16 +178,18 @@ fn ki_hood(e) {
 fn ki_room(e) {
     ki_window(e);
     ki_box(e,0,ki_plaster,0,1500,-54,4800,3010,108,0);
-    ki_box(e,0,ki_plaster,2460,1500,2680,120,3000,5370,0);
+    // Overlap the subfloor and the rear wall, visible when turning in Walk.
+    ki_box(e,0,ki_plaster,2460,1500,2700,120,3020,5420,0);
     // Keep the sun out of the room behind the camera as its angle changes.
     ki_box(e,0,ki_plaster,0,1500,5440,4810,3010,120,0);
     ki_box(e,0,ki_plaster,0,3050,2700,4810,100,5410,0);
-    // A three-piece cove carries the plaster around the ceiling corner.
+    // Continue the cove around all four sides of the room.
     let corner=0;
-    while corner<2 {
-        let c=ki_group(e,0,-2400,3000,0,-90000*corner);
-        let direction=1-2*corner;
-        let length=4800+600*corner;
+    while corner<4 {
+        let opposite=corner/2;let side=corner%2;
+        let c=ki_group(e,0,-2400+4800*opposite,3000,5380*opposite,-90000*corner);
+        let direction=1-2*side;
+        let length=4800+580*side;
         ki_box(e,c,ki_trim,length/2,-20,35*direction,length,40,70,6);
         ki_box(e,c,ki_trim,length/2,-47,21*direction,length,26,42,10);
         ki_box(e,c,ki_trim,length/2,-64,10*direction,length,15,20,4);

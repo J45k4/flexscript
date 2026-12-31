@@ -58,14 +58,29 @@ fn suite(compiler) {
     tl_compile(h_join(second,"bin/flexscript"),source,t_binary,4);
     let share=h_join(second,"share/flexscript");let sdk=h_join(second,"bin/flexscript");
     // Both scene entry points and the browser adapter ship in the SDK.
-    h_save(source,"import \"engine\"; fn main(){let e=engine_create(64,48,4,ENGINE_SOFTWARE);if !e{return 1;}let id=engine_add(e,0,engine_box(e,900,900,100),engine_material(e,0xcca455));let ok=id && engine_render(e) && engine_pick(e,32,24)==id;engine_close(e);return !ok;}");
+    h_save(source,h_cat3("import \"engine\"; import \"game\"; fn main(){let e=engine_create(64,48,4,ENGINE_SOFTWARE);if !e{return 1;}",
+        "let p=engine_group(e,0);let id=engine_add(e,0,engine_box(e,900,900,100),engine_material(e,0xcca455));",
+        "let ok=id && engine_fps_attach(engine_fps_create(e),p,1650) && engine_position(e,p,0,-1650,3500) && engine_render(e) && engine_pick(e,32,24)==id && engine_focus_at(e,32,24)==3450;engine_close(e);return !ok;}"));
     tl_compile(sdk,source,t_binary,0);
     t_assert(h_exists(h_join(share,"platform/wasm/libs/engine.flex")) &&
+             h_exists(h_join(share,"libs/engine/fps.flex")) && h_exists(h_join(share,"libs/engine/web-fps.js")) &&
+             h_exists(h_join(share,"tests/render/fps.flex")) &&
+             h_exists(h_join(share,"libs/engine/film-compiled.flex")) && h_exists(h_join(share,"libs/engine/occlusion.flex")) &&
+             h_exists(h_join(share,"libs/engine/rays-compiled.flex")) && h_exists(h_join(share,"libs/engine/rays.comp")) &&
+             h_exists(h_join(share,"libs/engine/rays.flex")) && h_exists(h_join(share,"libs/engine/ray-film.flex")) &&
+             h_exists(h_join(share,"scripts/gen-engine-rays.py")) && h_exists(h_join(share,"scripts/gen-engine-film.py")) &&
+             h_exists(h_join(share,"tests/render/rays.flex")) && h_exists(h_join(share,"tests/render/ray-kitchen.flex")) &&
+             h_exists(h_join(share,"libs/engine/ray-scene.flex")) && h_exists(h_join(share,"lib/vulkan.flex")) &&
              h_exists(h_join(share,"libs/engine/web.js")) && h_exists(h_join(share,"libs/engine/webgl.js")) &&
              h_exists(h_join(share,"libs/engine/webgpu.js")) && h_exists(h_join(share,"examples/render/orrery-page.flex")) &&
              h_exists(h_join(share,"examples/render/meridian.webp")) &&
              h_exists(h_join(share,"scripts/test-render.flex")) && h_exists(h_join(share,"tests/render/engine.flex")),
              "bundled retained renderer, presenter and checks");
+    t_assert(h_exists(h_join(share,"libs/engine/ray-common.flex")) && h_exists(h_join(share,"libs/scene/bins.flex")) &&
+             h_exists(h_join(share,"libs/engine/web-tree.flex")) && h_exists(h_join(share,"libs/engine/web-rays.flex")) &&
+             h_exists(h_join(share,"libs/engine/web-rays.js")) && h_exists(h_join(share,"libs/engine/rays.wgsl")) &&
+             h_exists(h_join(share,"tests/render/web-rays.mjs")) && h_exists(h_join(share,"tests/render/web-tree.mjs")),
+             "bundled WebGPU tracing, Wasm acceleration and browser checks");
     t_assert(h_exists(h_join(share,"examples/render/kitchen-page.flex")) &&
              h_exists(h_join(share,"examples/render/kitchen.html")) && h_exists(h_join(share,"examples/render/kitchen-web.flex")) &&
              h_exists(h_join(share,"examples/render/sunroom.webp")), "bundled Sunroom viewer and photograph");

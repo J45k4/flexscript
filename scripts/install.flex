@@ -50,6 +50,8 @@ fn main(argc,argv) {
     h_mkdir(h_join(share,"scripts/lib"));
     install_copy("scripts/play-online.flex",h_join(share,"scripts/play-online.flex"));
     install_copy("scripts/test-render.flex",h_join(share,"scripts/test-render.flex"));
+    install_copy("scripts/gen-engine-film.py",h_join(share,"scripts/gen-engine-film.py"));
+    install_copy("scripts/gen-engine-rays.py",h_join(share,"scripts/gen-engine-rays.py"));
     install_copy("scripts/build-ssh-arm64.flex",h_join(share,"scripts/build-ssh-arm64.flex"));
     h_mkdir(h_join(share,"tests/ssh"));
     install_copy("tests/ssh/arm64-proof.flex",h_join(share,"tests/ssh/arm64-proof.flex"));

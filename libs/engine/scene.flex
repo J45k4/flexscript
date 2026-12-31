@@ -25,14 +25,33 @@ import "../render/view.flex";
 // 6920 software bloom scratch and byte size, 6936 softbox mask,
 // 6944 four outward lamp normals, 7040 haze density and asymmetry,
 // 7056 software camera in light space, 7080 indirect radius, occlusion,
-// 7096 reflected light strength, 7168 scratch.
+// 7096 reflected light strength, 7104 world visibility uniforms (32B),
+// 7136 visibility volume, 7144 casters (0 clean, 1 dirty, 2 empty), 7168 scratch.
 // 7520 kernel directory, 7528 valid frame, 7536 GL readback revision,
 // 7568 linear clear RGBA,
 // 7600 HDR sample count/index, 7680 four local lights, 7904 tracked
 // camera (node, yaw, pitch, distance, focal, near, far, error), 8000 shutter
-// (next sample, count, width, height, CPU accumulator, start), 8192 occluders.
+// (next sample, count, width, height, CPU accumulator, start), 8048 last
+// photo method, decision, active film, 8072 retained LOD/occlusion counts,
+// 8088 photo bounce limit and tile count,
+// 8112 unfinished still revision, aperture, focus and softness,
+// 8144 saved visibility grid origin and cell size across effect toggles,
+// 8192 occluders.
 // 10240 native device state, 10880 pick, 10912 shadow slope, 10936 texel,
-// 11008 shading, 11520 clip scratch.
+// 11008 shading, 11520 two 12-vertex clip buffers, 16128 display curve.
+// 17168 ray preview, last non-camera revision, preview reason, device failed,
+// 17200 retained samples, 17208 failed scene revision, failed byte budget,
+// 17224 ray frame counters (outside the original 32-word frame packet).
+// 17248 active Vulkan film, 17256 last film device (1 Vulkan, 2 WebGPU).
+// 17264 ray preview pixel budget, 17272 interactive size set by engine_fit.
+// 17280 WebGPU compute storage binding limit, zero disables the tracer.
+// 17288 WebGPU lighting sample cap during motion, slow and fast streaks.
+// 17312 interactive fit permitted on last WebGPU budget rejection.
+// 17320 WebGPU motion frames through this serial have been accounted for.
+// 17328 requested width and height before fitting the interactive sensor.
+// 17344 optional first-person controller, 17352 borrowed game solids,
+// 17360 solids valid, 17368 transform and bound counts from early queries.
+global en_header_bytes=17408;
 global ENGINE_AUTO=0;
 global ENGINE_SOFTWARE=1;
 global ENGINE_GL=2;
@@ -45,6 +64,7 @@ global ENGINE_OVERLAY=2;
 global ENGINE_SELECTED=4;
 global ENGINE_NO_SHADOW=8;
 global ENGINE_NO_CULL=16;
+global ENGINE_NO_COLLISION=32;
 
 global ENGINE_OCCLUSION=1;
 global ENGINE_DEPTH=2;
@@ -67,12 +87,30 @@ fn engine_running(e) {return e && load64(e+56);}
 fn engine_count(e) {return load64(e+104);}
 fn engine_packet(e) {return e+768;}
 fn engine_quality(e) {return load64(e+176);}
+// Timing controls how many pixels to sample. Only an explicit profile
+// or an allocation limit may change the scene, lights and display curve.
+fn en_scene_quality(e) {
+    if load64(e+184)!=ENGINE_ADAPTIVE {return engine_quality(e);}
+    if load64(e+6856) {return load64(e+6856)-1;}
+    return ENGINE_FULL;
+}
 fn engine_stats(e) {return e+512;}
 fn engine_stat(e,field) {
-    if !e || field<0 || field>=32 {return 0;}
+    if !e || field<0 || field>=37 {return 0;}
+    if field>=35 {
+        // Read the submitted grid, not the next timing recommendation.
+        let c=load64(e+17168);
+        if !c || !load64(e+17200) || !load64(e+7528) || load64(e+8000) {return 0;}
+        return (load64(c+704+232)>>(32+16*(field-35)))&65535;
+    }
+    if field>=32 {return load64(e+17224+(field-32)*8);}
     return load64(engine_stats(e)+field*8);
 }
-fn en_stat(e,field,n) {store64(engine_stats(e)+field*8,n);return n;}
+fn en_stat(e,field,n) {
+    if field>=32 {store64(e+17224+(field-32)*8,n);}
+    else {store64(engine_stats(e)+field*8,n);}
+    return n;
+}
 fn en_inc(e,field,n) {return en_stat(e,field,engine_stat(e,field)+n);}
 fn en_vec(p,x,y,z) {store64(p,x);store64(p+8,y);store64(p+16,z);return p;}
 fn en_equal(a,b,n) {
@@ -92,17 +130,25 @@ fn en_max(a,b) {if a>b {return a;}return b;}
 fn en_coord(x) {return x>= -100000000 && x<=100000000;}
 // 1 changes visibility and shadows, 2 visibility only, 4 uniforms and
 // frame state, 8 instance payload only. Any change can affect reflections.
-fn en_change(e,mask) {
+fn en_revision(e,mask) {
     store64(e+144,load64(e+144)+1);
     store64(e+152,load64(e+152)|mask);
     if mask&1 {store64(e+464,1);}
     return 1;
 }
+// Only a camera move permits reuse of lighting at reprojected points.
+// In particular, offscreen and material edits can change visible light.
+fn en_change(e,mask) {
+    en_revision(e,mask);store64(e+17176,load64(e+144));return 1;
+}
 fn en_reproject(e,mask) {
     store64(e+6848,load64(e+6848)+1);return en_change(e,mask);
 }
 fn en_reset_budget(e) {
-    if load64(e+6856) && load64(e+184)==ENGINE_ADAPTIVE && !load64(e+216) {store64(e+504,3);}
+    if load64(e+6856) && load64(e+184)==ENGINE_ADAPTIVE {
+        if !load64(e+216) {store64(e+504,3);}
+        en_reproject(e,1);
+    }
     if load64(e+6912)==3 {store64(e+6912,0);en_change(e,4);}
     store64(e+6856,0);return 1;
 }
@@ -206,29 +252,39 @@ fn engine_remove(e,id) {
     }
     return en_change(e,1);
 }
+fn en_pose_edit(e,n) {
+    en_mark(n,1);
+    // A player's empty transform rig moves the eye without moving any
+    // surfaces. Retain the lighting history, shadow map and collision set.
+    // Adding or revealing geometry already schedules a full scene edit.
+    if !load64(n+40) && !load64(n+320) {return en_revision(e,2);}
+    return en_change(e,1);
+}
 fn engine_position(e,id,x,y,z) {
     let n=en_node(e,id);if !n || !en_coord(x) || !en_coord(y) || !en_coord(z) {return 0;}
     if load64(n+64)==x && load64(n+72)==y && load64(n+80)==z {return 1;}
-    en_vec(n+64,x,y,z);en_mark(n,1);return en_change(e,1);
+    en_vec(n+64,x,y,z);return en_pose_edit(e,n);
 }
 fn engine_rotation(e,id,x,y,z) {
     let n=en_node(e,id);if !n {return 0;}
     x=x%360000;y=y%360000;z=z%360000;
     if load64(n+88)==x && load64(n+96)==y && load64(n+104)==z {return 1;}
-    en_vec(n+88,x,y,z);en_mark(n,1);return en_change(e,1);
+    en_vec(n+88,x,y,z);return en_pose_edit(e,n);
 }
 fn engine_scale(e,id,scale) {
     let n=en_node(e,id);if !n || scale<1 || scale>1000000 {return 0;}
     if load64(n+112)==scale {return 1;}
-    store64(n+112,scale);en_mark(n,1);return en_change(e,1);
+    store64(n+112,scale);return en_pose_edit(e,n);
 }
 fn engine_flags(e,id,flags) {
-    let n=en_node(e,id);if !n || flags<0 || flags>31 {return 0;}
+    let n=en_node(e,id);if !n || flags<0 || flags>63 {return 0;}
     let diff=load64(n+56)^flags;if !diff {return 1;}
     store64(n+56,flags);
+    if diff&(ENGINE_NO_COLLISION|ENGINE_OVERLAY) {store64(e+17360,0);}
+    if diff==ENGINE_NO_COLLISION {return 1;}
     if diff&(ENGINE_NO_CULL|ENGINE_SELECTED|ENGINE_OVERLAY) {store64(n+464,0);}
     if diff&(ENGINE_HIDDEN|ENGINE_NO_CULL) {en_mark(n,2);}
-    if diff&(ENGINE_HIDDEN|ENGINE_NO_SHADOW|ENGINE_OVERLAY) {return en_change(e,1);}
+    if diff&(ENGINE_HIDDEN|ENGINE_NO_SHADOW|ENGINE_OVERLAY) {store64(e+7144,1);return en_change(e,1);}
     return en_change(e,2);
 }
 fn engine_set_material(e,id,material) {
@@ -242,7 +298,9 @@ fn engine_set_material(e,id,material) {
     }
     if mask==2 {en_reset_budget(e);}
     store64(n+48,material);en_change(e,mask);store64(n+232,load64(e+144));
-    if en_alpha(old)!=en_alpha(m) || load64(old+80)>0 || load64(m+80)>0 {store64(e+464,1);}
+    if en_alpha(old)!=en_alpha(m) || load64(old+80)>0 || load64(m+80)>0 {
+        store64(e+464,1);store64(e+7144,1);
+    }
     return 1;
 }
 fn engine_tint(e,id,rgb) {
@@ -258,7 +316,8 @@ fn engine_set_mesh(e,id,mesh) {
 }
 
 // Immutable asset descriptors. 0 source data, 8 bytes, 16 vertex count
-// (or zero for textures), 24/32 texture dimensions. Meshes use 32 for
+// (or zero for textures), 24/32 texture dimensions. Meshes use 24 for
+// three 20-bit box half extents and a common shift, 32 for
 // automatic LOD (0 disabled, 1 candidate, 2 generated). 40 bounding sphere
 // (textures use 40/48 for the mip count and total device bytes and
 // 56/64 for lazy software colour levels and their allocation size),
@@ -277,7 +336,7 @@ fn en_asset(e,src,bytes,count,w,h,mips) {
     let i=1;let total=load64(e+offset);
     while i<=total {
         let a=base+i*128;
-        if load64(a+8)==bytes && load64(a+24)==w && (count || load64(a+40)==levels) &&
+        if load64(a+8)==bytes && (count || (load64(a+24)==w && load64(a+40)==levels)) &&
            en_equal(src,load64(a),bytes) {return i;}
         i=i+1;
     }
@@ -298,6 +357,17 @@ fn engine_texture(e,rgba,w,h) {
 // to an interned triple of texture descriptors (base, normal, ORM) at +56.
 // +80 is a cutout threshold, -1 for blended texture alpha or 0 to ignore.
 // +88 encodes the U/V wrap modes. UVs are shared by all three samplers.
+fn en_wrap_uv(x,mode) {
+    if mode==ENGINE_REPEAT {return (x%1000000+1000000)%1000000;}
+    if mode==ENGINE_MIRROR {return 1000000-render__abs(render__abs(x%2000000)-1000000);}
+    return render__limit(x,0,1000000);
+}
+fn en_texel(tex,m,u,v) {
+    let mode=load64(m+88);let w=load64(tex+24);let h=load64(tex+32);
+    let x=en_min(w-1,en_wrap_uv(u,mode&3)*w/1000000);
+    let y=en_min(h-1,en_wrap_uv(v,mode>>2)*h/1000000);
+    return load64(tex)+(y*w+x)*4;
+}
 fn en_alpha(m) {return load64(m+8)<255 || load64(m+80)<0;}
 fn en_finish(e,rgb,opacity,texture,emission,gloss,finish,normal,orm,mode,wrap) {
     if !e || rgb<0 || rgb>0xffffff || opacity<0 || opacity>255 ||
@@ -421,7 +491,17 @@ fn engine_mesh(e,vertices,count) {
         store64(m+40+k,centre);
         let r=load64(box+k+24)-centre+2;sum=sum+r*r;k=k+8;
     }
-    store64(m+64,fixed3_root(sum)+2);return id;
+    store64(m+64,fixed3_root(sum)+2);
+    // Keep tight bounds for long, flat surfaces. Their bounding spheres
+    // would needlessly extend a room's light volume through its walls.
+    let shift=0;
+    while load64(m+64)>(1048575<<shift) {shift=shift+1;}
+    let extents=shift<<60;k=0;
+    while k<3 {
+        let half=load64(box+24+k*8)-load64(m+40+k*8)+2;
+        extents=extents|(((half+(1<<shift)-1)>>shift)<<(20*k));k=k+1;
+    }
+    store64(m+24,extents);return id;
 }
 fn engine_packed_mesh(e,data,count) {
     if !e || !data || count<3 || count%3 || count>3145728 {return 0;}

@@ -33,14 +33,38 @@ fn kernel(index,input,output,count) {
     let m=load64(p+104);
     let seed=pt_scatter_seed(index);
     if pt_glass_event(p,seed) {return pt_dielectric(p,m,seed);}
+    if (gpu_launch_word(7)&128) && film_hash(seed+587)<pt_mirror(p) {
+        store64(p+32,-load64(p+32));store64(p+144,0);
+        pt_spawn(p,p,1);return 0;
+    }
     let q=output+index*64;
-    let u=pt_rand(seed+1);let spec=film_hash(seed+2)<pt_probability(p);
+    let u=pt_rand(seed+1);let draw=film_hash(seed+2);
+    let angle=seed;
+    if (gpu_launch_word(7)&128) && !gpu_launch_word(4) {
+        // A shifted R3 lattice integrates the hemisphere and BSDF draw.
+        // Keep its dimensions independent from the camera's R2 sequence.
+        let rotation=pt_hash(pt_pixel(index)+317933);let j=gpu_launch_word(3);
+        u=(rotation+j*53685)&65535;
+        angle=((rotation>>16)+j*43978)>>4;
+        draw=((pt_rand(rotation+43)+j*36025)&65535)>>4;
+    }
     let cosine=pt_sqrt((65536-u)<<16);
+    if (gpu_launch_word(7)&128) && film_hash(seed+73)<load64(m+48) {
+        // Thin diffuse transmission. The lobe selection probability
+        // cancels the mixture weight in the throughput.
+        pt_cone(p+24,-load64(p+80),-load64(p+88),-load64(p+96),cosine,angle);
+        store64(p+48,pt_product(load64(p+48),load64(p+112)));
+        store64(p+144,0);pt_spawn(p,p,-1);return 0;
+    }
+    let coat=0;
+    if gpu_launch_word(7)&128 {coat=pt_coat_probability(p,load64(m+56)&65535);}
+    let spec=draw<coat+((pt_probability(p)*(4096-coat))>>12);
     if spec {
         let a2=pt_alpha2(p);
+        if draw<coat {a2=19;}
         cosine=pt_sqrt(pt_div16(65536-u,65536-u+pt_mul(a2,u))<<16);
     }
-    pt_cone(q,load64(p+80),load64(p+88),load64(p+96),cosine,seed);
+    pt_cone(q,load64(p+80),load64(p+88),load64(p+96),cosine,angle);
     let x=load64(q);let y=load64(q+8);let z=load64(q+16);
     if spec {
         let dot= -pt_dot(p+24,x,y,z);

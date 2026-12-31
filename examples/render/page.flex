@@ -15,8 +15,13 @@ fn render_embed(page,src,url) {
 }
 fn render_bundle(name,wasm,output) {
     let host=h_read("libs/engine/web.js");
+    host=render_embed(host,"./web-fps.js",render_page_js(h_read("libs/engine/web-fps.js")));
     host=render_embed(host,"./webgl.js",render_page_js(h_read("libs/engine/webgl.js")));
-    host=render_embed(host,"./webgpu.js",render_page_js(h_read("libs/engine/webgpu.js")));
+    let shader=h_read("libs/engine/rays.wgsl");
+    let rays=render_embed(h_read("libs/engine/web-rays.js"),"./rays.wgsl",
+        render_data_url("data:text/plain;base64,",shader,h_len(shader)));
+    let gpu=render_embed(h_read("libs/engine/webgpu.js"),"./web-rays.js",render_page_js(rays));
+    host=render_embed(host,"./webgpu.js",render_page_js(gpu));
     let page=render_embed(h_read(h_cat3("examples/render/",name,".html")),"../../libs/engine/web.js",render_page_js(host));
     let bytes=h_read(wasm);let size=h_file_size;
     h_assert(size>=8 && !load8(bytes) && h_bytes(bytes+1,"asm",3),"expected a Wasm module");

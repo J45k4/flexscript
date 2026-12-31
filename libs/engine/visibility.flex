@@ -19,8 +19,8 @@ fn en_project_coord(v,axis,x,z) {
     if render__abs(numerator)>900000000000 {return (numerator/100)*focal/(20000*z);}
     return numerator*focal/(2000000*z);
 }
-// Output xmin, ymin, xmax, ymax in centred pixels, then depth, diameter
-// in millipixels, camera x/y. Perspective bounds use the nearest and
+// Output xmin, ymin, xmax, ymax in centred pixels, then depth, reserved
+// diameter and camera x/y. Perspective bounds use the nearest and
 // farthest depths of the enclosing box, never a centre-only projection.
 fn en_project(v,x,y,z,r,out) {
     r=r+load64(v+504);
@@ -41,14 +41,18 @@ fn en_project(v,x,y,z,r,out) {
         if lo>edge || hi< -edge {return 0;}
         store64(out+a,lo);store64(out+16+a,hi);a=a+8;
     }
-    let dia=0;
+    return 1;
+}
+// A change of sample density must not swap a mesh, move a shadow or
+// remove a small part. Evaluate LOD and size culling in display pixels.
+fn en_diameter(e,r,depth) {
+    let v=e+1024;let w=load64(e+17328);let h=load64(e+17336);
+    r=r+load64(v+504);
     if render_view_proj(v)==2 {
-        dia=en_max(r*1000*render_view_height(v)/load64(v+272),r*1000*render_view_width(v)/load64(v+264));
-    }else {
-        let den=front;if render_view_proj(v)==1 {den=render_view_distance(v);}
-        dia=(r*render_view_focal(v)/1000)*render_view_height(v)/den;
+        return en_max(r*1000*h/load64(v+272),r*1000*w/load64(v+264));
     }
-    store64(out+40,dia);return 1;
+    let den=en_max(en_near(v),depth-r);if render_view_proj(v)==1 {den=render_view_distance(v);}
+    return (r*render_view_focal(v)/1000)*h/den;
 }
 fn en_group_visible(v,n,out) {
     let lo=n+272;let hi=n+296;
@@ -99,15 +103,16 @@ fn en_visible(e,n,rect) {
     let opacity=load64(mat+8);if !opacity {return 0;}
     let v=e+1024;
     let seen=en_project(v,load64(n+240),load64(n+248),load64(n+256),load64(n+264),rect);
-    let depth=load64(rect+32);let diameter=load64(rect+40);
-    if !seen {diameter=0;}
+    let depth=load64(rect+32);let diameter=0;
+    if seen {diameter=en_diameter(e,load64(n+264),depth);}
+    store64(rect+40,diameter);
     if !(flags&ENGINE_NO_CULL) {
         if !seen || (load64(e+248) && depth-load64(n+264)>load64(e+248)) {return 0;}
-        if diameter<load64(e+240)*(3-engine_quality(e)) && !(flags&ENGINE_SELECTED) {return 0;}
+        if diameter<load64(e+240)*(3-en_scene_quality(e)) && !(flags&ENGINE_SELECTED) {return 0;}
     }
     if !(flags&ENGINE_SELECTED) && seen {
         let allow=!(flags&ENGINE_OVERLAY) && !en_alpha(mat) && !load64(mat+80);
-        mesh=en_display_detail(e,mesh,diameter/(3-engine_quality(e)),allow);
+        mesh=en_display_detail(e,mesh,diameter/(3-en_scene_quality(e)),allow);
     }
     let pass=2;if en_alpha(mat) {pass=3;}if flags&ENGINE_OVERLAY {pass=5;}
     store64(n+328,mesh);store64(n+336,depth);store64(n+352,pass);store64(n+368,diameter);
@@ -158,7 +163,10 @@ fn en_sort(items,temp,count) {
 fn en_visibility(e) {
     let root=load64(e+64);let n=load64(root+16);let epoch=load64(e+6848);
     let list=load64(e+416);let count=0;let p=engine_packet(e);
-    store64(e+448,0);store64(p+136,load64(e+160));
+    // Fitting the sensor or changing a memory ceiling can repeat this
+    // pass within one frame. Only its final visibility set is current.
+    en_stat(e,ENGINE_OCCLUDED,0);en_stat(e,ENGINE_COARSE,0);en_stat(e,ENGINE_GROUPS_CULLED,0);
+    store64(e+448,0);store64(p+136,load64(p+136)+1);
     while n {
         let skip=!load64(n+320);
         if !skip && load64(n+16) && !load64(n+376) {

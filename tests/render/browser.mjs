@@ -2,11 +2,15 @@
 // node tests/render/browser.mjs build/render/orrery.wasm /usr/lib/chromium/chromium
 // node tests/render/browser.mjs build/render/kitchen.wasm /usr/lib/chromium/chromium --compact --photo
 // Add --webgl or --software to exercise the kitchen's automatic fallback.
+// Add --mouse to test pointer lock in Chromium with a real button gesture.
+// Use --rays for the isolated WebGPU fixtures, --hardware for native Vulkan.
+// FLEXSCRIPT_RAY_CAPTURE supplies an optional prefix for the ray images.
 import {spawn} from "node:child_process"
 import {mkdtempSync, writeFileSync, rmSync} from "node:fs"
 import {resolve} from "node:path"
 import {pathToFileURL} from "node:url"
 import {page, bridge, wasm, kitchen} from "./page.mjs"
+import {exerciseRays} from "./web-rays.mjs"
 
 async function exercise(wasm, bridge) {
     const {instance} = await WebAssembly.instantiate(Uint8Array.from(atob(wasm), c => c.charCodeAt(0)))
@@ -61,6 +65,21 @@ async function exercise(wasm, bridge) {
             check(host.render({force:true}) && a.engine_stat(e, 7n), "force redraw")
             const repaint = read()
             check(initial.every((v,i) => v === repaint[i]), "redraw did not reconstruct the frame")
+            // Return to the exact same camera with the adaptive profile
+            // under load. A drag must not disable mirrors, haze or shadows.
+            a.engine_profile(e,-1n,16667n)
+            a.engine_interacting(e,1n)
+            for(let i=0;i<3;i++) a.engine_timing(e,50000n)
+            check(a.orrery_tour(e,160n) && host.render(),"move camera")
+            check(a.orrery_tour(e,0n),"return to the original pose")
+            const drag=update()
+            check(initial.every((v,i)=>v===drag[i]) && !a.engine_stat(e,22n) && !a.engine_stat(e,23n),
+                  host.backend+" relit the room while moving")
+            a.engine_interacting(e,0n)
+            const released=update()
+            check(drag.every((v,i)=>v===released[i]) && !a.engine_stat(e,10n),
+                  host.backend+" changed lighting on release")
+            a.engine_profile(e,2n,16667n)
             a.orrery_pose(e, 560n)
             const moved = update()
             check(initial.some((v, i) => Math.abs(v - moved[i]) > 50), "animation did not move")
@@ -154,6 +173,7 @@ async function sunroom(photograph, fallback) {
         else $(control).value = value
         $(control).dispatchEvent(new Event("change"))
         await tick()
+        if (fallback) check($("#device").textContent.includes(fallback), control + " lost " + fallback)
     }
     await edit("#curtains",0)
     check(changed(before), "closed curtains change the room")
@@ -194,10 +214,86 @@ async function sunroom(photograph, fallback) {
     await edit("#sun",initialSun)
     check(!changed(before), "original view restored")
     const rect = canvas.getBoundingClientRect()
-    canvas.dispatchEvent(new MouseEvent("click",{clientX:rect.left+rect.width/2,clientY:rect.top+rect.height*0.68}))
+    const focusTable = async () => {
+        canvas.dispatchEvent(new MouseEvent("click",{clientX:rect.left+rect.width/2,clientY:rect.top+rect.height*0.68}))
+        await tick()
+        check(status.textContent.startsWith("Focus at"),"focus on the table")
+        return status.textContent
+    }
+    const pointer = (kind,x,y) => canvas.dispatchEvent(new PointerEvent(kind,{
+        clientX:x,clientY:y,isPrimary:true,pointerId:3,pointerType:"mouse",button:0
+    }))
+    const tableFocus = await focusTable()
+    const original = pixels()
+    pointer("pointerdown",140,180)
+    pointer("pointermove",208,207)
+    pointer("pointerup",208,207)
+    canvas.dispatchEvent(new MouseEvent("click",{clientX:rect.left+208,clientY:rect.top+207}))
     await tick()
-    check(status.textContent.startsWith("Focus at"),"focus on the table")
+    check(changed(original) && !status.textContent.startsWith("Focus at") &&
+        views[0].getAttribute("aria-pressed")==="true","drag turns the preset without refocusing")
+    pointer("pointerdown",140,180)
+    pointer("pointermove",141,181)
+    pointer("pointerup",141,181)
+    const tiltedFocus = await focusTable()
+    check(tiltedFocus !== tableFocus,"small hand tremor keeps click-to-focus at the new angle")
+    const walk = $("#walk")
+    // Exercise a frame where the embedding application disallows capture.
+    // The Walk click must still enable mouse look without a button down.
+    canvas.requestPointerLock = () => Promise.reject(new Error("capture denied"))
+    walk.click()
+    delete canvas.requestPointerLock
+    await Promise.resolve()
+    await tick()
+    check(walk.getAttribute("aria-pressed")==="true" && changed(before) &&
+        status.textContent.includes("Mouse unlocked"), "enter Walk without pointer lock")
+    const entry = pixels()
+    pointer("pointermove",120,180)
+    pointer("pointermove",211,156)
+    await tick()
+    check(changed(entry) && !document.pointerLockElement,"unlocked mouse look without holding a button")
+    const hover = pixels()
+    pointer("pointerdown",120,180)
+    pointer("pointermove",180,205)
+    pointer("pointermove",242,227)
+    pointer("pointerup",242,227)
+    await tick()
+    check(changed(hover) && !document.pointerLockElement,"drag to look without capture")
+    const turned = pixels()
+    window.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyW"}))
+    for (let i=0; i<4; ++i) await tick()
+    window.dispatchEvent(new Event("blur"))
+    await tick()
+    check(changed(turned),"walk after turning")
+    window.dispatchEvent(new KeyboardEvent("keydown",{code:"Escape"}))
+    await tick()
+    // Rays reproject lighting from the previous pose. Verify the lens
+    // against the same surface, independently of stochastic sample order.
+    check(walk.getAttribute("aria-pressed")==="false" && views[0].getAttribute("aria-pressed")==="true" &&
+        await focusTable()===tiltedFocus,"Escape restores the tilted preset and stops walking")
+    walk.click()
+    await tick()
+    views[0].click()
+    await tick()
+    check(walk.getAttribute("aria-pressed")==="false" && await focusTable()===tableFocus,"preset releases the controller")
+    console.log("Renderer check","first-person controls, blur and camera handoff")
     console.log("Renderer check","sun, curtains, fill light, cameras and focus")
+    if ($("#device").textContent.includes("rays ")) {
+        const pose = pixels()
+        window.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyW"}))
+        for (let i=0; i<4; ++i) await tick()
+        window.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyW"}))
+        await tick()
+        check(changed(pose),"keyboard walk")
+        const moved = pixels()
+        canvas.dispatchEvent(new WheelEvent("wheel",{deltaY:-120}))
+        await tick()
+        check(changed(moved),"wheel zoom")
+        window.dispatchEvent(new KeyboardEvent("keydown",{code:"Digit1"}))
+        await tick()
+        for (let i=0; i<600 && !$("#device").textContent.includes("64/64"); ++i) await tick()
+        check($("#device").textContent.includes("64/64"),"settled room")
+    }
     if (photograph) {
         $("#refine").click()
         if ($("#refine").textContent === "Cancel") {
@@ -219,6 +315,7 @@ async function sunroom(photograph, fallback) {
             watch()
         })
         check(!$("#save").hidden && $("#save").href.startsWith("blob:"),"photo ready")
+        if (status.textContent.includes("64 samples")) check($("#device").textContent.includes("path traced"),"photo method")
         const photo = await (await fetch($("#save").href)).blob()
         const image = await createImageBitmap(photo)
         check(photo.type === "image/png" && photo.size > 2000 &&
@@ -244,8 +341,26 @@ async function offline(photograph) {
     const canvas = document.querySelector("canvas")
     const ctx = canvas.getContext("2d")
     const pixels = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    const tracing = status.textContent.includes("rays ")
+    async function settled() {
+        if (!tracing) return
+        for (let i=0; i<600 && !status.textContent.includes("rays 64/64"); ++i) await tick()
+        check(status.textContent.includes("rays 64/64"), "progressive preview did not settle")
+    }
+    await settled()
     const studio = pixels()
     const changed = before => pixels().some((v, i) => Math.abs(v - before[i]) > 25)
+    async function restored() {
+        if (!tracing) return !changed(studio)
+        // Camera motion reprojects a different low-discrepancy sequence.
+        // Compare converged images, retaining the exact raster check above.
+        await settled()
+        const frame = pixels()
+        if (studio.length !== frame.length) return false
+        let delta = 0
+        for (let i=0; i<frame.length; ++i) delta += Math.abs(frame[i]-studio[i])
+        return delta*4/(3*frame.length) < 4
+    }
     const lights = document.querySelectorAll("[data-light]")
     for (const index of [1, 2, 0]) {
         const old = pixels()
@@ -253,7 +368,7 @@ async function offline(photograph) {
         await tick()
         check(lights[index].getAttribute("aria-pressed") === "true" && changed(old), "light " + index)
     }
-    check(!changed(studio), "studio preset changed")
+    check(await restored(), "studio preset changed")
     window.dispatchEvent(new KeyboardEvent("keydown", {code: "ArrowRight"}))
     await tick()
     check(changed(studio), "orbit")
@@ -263,7 +378,7 @@ async function offline(photograph) {
     check(changed(rotated), "zoom")
     document.querySelector("#reset").click()
     await tick()
-    check(!changed(studio), "camera reset")
+    check(await restored(), "camera reset")
     const view = document.querySelector("#view")
     window.dispatchEvent(new KeyboardEvent("keydown", {code: "KeyV"}))
     await tick()
@@ -275,7 +390,7 @@ async function offline(photograph) {
     check(changed(globe) && changed(studio), "tracking menu")
     document.querySelector("#reset").click()
     await tick()
-    check(!view.selectedIndex && !changed(studio), "leave tracking mode")
+    check(!view.selectedIndex && await restored(), "leave tracking mode")
     console.log("Renderer check", "lighting, tracking and orbit controls")
     play.click()
     check(play.dataset.paused === "false", "play")
@@ -294,7 +409,7 @@ async function offline(photograph) {
             watch.observe(save, {attributes:true})
             watch.observe(status, {attributes:true})
         })
-        check(!save.hidden && status.textContent.startsWith("16 samples"), "offline camera")
+        check(!save.hidden && status.textContent.startsWith(tracing ? "64 samples  /  path traced" : "16 samples"), "offline camera")
         const blob = await (await fetch(save.href)).blob()
         const image = await createImageBitmap(blob)
         check(blob.type === "image/png" && blob.size > 20000 && image.width === canvas.width &&
@@ -302,19 +417,26 @@ async function offline(photograph) {
         image.close()
         document.querySelector("#reset").click()
         await tick()
-        check(save.hidden && !save.hasAttribute("href") && !changed(studio), "leave photo mode")
+        check(save.hidden && !save.hasAttribute("href") && await restored(), "leave photo mode")
     }
     return "Offline page, lighting, camera and playback passed on " + status.textContent
 }
 
 const fallback = kitchen && (process.argv.includes("--software") ? "software" :
     process.argv.includes("--webgl") ? "webgl2" : null)
+const hardware = process.argv.includes("--hardware")
+const rays = process.argv.includes("--rays")
 const tmp = mkdtempSync(resolve("build/render/test-chrome."))
 const browser = spawn(process.argv[3] || "chromium", [
     "--headless=new", "--no-default-browser-check", "--no-first-run", "--disable-extensions",
     "--disable-background-networking", "--disable-sync", "--disable-dev-shm-usage",
-    "--enable-unsafe-webgpu", "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
-    "--use-vulkan=swiftshader", "--enable-features=Vulkan", "--disable-vulkan-surface",
+    "--enable-unsafe-webgpu", "--disable-vulkan-surface",
+    // Keep hardware WebGL on ANGLE Vulkan, but leave the compositor at
+    // its default. Forcing Vulkan compositing can lose the offscreen GL
+    // context on readback. Only the WebGPU runs need the extra features.
+    ...(hardware ? ["--use-angle=vulkan", "--use-vulkan=native", "--ignore-gpu-blocklist",
+        ...(!fallback ? ["--enable-features=Vulkan,WebGPUService", "--enable-webgpu-developer-features"] : [])] :
+        ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--enable-features=Vulkan"]),
     "--remote-debugging-pipe", "--user-data-dir=" + tmp + "/profile", "about:blank"
 ], {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"]})
 const waiting = new Map()
@@ -335,6 +457,11 @@ browser.stdio[4].setEncoding("utf8").on("data", data => {
         if (msg.sessionId === sessionId && msg.method === "Page.loadEventFired") loaded?.()
         if (msg.method === "Runtime.consoleAPICalled" && msg.params.args[0]?.value === "Renderer check")
             console.log(...msg.params.args.map(a => a.value))
+        if (msg.method === "Runtime.consoleAPICalled" && msg.params.args[0]?.value === "Renderer image") {
+            const [,name,bytes] = msg.params.args.map(a => a.value)
+            if (process.env.FLEXSCRIPT_RAY_CAPTURE && /^[a-z]+$/.test(name))
+                writeFileSync(process.env.FLEXSCRIPT_RAY_CAPTURE + "-" + name + ".png", Buffer.from(bytes, "base64"))
+        }
         if (!waiting.has(msg.id)) continue
         const pending = waiting.get(msg.id)
         waiting.delete(msg.id)
@@ -359,7 +486,45 @@ async function evaluate(expression) {
         const info = reply.exceptionDetails
         throw Error((info.exception?.description ?? info.text).slice(0, 1500) + "\n" + stderr)
     }
-    console.log(reply.result.value)
+    if (reply.result.value != null) console.log(reply.result.value)
+    return reply.result.value
+}
+async function mouseLook() {
+    const point = await evaluate(`(() => {
+        const r = document.querySelector('#walk').getBoundingClientRect()
+        return {x:r.x+r.width/2,y:r.y+r.height/2}
+    })()`)
+    const mouse = (type,x,y,button="none",buttons=0) =>
+        call("Input.dispatchMouseEvent",{type,x,y,button,buttons,clickCount:button==="none"?0:1})
+    await mouse("mouseMoved",point.x,point.y)
+    await mouse("mousePressed",point.x,point.y,"left",1)
+    await mouse("mouseReleased",point.x,point.y,"left")
+    await evaluate(`(async () => {
+        const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d')
+        for (let i=0; i<120 && !document.querySelector('[role=status]').textContent.includes('Mouse locked'); ++i)
+            await new Promise(requestAnimationFrame)
+        if (document.pointerLockElement!==canvas) throw Error('Walk must lock the pointer in one click')
+        const before = ctx.getImageData(0,0,canvas.width,canvas.height).data
+        window.checkMouseLook = async () => {
+            for(let i=0;i<5;i++) await new Promise(requestAnimationFrame)
+            const after = ctx.getImageData(0,0,canvas.width,canvas.height).data
+            let n = 0
+            for(let i=0;i<after.length;i+=4) if (Math.abs(after[i]-before[i])>50) ++n
+            if(n<after.length/100) throw Error('Mouse movement did not rotate the locked camera')
+            return n
+        }
+    })()`)
+    await mouse("mouseMoved",point.x-96,point.y+48)
+    await evaluate(`(async () => {
+        const changed = await window.checkMouseLook()
+        delete window.checkMouseLook
+        document.exitPointerLock()
+        for (let i=0; i<120 && document.querySelector('#walk').getAttribute('aria-pressed')==='true'; ++i)
+            await new Promise(requestAnimationFrame)
+        if (document.pointerLockElement || document.querySelector('#walk').getAttribute('aria-pressed')!=='false')
+            throw Error('Pointer release did not restore the preset')
+        return "Mouse lock, hands-free rotation and release passed, " + changed + " pixels changed"
+    })()`)
 }
 const photograph = process.argv.includes("--photo")
 // A single-core SwiftShader run also compiles both shader dialects.
@@ -392,16 +557,26 @@ try {
         `
         await call("Page.addScriptToEvaluateOnNewDocument", {source})
     }
-    const url = pathToFileURL(page)
+    // Import the actual bundled modules in an empty, local secure context
+    // for the isolated ray fixtures, without starting an unrelated viewer.
+    if (rays) writeFileSync(tmp + "/fixture.html","<!doctype html><body></body>")
+    const url = pathToFileURL(rays ? tmp + "/fixture.html" : page)
     if (process.argv.includes("--compact")) url.searchParams.set("width", "480")
     await call("Page.navigate", {url: url.href})
     await Promise.race([ready, done.then(() => { throw Error("Page did not load") })])
-    await evaluate("(" + (kitchen ? sunroom : offline).toString() + ")(" + photograph + "," + JSON.stringify(fallback) + ")")
-    if (process.env.FLEXSCRIPT_RENDER_CAPTURE) {
-        const {data} = await call("Page.captureScreenshot", {format: "png"})
-        writeFileSync(process.env.FLEXSCRIPT_RENDER_CAPTURE, Buffer.from(data, "base64"))
+    if (rays) {
+        const args = [wasm, bridge, hardware, kitchen, photograph, !!process.env.FLEXSCRIPT_RAY_CAPTURE,
+            process.argv.includes("--compact")]
+        await evaluate("(" + exerciseRays.toString() + ")(..." + JSON.stringify(args) + ")")
+    } else {
+        await evaluate("(" + (kitchen ? sunroom : offline).toString() + ")(" + photograph + "," + JSON.stringify(fallback) + ")")
+        if (kitchen && process.argv.includes("--mouse")) await mouseLook()
+        if (process.env.FLEXSCRIPT_RENDER_CAPTURE) {
+            const {data} = await call("Page.captureScreenshot", {format: "png"})
+            writeFileSync(process.env.FLEXSCRIPT_RENDER_CAPTURE, Buffer.from(data, "base64"))
+        }
+        if (!kitchen) await evaluate("(" + exercise.toString() + ")(" + JSON.stringify(wasm) + "," + JSON.stringify(bridge) + ")")
     }
-    if (!kitchen) await evaluate("(" + exercise.toString() + ")(" + JSON.stringify(wasm) + "," + JSON.stringify(bridge) + ")")
 } finally {
     clearTimeout(timer)
     browser.stdio[3].end()

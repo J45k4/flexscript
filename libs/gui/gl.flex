@@ -145,6 +145,19 @@ fn gui_gl_current(window) {
     }
     if gui__int("SDL_GL_MakeCurrent",load64(p),load64(p+24),0,0,0,0)<0 {return gui__sdl_error();}gui__gl_current=window;return 1;
 }
+// External device discovery can temporarily bind its own context on this
+// thread. Detach first so SDL and the driver agree on the next makeCurrent.
+fn gui_gl_release_current() {
+    if !gui__gl_current {return 1;}
+    let p=gui__record(gui__gl_current);if !p {return 0;}
+    if load64(p+648)==2 {
+        let st=load64(p);
+        if ffi_call_i32(load64(st+48),load64(st+16),0,0,0,0,0)!=1 {
+            return gui__fail("Headless EGL release failed");
+        }
+    }else if gui__int("SDL_GL_MakeCurrent",0,0,0,0,0,0)<0 {return gui__sdl_error();}
+    gui__gl_current=0;return 1;
+}
 fn gui_gl_proc(window,name) {
     if !name {return gui__fail("OpenGL symbol name is null");}if !gui_gl_current(window) {return 0;}
     let p=gui__record(window);

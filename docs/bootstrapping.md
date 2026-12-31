@@ -22,7 +22,7 @@ build/build-tools --compiler build/stage2
 original Rust bootstrap, use a separate checkout of the `0.0.1` tag and follow
 the [historical build instructions](bootstrap-0.0.1.md).
 
-The 0.3.0 compiler accepts up to 4,096 global records, 262,144 call
+Since 0.3.0 the compiler accepts up to 4,096 global records, 262,144 call
 records and 1,048,576 proof syntax nodes. The original seed still has
 its own smaller limits. Keep the flattened core small enough for the
 seed and use the rebuilt compiler for full applications.

@@ -1,9 +1,10 @@
 # Compiler upgrades
 
-**Upgrading from 0.0.8 or earlier?** [Install 0.3.0 using the signed
-assets](#installing-030). The older updater cannot install this release.
-From 0.1.0 or 0.2.0, use the same procedure to update both the compiler and the
-source libraries, or run `flexscript upgrade` for the compiler alone.
+**Upgrading from 0.0.8 or earlier?** [Install 0.4.0 using the signed
+assets](#installing-040). The older updater cannot install this release.
+From 0.1.0 or later, use the same procedure to update both the compiler and the
+source libraries, including the 3D engine. Run `flexscript upgrade` for the
+compiler alone.
 
 The new compiler supports:
 
@@ -73,7 +74,7 @@ valid signature and digest. A successful `--check` only confirms that a
 release is available.
 
 The updater does not automatically traverse intermediate versions. Use
-the [one-time installation below](#installing-030) for the transition.
+the [one-time installation below](#installing-040) for the transition.
 
 The [new validator](../compiler/native-validate.flex) recognizes both
 historical release layouts and the [hardened layout](native-elf.md).
@@ -81,7 +82,7 @@ It checks the load ranges and flags, stack permissions, dynamic linkage
 and relocation destinations. The installed compiler's signature, digest,
 version and atomic replacement checks still apply.
 
-## Installing 0.3.0
+## Installing 0.4.0
 
 These commands install the full compiler and matching source libraries
 under `$HOME/.local` on Linux x86-64. They work for a new installation or
@@ -102,7 +103,7 @@ before extracting or running any downloaded code.
   test -r "$key"
   prefix="$HOME/.local"
   test ! -L "$prefix/bin/flexscript"
-  version=0.3.0
+  version=0.4.0
   base="https://github.com/J45k4/flexscript/releases/download/$version"
   compiler="flexscript-$version-linux-x86_64"
   libraries="flexscript-libraries-$version.tar.gz"
@@ -129,7 +130,7 @@ before extracting or running any downloaded code.
 )
 ```
 
-Expect `flexscript 0.3.0`. Make sure the intended `bin` directory comes
+Expect `flexscript 0.4.0`. Make sure the intended `bin` directory comes
 first on your PATH and check `command -v flexscript`. Rebuild existing
 programs for the [new memory protections](native-elf.md). Future
 `flexscript upgrade` runs update the compiler executable only. Repeat

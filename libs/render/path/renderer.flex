@@ -101,48 +101,55 @@ fn path_begin_samples(c,w,width,height,samples) {
     return 0;
 }
 fn path_sample(c,j,bounces,last) {
+    return film_check(path_try_sample(c,j,bounces,last));
+}
+// Same queue sequence for strict film jobs and recoverable AUTO exposures.
+// A successful final dispatch synchronizes all preceding passes.
+fn path_try_sample(c,j,bounces,last) {
     let a=c+256;let n=load64(a)*load64(a+8);let p=load64(c+16);let q=load64(c+24);
     // last=2 resolves an intermediate preview. Keep the same first
     // jittered ray as the eventual multi-sample exposure.
     let options=0;if last {options=4;if !j && last==1 {options=5;}}
     if load64(c+728) {options=options|16;}
-    // Launch word 7 bits 5..6 select uniform, 32- or 64-slot response.
-    options=options|load64(c+816);
+    // Bits 5..6 select uniform, 32- or 64-slot spectral response.
+    // Bit 7 is the retained scene extension (sensor crop and lights).
+    options=options|load64(c+816)|load64(c+824);
     store64(a+24,j);store64(a+56,options);store64(a+48,load64(c+32));
-    path_queue(load64(c+128),n,0,p,a,0);
+    if path_try_queue(load64(c+128),n,0,p,a,0,0) {return -1;}
     let k=0;
     while k<=bounces {
         store64(a+32,k);
-        path_queue(load64(c+136),n,p,0,a,0);
-        if k && load64(c+560) {path_queue(load64(c+552),n,p,0,a,0);}
-        if load64(c+488) {path_queue(load64(c+232),n,p,0,a,0);}
-        if load64(c+496) {path_queue(load64(c+240),n,p,0,a,0);}
-        if load64(c+112) {path_queue(load64(c+144),n,p,0,a,0);}
-        path_queue(load64(c+152),n,p,0,a,0);
-        path_queue_shade(load64(c+160),n,p,a);
-        if !k {path_queue(load64(c+168),n,p,load64(c+32),a,0);}
+        if path_try_queue(load64(c+136),n,p,0,a,0,0) {return -1;}
+        if k && load64(c+560) {if path_try_queue(load64(c+552),n,p,0,a,0,0) {return -1;}}
+        if load64(c+488) {if path_try_queue(load64(c+232),n,p,0,a,0,0) {return -1;}}
+        if load64(c+496) {if path_try_queue(load64(c+240),n,p,0,a,0,0) {return -1;}}
+        if !k && load64(c+848) {if path_try_queue(load64(c+832),n,p,q,a,0,0) {return -1;}}
+        if load64(c+112) && !(options&128) {if path_try_queue(load64(c+144),n,p,0,a,0,0) {return -1;}}
+        if path_try_queue(load64(c+152),n,p,0,a,0,0) {return -1;}
+        if path_try_queue(load64(c+160),n,p,0,a,3584,0) {return -1;}
+        if !k {if path_try_queue(load64(c+168),n,p,load64(c+32),a,0,0) {return -1;}}
         if k==bounces {store64(a+56,options|2);}
         let light=0;
         while light<load64(c+112) {
             store64(a+40,light);
-            path_queue(load64(c+176),n,p,q,a,0);
-            if load64(c+496) {path_queue(load64(c+248),n,q,0,a,0);}
-            path_queue(load64(c+184),n,q,p,a,0);light=light+1;
+            if path_try_queue(load64(c+176),n,p,q,a,0,0) {return -1;}
+            if load64(c+496) {if path_try_queue(load64(c+248),n,q,0,a,0,0) {return -1;}}
+            if path_try_queue(load64(c+184),n,q,p,a,0,0) {return -1;}light=light+1;
         }
         if load64(c+608) {
-            store64(a+40,load64(c+608));path_queue(load64(c+584),n,p,0,a,0);
+            store64(a+40,load64(c+608));if path_try_queue(load64(c+584),n,p,0,a,0,0) {return -1;}
         }
         if !k {
             if load64(c+632) {path_deep_take(c,n,p,j,0);}
             store64(a+56,options|8);
-            path_queue(load64(c+200),n,p,load64(c+40),a,0);
+            if path_try_queue(load64(c+200),n,p,load64(c+40),a,0,0) {return -1;}
             store64(a+56,options);
         }
-        if k<bounces {path_queue(load64(c+192),n,p,q,a,0);}
+        if k<bounces {if path_try_queue(load64(c+192),n,p,q,a,0,0) {return -1;}}
         k=k+1;
     }
     if load64(c+632) {path_deep_take(c,n,p,j,1);}
-    store64(a+40,load64(c+48));film_dispatch(load64(c+200),n,p,load64(c+40)+16*n,a);
+    store64(a+40,load64(c+48));if path_try_queue(load64(c+200),n,p,load64(c+40)+16*n,a,0,1) {return -1;}
     store64(c+512,last);store64(c+520,j+1);return 0;
 }
 // Set before path_finish. The caller supplies 4 or 8 bytes per pixel to
@@ -157,6 +164,11 @@ fn path_finish(c,iterations,exposure) {
 // Filter direct and scattered light independently. The finished shadow
 // queue serves as scratch. Guides and unfiltered EXR passes stay untouched.
 fn path_variance(c) {
+    let ok=path_try_variance(c);
+    if ok<0 {film_check(ok);}
+    return ok;
+}
+fn path_try_variance(c) {
     if !load64(c+728) || !load64(c+736) || !load64(c+512) {return 0;}
     if load64(c+520)==1 {return path_filter(c,2)==0;}
     let a=c+744;let n=load64(c+80)*load64(c+88);let guides=load64(c+32);
@@ -165,13 +177,14 @@ fn path_variance(c) {
     let scratch=load64(c+24);let channel=0;
     while channel<2 {
         let src=guides+(6+channel)*n*8;
+        store64(a+56,(load64(c+824)&128)*(channel+1));
         store64(a+24,guides+(12+channel)*n*8);
         let j=0;
         while j<3 {
             let dst=scratch+n*8*j;let add=0;
             if channel && j==2 {dst=load64(c+48);add=scratch+16*n;}
             store64(a+32,1<<j);store64(a+40,add);
-            film_dispatch(load64(c+720),n,src,dst,a);
+            if path_try_queue(load64(c+720),n,src,dst,a,0,1) {return -1;}
             src=dst;j=j+1;
         }
         channel=channel+1;
@@ -181,7 +194,7 @@ fn path_variance(c) {
         // Step zero filters only chromaticity. Fade its strength as
         // the number of paths grows to preserve real dispersive detail.
         store64(a+32,0);store64(a+40,3072*1024/(1024+count));
-        film_dispatch(load64(c+720),n,src,dst,a);
+        if path_try_queue(load64(c+720),n,src,dst,a,0,1) {return -1;}
         store64(c+48,dst);store64(c+56,src);
     }
     store64(c+512,0);return 1;

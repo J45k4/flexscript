@@ -5,11 +5,90 @@
 global ENGINE_EXPOSURE_US=28;
 global ENGINE_SAMPLES=29;
 global ENGINE_LINEAR_SAMPLES=30;
+global ENGINE_RASTERIZED=1;
+global ENGINE_PATH_TRACED=2;
+global ENGINE_RAY_TRACED=3;
+global en_preview_limit=64;
+global ENGINE_PHOTO_PREVIEW=1;
+global ENGINE_PHOTO_NO_DEVICE=2;
+global ENGINE_PHOTO_FEATURES=3;
+global ENGINE_PHOTO_MEMORY=4;
+global ENGINE_PHOTO_FAILED=5;
+global ENGINE_PHOTO_PINNED=6;
+global ENGINE_PHOTO_MOTION=7;
+global en_film_samples=64;
+
+// Window presentation, the last preview and the last photo are independent.
+global ENGINE_RAY_NO_DEVICE=1;
+global ENGINE_RAY_FEATURES=2;
+global ENGINE_RAY_MEMORY=3;
+global ENGINE_RAY_FAILED=4;
+global ENGINE_RAY_PINNED=5;
+fn engine_preview_reason(e) {if !e {return 0;}return load64(e+17184);}
+fn engine_preview_reason_name(e) {
+    let code=engine_preview_reason(e);
+    if code==ENGINE_RAY_NO_DEVICE {return "no compatible tracer";}
+    if code==ENGINE_RAY_FEATURES {return "scene or profile requires raster";}
+    if code==ENGINE_RAY_MEMORY {return "ray preview exceeds storage limit";}
+    if code==ENGINE_RAY_FAILED {return "ray device failure";}
+    if code==ENGINE_RAY_PINNED {return "explicit raster device";}
+    return "none";
+}
+fn engine_preview_method(e) {
+    if !e || !load64(e+7528) {return 0;}
+    if load64(e+17200) {return ENGINE_RAY_TRACED;}
+    return ENGINE_RASTERIZED;
+}
+fn engine_preview_method_name(e) {
+    if engine_preview_method(e)==ENGINE_RAY_TRACED {
+        if engine_backend(e)==ENGINE_WEBGPU {return "WebGPU compute rays";}
+        return "Vulkan ray queries";
+    }
+    if engine_preview_method(e)==ENGINE_RASTERIZED {return "raster";}
+    return "none";
+}
+fn engine_preview_samples(e) {
+    if !engine_preview_method(e) {return 0;}
+    return en_max(1,load64(e+17200));
+}
+fn engine_refining(e) {
+    return engine_running(e) && engine_preview_method(e)==ENGINE_RAY_TRACED &&
+           !load64(e+8000) && !load64(e+216) && load64(e+17200)<en_preview_limit;
+}
+
+// The photo method is independent of the interactive presentation device.
+fn engine_photo_method(e) {if !e {return 0;}return load64(e+8048);}
+fn engine_photo_reason(e) {if !e {return 0;}return load64(e+8056);}
+fn engine_photo_bounces(e) {if !e {return 0;}return load64(e+8088);}
+fn engine_photo_tiles(e) {if !e {return 0;}return load64(e+8096);}
+fn engine_photo_reason_name(e) {
+    let reason=engine_photo_reason(e);
+    if reason==ENGINE_PHOTO_PREVIEW {return "short exposure";}
+    if reason==ENGINE_PHOTO_NO_DEVICE {return "no compatible tracer";}
+    if reason==ENGINE_PHOTO_FEATURES {return "scene requires raster features";}
+    if reason==ENGINE_PHOTO_MEMORY {return "film exceeds memory budget";}
+    if reason==ENGINE_PHOTO_FAILED {return "film device failure";}
+    if reason==ENGINE_PHOTO_PINNED {return "explicit raster device";}
+    if reason==ENGINE_PHOTO_MOTION {return "moving shutter";}
+    return "none";
+}
+fn engine_photo_method_name(e) {
+    if engine_photo_method(e)==ENGINE_RAY_TRACED {return "Vulkan ray queries";}
+    if engine_photo_method(e)==ENGINE_PATH_TRACED && load64(e+17256)==2 {return "WebGPU path tracing";}
+    if engine_photo_method(e)==ENGINE_PATH_TRACED && load64(e+17256) {return "Vulkan path tracing";}
+    if engine_photo_method(e)==ENGINE_PATH_TRACED {return "RDNA4 path tracing";}
+    if engine_photo_method(e)==ENGINE_RASTERIZED {return "raster";}
+    return "none";
+}
 
 // Suggested interactive shutter length. A single sample means the
 // presenter can save its current image but cannot integrate exposures.
 fn engine_photo_samples(e) {
     if !engine_running(e) {return 0;}
+    let film=en_film_recommended(e);if film {return film;}
+    return en_raster_samples(e);
+}
+fn en_raster_samples(e) {
     let b=engine_backend(e);
     if (b==ENGINE_GL || b==ENGINE_WEBGPU || b==ENGINE_WEBGL2) &&
        load64(engine_packet(e)+184) && (load64(e+168)&ENGINE_POST) {return 16;}

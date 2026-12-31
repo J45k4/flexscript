@@ -6,6 +6,7 @@ import "math.flex";
 // are width, height, guides, moment plane, step, optional direct plane and
 // the sample-count dependent floor in squared radiance units. For step
 // zero, word five instead carries the spectral chroma blend in Q12.
+// Word seven selects the retained sensor's direct or bounced light.
 fn pv_signed(n) {return ((n&65535)^32768)-32768;}
 fn pv_distance(a,b) {
     let r=(a&65535)-(b&65535);let g=((a>>16)&65535)-((b>>16)&65535);
@@ -15,16 +16,47 @@ fn pv_distance(a,b) {
 fn pv_noise(o) {
     let e=(load64(gpu_launch_word(3)+o)>>48)&65535;return e*e;
 }
+// Filter illumination while retaining the camera-integrated albedo.
+// The additive floor limits the gain on dark surfaces with a strong
+// specular component. Mixed object boundaries retain their original
+// coverage rather than inheriting the first sample's silhouette.
+fn pv_transfer(v,a,b,floor) {
+    return pt_ratio(v*(a+floor),b+floor);
+}
+fn pv_relight(c,a,b) {
+    let floor=720;if gpu_launch_word(7)==256 {floor=300;}
+    return film_pack(pv_transfer(c&65535,a&65535,b&65535,floor),
+                     pv_transfer((c>>16)&65535,(a>>16)&65535,(b>>16)&65535,floor),
+                     pv_transfer(c>>32,a>>32,b>>32,floor));
+}
 fn pv_weight(a,b,noise,step) {
     let sq=pv_distance(a,b);
     // Sampling variance falls with increasing support. Keep the range
     // nonzero even when low sample counts miss a rare light path entirely.
     let scale=gpu_launch_word(6)+(noise*2)/step;
+    if gpu_launch_word(7) {
+        // A random high-energy bounce has a large measured error. Let
+        // nearby stable samples contribute even when its RGB differs.
+        let weight=4;if gpu_launch_word(7)==256 {weight=8;}
+        scale=gpu_launch_word(6)+(noise*weight)/step;
+    }
     // Keep the high word in the exact conversion range of pt_float even
     // for a two-sample pixel that contains one saturated light path.
     if scale>16777216 {scale=scale>>8;sq=sq>>8;}
     let ratio=pt_ratio(scale*1024,scale+sq);
     return (ratio*ratio)>>10;
+}
+// A pixel on a fine silhouette may see several objects through the
+// lens. Its first random normal and ID are a poor guide there. In the
+// first, local step only, use the integrated pigment and the uncertainty
+// of the lighting. Keep direct shadows tighter than indirect light.
+fn pv_edge_weight(a,b,diff,noise) {
+    let scale=gpu_launch_word(6)+noise*4;let tint=86016;
+    if gpu_launch_word(7)==256 {scale=scale+noise*5;tint=196608;}
+    let d=pv_distance(a,b);
+    if scale>16777216 {scale=scale>>8;d=d>>8;}
+    let w=pt_ratio(1024*scale,scale+d);
+    return pt_ratio(w*tint,tint+diff);
 }
 
 // In spectral mode the signed matching functions introduce colour
@@ -75,23 +107,47 @@ fn kernel(index,input,output,count) {
     let depth=load64(p);let normal=load64(p+stride);let color=load64(p+2*stride);let id=load64(p+3*stride);
     let c=load64(input+off);let var=pv_noise(off);
     if depth {
-        let sum=4096;let r=4096*(c&65535);let g=4096*((c>>16)&65535);let b=4096*(c>>32);
+        // Start with a denser kernel for retained stills. Combined
+        // support is 2+2+4 pixels, covered by the tile's guard band.
+        let span=3;let sum=4096;
+        if gpu_launch_word(7) && step==1 {span=5;sum=9216;}
+        let r=sum*(c&65535);let g=sum*((c>>16)&65535);let b=sum*(c>>32);
         let k=0;
-        while k<9 {
-            let dx=k%3-1;let dy=k/3-1;
+        while k<span*span {
+            let dx=k%span-span/2;let dy=k/span-span/2;
             let u=x+dx*step;let v=y+dy*step;
-            if k!=4 && u>=0 && v>=0 && u<w && v<h {
+            if (dx || dy) && u>=0 && v>=0 && u<w && v<h {
                 let pos=(v*w+u)*8;let q=guides+pos;
-                if load64(q+3*stride)==id && film_abs(load64(q)-depth)<24+((depth*step)>>5) {
+                let blend=span==5 && (load64(p+5*stride)<4096 || load64(q+5*stride)<4096);
+                if blend || (load64(q+3*stride)==id && film_abs(load64(q)-depth)<24+((depth*step)>>5)) {
                     let n=load64(q+stride);
                     let dot=pv_signed(n)*pv_signed(normal)+pv_signed(n>>16)*pv_signed(normal>>16)+pv_signed(n>>32)*pv_signed(normal>>32);
-                    let diff=pv_distance(color,load64(q+2*stride));
-                    if dot>234881024 && diff<4194304 {
-                        let other=load64(input+pos);let noise=var+pv_noise(pos);
-                        let weight=pv_weight(c,other,noise,step);
-                        weight=(weight*((dot-234881024)>>15))>>10;
-                        weight=pt_ratio(weight*124000,124000+diff);
-                        if !dx || !dy {weight=weight*2;}
+                    let pigment=load64(q+2*stride);let diff=pv_distance(color,pigment);
+                    if (blend || dot>234881024) && diff<4194304 {
+                        let other=load64(input+pos);let near=pv_noise(pos);let noise=var+near;
+                        if gpu_launch_word(7) && diff {other=pv_relight(other,color,pigment);}
+                        let weight=0;
+                        if blend {
+                            weight=pv_edge_weight(c,other,diff,noise);
+                        }else {
+                            let coverage=4096;
+                            if gpu_launch_word(7) {
+                                coverage=pt_min(load64(p+5*stride),load64(q+5*stride));
+                                coverage=pt_max(0,coverage*4-12288);
+                            }
+                            weight=(pv_weight(c,other,noise,step)*coverage)>>12;
+                            weight=(weight*((dot-234881024)>>15))>>10;
+                            weight=pt_ratio(weight*124000,124000+diff);
+                        }
+                        if span==5 {
+                            weight=weight*(3-film_abs(dx))*(3-film_abs(dy));
+                            let floor=gpu_launch_word(6);
+                            // Inverse error weighting with a bounded
+                            // ratio. Do not spread an isolated firefly
+                            // around the rest of the same surface.
+                            let confidence=pt_ratio(1024*((floor+var)>>5),(floor+near)>>5);
+                            weight=(weight*pt_clamp(confidence,256,3072))>>10;
+                        }else if !dx || !dy {weight=weight*2;}
                         r=r+weight*(other&65535);g=g+weight*((other>>16)&65535);b=b+weight*(other>>32);
                         sum=sum+weight;
                     }

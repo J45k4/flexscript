@@ -1,21 +1,43 @@
 // WebGPU binding layer. All passes share one dynamic 256-byte uniform range.
 // Bind groups survive across frames until a sampled resource changes.
+import { webRayDevice } from "./web-rays.js"
+
 export async function webGPUDevice(canvas, source, capacity, options) {
     const gpu = globalThis.navigator?.gpu
     if (!gpu) throw Error("WebGPU unavailable")
-    const adapter = await gpu.requestAdapter({ powerPreference: options.powerPreference ?? "high-performance" })
-    if (!adapter || adapter.limits.maxVertexAttributes < 8 || adapter.limits.maxBufferSize < capacity * 80)
-        throw Error("No suitable WebGPU adapter")
-    const device = await adapter.requestDevice()
+    const preferences = {powerPreference: options.powerPreference ?? "high-performance"}
+    // Some compositors start the GPU process on the first adapter request.
+    async function selectAdapter() {
+        const adapter = await gpu.requestAdapter(preferences) ?? await gpu.requestAdapter(preferences)
+        if (!adapter || adapter.limits.maxVertexAttributes < 8 || adapter.limits.maxBufferSize < capacity * 80)
+            throw Error("No suitable WebGPU adapter")
+        return adapter
+    }
+    let adapter = await selectAdapter(), device
+    const storage = Math.min(adapter.limits.maxStorageBufferBindingSize, adapter.limits.maxBufferSize, 256*1024*1024)
+    if (options.rayTracing !== false && storage > 128*1024*1024) {
+        // A larger history is optional. Some browsers consume an adapter
+        // even on a failed device request, so retry with fresh defaults.
+        try { device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize: storage}}) }
+        catch { adapter = await selectAdapter() }
+    }
+    device ??= await adapter.requestDevice()
     const ctx = canvas.getContext("webgpu")
     if (!ctx) { device.destroy(); throw Error("WebGPU canvas unavailable") }
-    const format = gpu.getPreferredCanvasFormat()
+    const info = adapter.info
+    const software = info?.isFallbackAdapter || adapter.isFallbackAdapter ||
+        /swiftshader|llvmpipe|lavapipe|software/i.test([info?.architecture, info?.description].join(" "))
+    const candidate = options.rayTracing !== false && (!software || options.rayTracing === true) &&
+        device.limits.maxStorageBuffersPerShaderStage >= 5 && device.limits.maxStorageTexturesPerShaderStage >= 1
+    // RGBA8 is a portable storage texture format and can be copied to
+    // an identically configured canvas without a readback or blit shader.
+    const format = candidate ? "rgba8unorm" : gpu.getPreferredCanvasFormat()
     const linear = "rgba16float"
     const usage = GPUTextureUsage, buffers = GPUBufferUsage
     const queue = device.queue
     const assets = new Map(), targets = new Map(), groups = new Map(), pipelines = new Map()
     const modules = new Map()
-    let lost = false, fault, encoder, pass, screen, dest, env, stage, submitted
+    let lost = false, fault, encoder, pass, screen, dest, env, stage, submitted, volume
     device.lost.then(() => { lost = true })
     device.addEventListener("uncapturederror", event => { fault = event.error })
     function color(w, h, fmt, flags, mipLevelCount = 1) {
@@ -76,7 +98,7 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         groups.clear()
     }
     const instance = device.createBuffer({size: capacity * 80, usage: buffers.VERTEX | buffers.COPY_DST})
-    const uniform = device.createBuffer({size: 9 * 256, usage: buffers.UNIFORM | buffers.COPY_DST})
+    const uniform = device.createBuffer({size: 9 * 256 + 32, usage: buffers.UNIFORM | buffers.COPY_DST})
     const white = image(1, 1, new Uint8Array([255, 255, 255, 255]))
     const nearest = device.createSampler()
     const smooth = device.createSampler({minFilter: "linear", magFilter: "linear", mipmapFilter: "linear"})
@@ -88,14 +110,17 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         entries.push({binding, visibility: GPUShaderStage.FRAGMENT, texture: {}})
         entries.push({binding: binding + 1, visibility: GPUShaderStage.FRAGMENT, sampler: {}})
     }
-    entries.push({binding: 15, visibility: GPUShaderStage.FRAGMENT, buffer: {minBindingSize: 256}})
+    entries.push({binding: 15, visibility: GPUShaderStage.FRAGMENT, buffer: {minBindingSize: 288}})
+    entries.push({binding: 16, visibility: GPUShaderStage.FRAGMENT, texture: {viewDimension: "3d"}})
+    entries.push({binding: 17, visibility: GPUShaderStage.FRAGMENT, sampler: {}})
     const layout = device.createBindGroupLayout({entries})
     const pipelineLayout = device.createPipelineLayout({bindGroupLayouts: [layout]})
     function bind(key, offset, textures) {
         let group = groups.get(key)
         if (!group) {
             const bindings = [{binding: 0, resource: {buffer: uniform, size: 256}}]
-            bindings.push({binding: 15, resource: {buffer: uniform, offset: 2048, size: 256}})
+            bindings.push({binding: 15, resource: {buffer: uniform, offset: 2048, size: 288}})
+            bindings.push({binding: 16, resource: volume.view}, {binding: 17, resource: smooth})
             for (let i = 0; i < 7; ++i) {
                 const resource = textures[i] ?? white
                 bindings.push({binding: 2 * i + 1, resource: resource.view})
@@ -164,7 +189,7 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         pass = encoder.beginRenderPass(descriptor)
     }
     function configure() {
-        ctx.configure({device, format, alphaMode: "opaque", usage: usage.RENDER_ATTACHMENT | usage.COPY_SRC})
+        ctx.configure({device, format, alphaMode: "opaque", usage: usage.RENDER_ATTACHMENT | usage.COPY_SRC | usage.COPY_DST})
     }
     // Fail during selection if either the scene shader or the post-processing
     // shaders cannot compile on this device. AUTO can still choose WebGL.
@@ -181,8 +206,18 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         device.destroy()
         throw error
     }
+    let rays, rayError
+    if (candidate) {
+        // Keep a working WebGPU raster device if compute compilation fails.
+        device.pushErrorScope("validation")
+        try { rays = await webRayDevice(device, ctx, canvas, configure) }
+        catch (error) { rayError = error }
+        const invalid = await device.popErrorScope()
+        if (invalid) rayError = Error(invalid.message)
+        if (rayError) rays = undefined
+    }
     return {
-        canvas, hdr: true,
+        canvas, hdr: true, rays, rayError, adapterInfo: info,
         get lost() { return lost || !!fault },
         upload(id, data, count, w, h, levels) {
             if (!count) { assets.set(id, image(w, h, data, levels)); return }
@@ -200,6 +235,20 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         },
         instances(offset, data) { queue.writeBuffer(instance, offset, data) },
         uniform(id, data) { queue.writeBuffer(uniform, id * 256, data) },
+        volume(side, mipLevelCount) {
+            if (volume?.side === side) return
+            volume?.texture.destroy()
+            const texture = device.createTexture({
+                size: [side, side, side], dimension: "3d", format: "r8unorm",
+                usage: usage.TEXTURE_BINDING | usage.COPY_DST, mipLevelCount
+            })
+            volume = {side, texture, view: texture.createView()}
+            groups.clear()
+        },
+        volumeBox(mipLevel, side, x, y, z, w, h, d, data) {
+            queue.writeTexture({texture: volume.texture, mipLevel, origin: [x, y, z]},
+                data, {bytesPerRow: side, rowsPerImage: side}, [w, h, d])
+        },
         begin(w, h, shadow, post, glass, mirror, hdr, environment, samples) {
             if (fault) throw fault
             if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; configure() }
@@ -268,6 +317,6 @@ export async function webGPUDevice(canvas, source, capacity, options) {
             queue.submit([encoder.finish()])
             if (fault) throw fault
         },
-        close() { ctx.unconfigure(); device.destroy() }
+        close() { rays?.reset(); ctx.unconfigure(); device.destroy() }
     }
 }

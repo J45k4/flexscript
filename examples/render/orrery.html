@@ -126,6 +126,7 @@ try {
         play.ariaLabel = paused ? "Play" : "Pause"
         play.title = play.ariaLabel + " (Space)"
         app.engine_profile(e, paused ? 2n : -1n, 16667n)
+        app.engine_interacting(e, BigInt(!paused))
         request()
     }
     function close() {
@@ -146,7 +147,13 @@ try {
             if (!app.orrery_view(e, BigInt(view.selectedIndex), t, cameraTime ?? -1n, BigInt(yaw), BigInt(pitch), BigInt(zoom)))
                 throw Error("Camera failed")
             if (!host.render()) throw Error("Frame failed")
-            status.textContent = "Flexscript  /  " + ({webgpu:"WebGPU", webgl2:"WebGL 2", software:"Software"})[host.backend]
+            const label = "Flexscript  /  " + ({webgpu:"WebGPU", webgl2:"WebGL 2", software:"Software"})[host.backend]
+            if (app.engine_preview_method(e)===3n) {
+                const progress = n => { status.textContent = label + "  /  rays " + n + "/64" }
+                progress(Number(app.engine_preview_samples(e)))
+                if (paused && host.refining)
+                    host.refine({onProgress: progress}).catch(error => { close(); status.textContent = error.message })
+            } else status.textContent = label
             if (!paused) request()
         } catch (error) { close(); status.textContent = error.message }
     }
@@ -192,7 +199,7 @@ try {
         photo.title = photo.ariaLabel = "Cancel photograph"
         try {
             const refined = await host.expose({
-                samples, aperture: Math.min(focus - 1, view.selectedIndex ? 19 : 58), focus,
+                aperture: Math.min(focus - 1, view.selectedIndex ? 19 : 58), focus,
                 softness: 85, signal,
                 onProgress: (i, count) => { status.textContent = "Exposure  /  " + i + " of " + count }
             })
@@ -204,7 +211,8 @@ try {
             photo.hidden = true
             save.hidden = false
             const distance = point ? (focus / 1000).toFixed(2) + " m  /  " : ""
-            status.textContent = refined ? samples + " samples  /  " + distance + "Save PNG" : "Frame  /  Save PNG"
+            const method = app.engine_photo_method(e) === 2n ? "path traced  /  " : ""
+            status.textContent = refined ? app.engine_stat(e,29n) + " samples  /  " + method + distance + "Save PNG" : "Frame  /  Save PNG"
         } catch (error) {
             if (signal.aborted) return
             discardPhoto()
@@ -238,7 +246,7 @@ try {
     function releaseDrag(event, click) {
         if (drag?.id !== event.pointerId) return
         if (drag.moved && !closed) {
-            app.engine_interacting(e, 0n)
+            app.engine_interacting(e, BigInt(!paused))
             if (paused) app.engine_profile(e, 2n, 16667n)
             request()
         } else if (click) {

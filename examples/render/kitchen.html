@@ -16,13 +16,14 @@
     h1 svg { width: 28px; vertical-align: -3px; margin-right: 10px; stroke: var(--gold); fill: none }
     button, select, a { appearance: none; padding: 8px 14px; cursor: pointer; color: var(--paper);
         border: 1px solid var(--line); background: transparent; border-radius: 6px; font: inherit }
-    nav { gap: 3px }
+    nav { gap: 3px; justify-content: center; flex-wrap: wrap }
     nav button { color: var(--muted); border-color: transparent; padding: 7px 12px }
     button[aria-pressed=true] { background: #353a32; color: var(--paper) }
     button:enabled:hover, select:hover, a:hover { border-color: var(--gold); color: var(--gold) }
     :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px }
     option { background: #21251f }
-    canvas { width: 100%; height: auto; display: block; cursor: crosshair; background: #222620 }
+    canvas { width: 100%; height: auto; display: block; cursor: crosshair; background: #222620; touch-action: none }
+    canvas:active { cursor: grabbing }
     section { padding: 14px 0; gap: 12px 20px; flex-wrap: wrap }
     label { color: var(--muted); white-space: nowrap }
     .light { flex: 1 0 195px }
@@ -67,9 +68,10 @@
             <button disabled aria-pressed="false">Window</button>
             <button disabled aria-pressed="false">Breakfast</button>
             <button disabled aria-pressed="false">Stove</button>
+            <button disabled aria-pressed="false" id="walk" title="Lock the mouse and look around. Move with WASD. Press Esc to return.">Walk</button>
         </nav>
     </header>
-    <canvas width="960" height="600" aria-label="Kitchen with sunlight between linen curtains. Click a surface to focus the lens."></canvas>
+    <canvas width="960" height="600" aria-label="Sunlit kitchen. Drag to turn, click to focus or select Walk for hands-free mouse look. Use WASD to move and scroll to zoom."></canvas>
     <section aria-label="Lighting and photograph">
         <label class="light">Sun angle <input id="sun" disabled type="range" min="0" max="1000" value="867"><output for="sun"></output></label>
         <label>Curtains <select id="curtains" disabled>
@@ -90,7 +92,7 @@ import { connectEngine } from "../../libs/engine/web.js"
 
 const $ = selector => document.querySelector(selector)
 const canvas = $("canvas"), status = $('[role="status"]')
-const cameras = [...document.querySelectorAll("nav button")]
+const cameras = [...document.querySelectorAll("nav button:not(#walk)")], walkButton = $("#walk")
 const sun = $("#sun"), curtains = $("#curtains"), fill = $("#fill")
 const refine = $("#refine"), save = $("#save")
 const enable = on => document.querySelectorAll("button,input,select").forEach(el => { el.disabled = !on })
@@ -118,8 +120,21 @@ async function start() {
     const engine = app.kitchen_engine(scene)
     const host = await connectEngine(canvas,instance,engine)
     let view = 0, focus = 0, frame = 0, settle = 0, pending = null, closed = false
-    const report = () => {
-        $("#device").textContent = "Flexscript · " + host.backend + " · " + canvas.width + " × " + canvas.height
+    app.engine_profile(engine,-1n,16667n)
+    let side = 0, advance = 0, zoom = 1000, last = 0
+    let pan = 0, tilt = 0, drag, dragged = false
+    let controls = null, walkZoom = 1000
+    const keys = new Set()
+    const report = (photo = false) => {
+        let method = ""
+        if (photo) method = app.engine_photo_method(engine) === 2n ? " · path traced" : " · raster"
+        else if (app.engine_preview_method(engine) === 3n) {
+            method = " · rays " + app.engine_preview_samples(engine) + "/64"
+            const rays = app.engine_stat(engine,35n)
+            if (rays && rays < canvas.width)
+                method = " · rays " + rays + "×" + app.engine_stat(engine,36n)
+        }
+        $("#device").textContent = "Flexscript · " + host.backend + method + " · " + canvas.width + " × " + canvas.height
     }
     const reset = () => {
         if (pending) pending.abort()
@@ -129,44 +144,170 @@ async function start() {
         save.removeAttribute("href")
         save.hidden = true
     }
-    const draw = preview => {
+    const draw = (preview, refineView = true) => {
         if (closed) return
         try {
-            if (!app.kitchen_camera(engine,BigInt(view),1000n) ||
+            const camera = controls ? app.kitchen_walk_lens(controls.handle,BigInt(walkZoom)) :
+                app.kitchen_frame(engine,BigInt(view),BigInt(zoom),BigInt(side),BigInt(advance),BigInt(pan),BigInt(tilt))
+            if (!camera ||
                 !app.kitchen_light(engine,BigInt(sun.value)) ||
                 !app.kitchen_window(scene,BigInt(curtains.selectedIndex),BigInt(fill.selectedIndex)))
                 throw Error("Invalid scene setting.")
-            app.engine_profile(engine,preview ? 1n : 2n,16667n)
+            app.engine_interacting(engine,BigInt(preview))
             if (!host.render()) throw Error("Frame submission failed.")
             report()
-            status.textContent = focus ? "Focus at " + (focus/1000).toFixed(2) + " m" :
-                "Click a surface to focus. Refine for soft shadows and lens blur."
+            status.textContent = controls ? ({
+                locked: "Mouse locked · Move to look · WASD to walk · Esc to leave",
+                requesting: "Move the mouse to look · WASD to walk · Esc to leave",
+                unlocked: "Mouse unlocked · Move over the image to look · Click to retry lock · Esc to leave",
+                drag: "Drag to look · WASD to walk · Esc to leave"
+            })[controls.mouseMode] :
+                focus ? "Focus at " + (focus/1000).toFixed(2) + " m" :
+                "Drag to turn · Click to focus · Scroll to zoom · WASD to move · Walk for mouse lock"
+            if (refineView && host.refining)
+                host.refine({onProgress: () => report()}).catch(failed)
             // An LDR-only adapter can still save the displayed frame.
             if (app.engine_photo_samples(engine) < 2n) refine.textContent = "Capture"
         } catch (error) { failed(error) }
     }
     const update = (moving = false) => {
+        keys.clear()
         reset()
         clearTimeout(settle)
         cancelAnimationFrame(frame)
+        if (controls?.held) { frame = requestAnimationFrame(sample); return }
         // Coalesce pointer events and avoid queuing slow software frames.
         if (moving) {
             if (host.backend !== "software") frame = requestAnimationFrame(() => draw(true))
             settle = setTimeout(() => update(),160)
         } else frame = requestAnimationFrame(() => { frame = 0; draw(false) })
     }
-    cameras.forEach((button,index) => button.onclick = () => {
-        if (index === view) return
-        view = index
-        focus = 0
-        cameras.forEach((b,i) => b.setAttribute("aria-pressed",String(i === view)))
+    const showCamera = () => {
+        drag = undefined
+        dragged = false
+        walkButton.setAttribute("aria-pressed",String(!!controls))
+        cameras.forEach((b,i) => b.setAttribute("aria-pressed",String(!controls && i === view)))
+        last = focus = 0
         update()
+    }
+    const leave = () => {
+        controls?.close()
+        controls = null
+        showCamera()
+    }
+    // Sample one batch of pointer events per frame. Stop scheduling when
+    // a wall blocks movement. The next key or look event wakes the camera.
+    const sample = now => {
+        frame = 0
+        if (!controls || closed) return
+        try {
+            const elapsed = last ? Math.max(1000,Math.round((now-last)*1000)) : 16667
+            const moved = controls.update(elapsed)
+            draw(moved)
+            if (moved && controls.held) {
+                last = now
+                frame = requestAnimationFrame(sample)
+            } else {
+                last = 0
+                if (moved) settle = setTimeout(() => update(),140)
+            }
+        } catch (error) { failed(error) }
+    }
+    const onInput = () => {
+        reset()
+        clearTimeout(settle)
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(sample)
+    }
+    walkButton.onclick = event => {
+        if (controls) { leave(); return }
+        if (!app.kitchen_walk(engine)) { failed(Error("Walk camera unavailable.")); return }
+        controls = host.firstPerson({onInput, onExit:leave})
+        walkZoom = 1000
+        showCamera()
+        // Request capture while this click still has browser activation.
+        if (event.pointerType !== "touch") controls.capture()
+    }
+    cameras.forEach((button,index) => button.onclick = () => {
+        controls?.close()
+        controls = null
+        view = index
+        side = advance = pan = tilt = 0
+        zoom = 1000
+        showCamera()
     })
+    // Use the same bounded floor travel as the native viewer. The scene
+    // API computes the camera axes and the SDK sizes the moving preview.
+    const walk = now => {
+        frame = 0
+        if (!keys.size || closed) return
+        const dx = Number(keys.has("KeyD")) - Number(keys.has("KeyA"))
+        const dz = Number(keys.has("KeyW")) - Number(keys.has("KeyS"))
+        const step = Math.round(Math.min(32, Math.max(1, now-last)) * (dx && dz ? Math.SQRT1_2 : 1))
+        last = now
+        const x = Math.max(-900, Math.min(900, side + step*dx))
+        const z = Math.max(-450, Math.min(900, advance + step*dz))
+        if (x === side && z === advance) { update(); return }
+        side = x
+        advance = z
+        focus = 0
+        draw(true)
+        if (!closed) frame = requestAnimationFrame(walk)
+    }
+    addEventListener("keydown", event => {
+        if (closed || event.altKey || event.metaKey || event.ctrlKey ||
+            ["INPUT","SELECT"].includes(event.target.tagName)) return
+        if (/^Digit[1-4]$/.test(event.code)) cameras[Number(event.code.at(-1))-1].click()
+        if (controls || !/^Key[WASD]$/.test(event.code) || event.repeat) return
+        if (!keys.size) {
+            clearTimeout(settle)
+            cancelAnimationFrame(frame)
+            reset()
+            last = performance.now()-12
+            frame = requestAnimationFrame(walk)
+        }
+        keys.add(event.code)
+    })
+    addEventListener("keyup", event => { if (keys.delete(event.code) && !keys.size) update() })
+    addEventListener("blur", () => { drag = undefined; if (keys.size) update() })
+    canvas.addEventListener("wheel", event => {
+        event.preventDefault()
+        const change = Math.round(event.deltaY*(event.deltaMode ? 22 : .9))
+        if (controls) walkZoom = Math.max(650,Math.min(2500,walkZoom-change))
+        else zoom = Math.max(650,Math.min(2500,zoom-change))
+        update(true)
+    }, {passive:false})
     sun.oninput = () => { angle(); update(true) }
     sun.onchange = () => { angle(); update() }
     curtains.onchange = () => { focus = 0; update() }
     fill.onchange = () => update()
+    // Presets keep click-to-focus, even with a small amount of hand jitter.
+    // Walk delegates all mouse handling to the SDK, including pointer lock.
+    canvas.onpointerdown = event => {
+        if (controls || !event.isPrimary || event.button !== 0) return
+        dragged = false
+        drag = {id:event.pointerId,x:event.clientX,y:event.clientY}
+        if (event.isTrusted) canvas.setPointerCapture(event.pointerId)
+    }
+    canvas.onpointermove = event => {
+        if (!drag || drag.id !== event.pointerId) return
+        const x = event.clientX - drag.x, y = event.clientY - drag.y
+        if (!dragged && Math.abs(x) + Math.abs(y) <= 3) return
+        dragged = true
+        drag.x = event.clientX
+        drag.y = event.clientY
+        pan = (pan + Math.round(120*x)) % 360000
+        tilt = Math.max(-75000,Math.min(75000,tilt - Math.round(120*y)))
+        focus = 0
+        if (!keys.size) update(true)
+    }
+    canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
+        if (drag?.id !== event.pointerId) return
+        drag = undefined
+        if (dragged && !keys.size) update()
+    }
     canvas.onclick = event => {
+        if (controls || dragged) return
         const distance = host.focusAt(event.clientX,event.clientY)
         if (!distance) return
         focus = Number(distance)
@@ -176,16 +317,19 @@ async function start() {
         if (pending) { update(); return }
         clearTimeout(settle)
         cancelAnimationFrame(frame)
+        keys.clear()
+        controls?.reset()
+        last = 0
         reset()
-        draw(false)
+        draw(false,false)
         const task = pending = new AbortController()
         refine.textContent = "Cancel"
         const samples = Number(app.engine_photo_samples(engine))
         try {
             if (samples > 1) {
                 const ok = await host.expose({
-                    samples, aperture:view === 2 ? 11 : 14,
-                    focus:focus || Number(app.kitchen_focus(BigInt(view))), softness:6,
+                    aperture:!controls && view === 2 ? 11 : 14,
+                    focus:controls ? 0 : focus || Number(app.kitchen_focus(BigInt(view))), softness:6,
                     signal:task.signal,
                     onProgress:(i,n) => { status.textContent = "Refining " + i + " / " + n }
                 })
@@ -197,8 +341,9 @@ async function start() {
             if (!blob) throw Error("No photograph was returned.")
             save.href = URL.createObjectURL(blob)
             save.hidden = false
-            report()
-            status.textContent = "Photograph ready · " + samples + (samples === 1 ? " sample" : " samples")
+            report(samples > 1)
+            const actual = samples > 1 ? Number(app.engine_stat(engine,29n)) : 1
+            status.textContent = "Photograph ready · " + actual + (actual === 1 ? " sample" : " samples")
         } catch (error) { failed(error) }
         finally {
             if (task === pending) {

@@ -38,7 +38,7 @@ with `flexscript upgrade --check`. Upgrade replaces the invoked executable at
 its installed path, so installations named `flexscript` keep that name.
 
 For a fresh install or an upgrade from 0.0.8 or earlier, follow the
-[verified 0.3.0 installation steps](upgrade.md#installing-030).
+[verified 0.4.0 installation steps](upgrade.md#installing-040).
 Older updaters reject position-independent executables. The [hardened compiler](native-elf.md)
 and programs it builds require Linux `getrandom` and `mprotect` at startup.
 Rebuild existing programs to apply the new protections.

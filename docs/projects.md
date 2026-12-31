@@ -1,7 +1,7 @@
 # Building and testing a Flexscript project
 
 Run these commands from the directory containing `flexscript.json`.
-Install [Flexscript 0.3.0 and its matching source libraries](upgrade.md#installing-030)
+Install [Flexscript 0.4.0 and its matching source libraries](upgrade.md#installing-040)
 for the project commands and test runner. A source checkout also supplies
 `tools/flextest.flex`. Inspect unfamiliar projects before building or testing
 them, since manifests can run local preparation and link commands.
@@ -36,7 +36,7 @@ tests can use an empty JSON object.
 ## Compiler and local libraries
 
 The invoked compiler builds the project by default. To require a particular
-compiler version, set `"compiler": {"version": "0.3.0"}`. The driver checks
+compiler version, set `"compiler": {"version": "0.4.0"}`. The driver checks
 the selected compiler's `--version` before compiling. It never downloads
 a compiler or packages.
 
@@ -63,8 +63,10 @@ caching. Use a runner with `--default-root` and `--plan-file` support.
 For 3D projects, use [`import "engine";`](render.md#building-a-3d-application)
 with `ENGINE_AUTO` by default. Keep one scene description across targets.
 The WebAssembly overlay selects the portable engine entry point. Ship the
-[canvas adapter](../libs/engine/web.js) and its sibling modules alongside
-the application. [Meridian](../libs/engine/README.md#run-meridian) shows
+[canvas adapter](../libs/engine/web.js) with its siblings `webgl.js`,
+`webgpu.js`, `web-fps.js`, `web-rays.js` and `rays.wgsl` in one directory. The
+[offline example packer](../examples/render/page.flex) embeds these files.
+[Meridian](../libs/engine/README.md#run-meridian) shows
 the native and browser entry points.
 
 ## Targets

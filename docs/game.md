@@ -32,6 +32,55 @@ Each world owns its clock, input records, character records and collision set. A
 - For local workers, `game_authority_batch` admits a bounded number of ticks when the previous job has completed. `game_snapshot_bytes` and `game_snapshot_payload` check a marker/value pair per tick, opaque payload words, and a final marker/revision pair. Check received byte counts against owned buffer capacity first. The game validates the snapshot contents before copying an accepted baseline with `game_copy_snapshot`. Transport, tick ordering and gameplay validation belong to the application.
 - Call `as_audio_init(rate)` before using the Q15 oscillators, envelopes and filters. `as_mix_channel` mixes three buses with gain in thousandths and applies a soft limiter. `as_stereo_s16` writes four little-endian bytes. Synthesizer rate, oscillator table and noise seed are module-wide.
 
+## Attach a first-person camera
+
+Give the local player a retained node and attach the camera once. The
+player's simulation can run at a fixed tick rate while the camera follows
+the pose submitted for each display frame. The same code works on native
+and WebAssembly targets.
+
+```flex
+import "engine";
+import "game";
+
+fn main() {
+    let e=engine_create(640,400,16,ENGINE_AUTO);
+    if !e {return 1;}
+    let player=engine_group(e,0);
+    let fps=engine_fps_create(e);
+    engine_fps_attach(fps,player,1650);
+
+    let body=game_character(0,0,3500,220,1800);
+    let solids=game_solids(1);
+    game_solid(solids,-5000,-100,-5000,5000,0,5000);
+    let target=engine_add(e,0,engine_box(e,800,800,800),engine_material(e,0xd18d56));
+    engine_position(e,target,0,1650,0);
+
+    // One example tick with W held. Reuse the direction buffer each tick.
+    let direction=alloc(24);
+    game_move_direction(direction,engine_fps_yaw(fps),1);
+    game_walk(body,solids,game_x(direction)*50/1000000,game_z(direction)*50/1000000,0,3);
+    engine_position(e,player,game_x(body),game_y(body),game_z(body));
+    let ok=engine_render(e) && engine_pick(e,320,200)==target;
+    engine_close(e);
+    return !ok;
+}
+```
+
+Use `engine_fps_look(fps,dyaw,dpitch)` for millidegree deltas from a
+gamepad, replay or mouse. In this example the player node only translates,
+so its local yaw is also the world heading. `game_move_direction` returns
+a horizontal unit vector in millionths and normalizes diagonal input.
+When the game rotates the player itself, pass that world heading to movement
+and use only the extra local look angle on the camera. A positive camera
+yaw turns right, equivalent to a **negative** Y rotation on the node.
+
+An animated head can be the mount directly with `engine_fps_attach(fps,head,0)`.
+For a game with no player node, call `engine_fps_player(fps,body,1650)` after
+each update to copy the position. The SDK never retains a pointer to the
+character. See [first-person controls](../libs/engine/README.md#first-person-controls)
+for native and browser input, changing mounts and standalone walking.
+
 ## Spatial audio
 
 The [point-source mixer](../libs/game/spatial-audio.flex) is included in `game` and in `sync-game` exports. You can also import `game/spatial-audio.flex` alone. One mixer produces one stereo perspective. Give spectators or split-screen recordings their own mixers. They can share immutable clips. There are no device calls or Wasm imports.

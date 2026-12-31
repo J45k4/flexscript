@@ -30,7 +30,7 @@ fn main() {
         i=i+1;
     }
     engine_rotation(e,pivot,15000,31000,0);
-    let ok=engine_photo(e,"orbit.png",8,18,5000,50);
+    let ok=engine_photo(e,"orbit.png",ENGINE_AUTO,18,5000,50);
     engine_close(e);
     return !ok;
 }
@@ -41,11 +41,51 @@ curve on capable devices. A glossy finish like the gold above brings in
 the SDK studio reflections automatically. Use `engine_sun`, `engine_emitter`,
 `engine_environment` or `engine_effects` to direct the lighting yourself.
 
+Use `engine_render(e)` to draw the current view. With `ENGINE_AUTO`,
+compatible GPUs trace shadows, reflections and indirect light during
+camera motion. Linux uses Vulkan ray queries. In browsers, WebGPU compute
+shaders traverse acceleration trees built by Flexscript in Wasm.
+The renderer keeps the same bounce limit and lighting during movement.
+Use `engine_interacting(e,1)` while dragging and clear it on release.
+Adaptive ray previews can sample lighting on a smaller grid while keeping
+surfaces, picking and reprojected history at the display resolution.
+Inspect `ENGINE_RAY_WIDTH` and `ENGINE_RAY_HEIGHT` with `engine_stat` to
+see that grid. Once the view stops, successive frames refine shadows and
+edges with up to 64 samples.
+In an event-driven viewer, poll for input between frames and request
+another frame while `engine_refining(e)` is true. Redraw on edits and
+window events even after refinement ends. Use `engine_preview_method_name(e)`
+to check how the frame was drawn and `engine_preview_samples(e)` to
+track progress. See [interactive ray tracing](../libs/engine/README.md#interactive-ray-tracing)
+for eligibility, fallbacks and the difference between rendering and presentation.
+
+`engine_capture` copies the last frame. For a finished still use
+`engine_photo` or `engine_expose` with `ENGINE_AUTO` as the sample count.
+The engine chooses the capture method and the number of samples together.
+On compatible hardware it traces light through the full scene,
+including geometry outside the view. It keeps the interactive device
+alive. Other devices use sampled rasterization with world-space soft
+shadows. Check `engine_photo_method_name(e)` after the exposure. See
+[automatic photography](../libs/engine/README.md#automatic-photography)
+for the hardware, feature and memory checks.
+
 For a native window, replace `engine_create` with
 `engine_open("Orbit",960,600,64,ENGINE_AUTO)` and call `engine_render(e)`
 inside `while engine_update(e) { ... }`. In a browser, connect the
 [canvas host](../libs/engine/web.js) once and call `host.render()` after
-animation updates. Neither path requires per-object graphics API calls.
+animation updates. When motion ends, call `await host.refine()` or keep
+rendering while `host.refining`. Use `await host.expose()` for a full-detail
+photo. The host chooses WebGPU compute, WebGPU raster, WebGL 2 or software
+according to the scene and device. An explicit `ENGINE_WEBGPU` pins raster
+rendering. Check `engine_preview_method(e)` and `engine_photo_method(e)`
+to distinguish the two WebGPU paths.
+
+For a first-person view, create `let fps=engine_fps_create(e);` and
+call `engine_fps_attach(fps,player,1650)` once. The eye follows the
+player's pose at a local height of 1,650 mm. Games keep their own
+[movement and collision](game.md#attach-a-first-person-camera).
+Viewers can use [built-in walking](../libs/engine/README.md#first-person-controls)
+as in Sunroom's **Walk** mode.
 
 See the [engine guide](../libs/engine/README.md) for materials, lights,
 HDR probes, camera controls, photo settings, resource limits, picking,
@@ -291,13 +331,29 @@ flexscript scripts/test-render.flex -o /tmp/test-render
 /tmp/test-render --compiler /absolute/path/to/flexscript
 /tmp/test-render --compiler /absolute/path/to/flexscript --engine-gl --web
 SDL_VIDEODRIVER=offscreen /tmp/test-render --compiler /absolute/path/to/flexscript --gpu
+node tests/render/browser.mjs build/render/orrery.wasm chromium --hardware --rays
+node tests/render/browser.mjs build/render/kitchen.wasm chromium --hardware --rays --photo
 ```
 
 The default suite includes the retained software renderer. `--engine-gl`
-adds headless EGL tests and `--web` builds both Wasm examples and runs them in Node.
+adds headless EGL tests and `--web` builds both offline Wasm examples and
+checks the scene trees, upload packets and software rendering in Node.
+After `--web`, the Chromium commands above test the embedded compute shader
+on a physical GPU, including a walk through Sunroom and a tiled photo.
+Omit `--hardware` on the small orrery fixture to run it with SwiftShader.
 The tests compile eight demo and shared effect modules and compare all
 embedded shaders against fresh builds for all three targets. To refresh the
 embedded sources, run `FLEXSCRIPT=/path/to/flexscript python3 scripts/gen-render-shaders.py`.
+The suite also compiles and compares the embedded gfx1201 film kernels
+without opening a GPU. Refresh them with
+`FLEXSCRIPT=/path/to/flexscript python3 scripts/gen-engine-film.py`.
+Use `--film` to test native automatic path tracing including glass on a
+compatible Radeon. Add `--rays` for Vulkan hardware ray queries, both
+preview and film, and a 1080p Sunroom camera benchmark. Add `--window`
+to include presentation. The default CPU suite checks the embedded SPIR-V
+bundle and the source checksum. With glslangValidator and spirv-val
+installed, run `python3 scripts/gen-engine-rays.py --check` to compare a
+fresh compilation, or omit `--check` to regenerate the bundle.
 Device checks exercise actual GL pixels, shadow/no-shadow differences,
 camera movement, invalid draw ranges, shader failure recovery, multiple contexts,
 resource closure and externally owned window generations. `offscreen` may use

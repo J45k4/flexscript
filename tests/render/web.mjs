@@ -1,6 +1,7 @@
 // Run the real Wasm scheduler, the no-graphics fallback and its canvas copy.
 import assert from "node:assert/strict"
 import {wasm, bridge} from "./page.mjs"
+import {checkWebTrees} from "./web-tree.mjs"
 
 const {connectEngine} = await import(bridge)
 globalThis.requestAnimationFrame = callback => setImmediate(callback)
@@ -12,7 +13,15 @@ assert.deepEqual(Array.from({length: 4}, (_, i) =>
     Number(api.engine_shutter_offset(BigInt(i),4n,20000n))).sort((a,b) => a-b), [-7500,-2500,2500,7500])
 const calls = []
 let pixels
-const canvas = {
+const win = new EventTarget()
+const doc = Object.assign(new EventTarget(), {
+    defaultView: win, createElement: () => ({getContext: () => null}),
+    exitPointerLock() {
+        this.pointerLockElement = null
+        this.dispatchEvent(new Event("pointerlockchange"))
+    }
+})
+const canvas = Object.assign(new EventTarget(), {
     getBoundingClientRect: () => ({left:10,top:25,width:160,height:128}),
     getContext(kind) {
         assert.equal(kind, "2d")
@@ -21,8 +30,8 @@ const canvas = {
             putImageData: frame => { pixels = frame.data.slice() }
         }
     },
-    ownerDocument: {createElement: () => ({getContext: () => null})}
-}
+    ownerDocument: doc, style: {touchAction:"auto"}
+})
 const e = api.engine_create(80n, 64n, 16n, 0n)
 const host = await connectEngine(canvas, instance, e, {onFallback: err => calls.push(err)})
 assert.equal(host.backend, "software")
@@ -32,6 +41,9 @@ const mesh = api.engine_box(e, 1800n, 1200n, 300n)
 const mat = api.engine_material(e, 0xe83960n)
 const obj = api.engine_add(e, 0n, mesh, mat)
 assert(host.render())
+assert.equal(api.engine_preview_method(e), 1n)
+assert.equal(api.engine_preview_samples(e), 1n)
+assert.equal(api.engine_refining(e), 0n)
 assert.equal(api.engine_stat(e, 21n), 2n)
 assert.equal(api.engine_pick(e, 40n, 32n), obj)
 assert.equal(host.pick(90,89), obj)
@@ -58,6 +70,9 @@ assert.equal(await host.expose({...photo, signal:stop.signal, onProgress:() => s
 assert.deepEqual(pixels, before)
 assert(await host.expose({...photo,samples:undefined}))
 assert.notDeepEqual(pixels, before)
+assert.equal(api.engine_photo_method(e), 1n, "the Wasm presenter reports rasterization")
+assert.equal(api.engine_photo_bounces(e), 0n)
+assert.equal(api.engine_photo_tiles(e), 0n)
 assert.equal(api.engine_stat(e,29n), 4n)
 assert.equal(api.engine_stat(e,30n), 0n)
 assert(api.engine_stat(e,28n) > 0n)
@@ -65,6 +80,13 @@ const bytes = 80n*64n*4n
 const out = api.engine_buffer(bytes)
 assert(out && api.engine_expose(e,out,4n,50n,5000n,50n))
 assert.deepEqual(pixels, new Uint8ClampedArray(api.memory.buffer, Number(out), Number(bytes)))
+assert(api.engine_expose(e,out,0n,50n,5000n,50n))
+assert.equal(api.engine_stat(e,29n),4n,"automatic Wasm exposure uses the software sample count")
+assert.deepEqual(pixels, new Uint8ClampedArray(api.memory.buffer, Number(out), Number(bytes)))
+assert(api.engine_photo_sample(e,0n,0n,2n,0n,0n,0n))
+assert(api.engine_position(e,obj,5n,0n,0n))
+assert.equal(api.engine_photo_sample(e,out,1n,2n,0n,0n,0n),0n,"a scene edit cancels the Wasm photo")
+assert(api.engine_position(e,obj,0n,0n,0n))
 api.engine_buffer_free(out,bytes)
 assert(host.render())
 assert.deepEqual(pixels, before)
@@ -115,9 +137,102 @@ for (let i=0; i<3; ++i) {
 }
 assert(api.engine_browser_plan(e))
 assert.equal(api.engine_quality(e),1n)
+assert(api.engine_interacting(e,0n) && api.engine_browser_plan(e))
+assert.equal(api.engine_quality(e),2n,"final edit restores detail even without a drag")
 assert(api.engine_profile(e,2n,16667n))
 assert(host.render())
+// Replay DOM events against the same adapter and Wasm as the offline page.
+// The game updates the player. Its camera inherits the mount before drawing.
+const event = (target,kind,fields) => target.dispatchEvent(Object.assign(new Event(kind),fields))
+const player = api.engine_group(e,0n), head = api.engine_group(e,player)
+let inputEvents=0
+const controls = host.firstPerson({onInput:() => ++inputEvents})
+const f = controls.handle
+const xyz = ptr => Array.from(new BigInt64Array(api.memory.buffer,Number(ptr),3),Number)
+assert.equal(canvas.style.touchAction,"none")
+assert(api.engine_position(e,head,0n,1600n,0n) && api.engine_fps_attach(f,head,50n))
+assert(api.engine_position(e,player,5000n,-1650n,0n) && api.engine_rotation(e,player,0n,90000n,0n))
+event(win,"keydown",{code:"KeyW"})
+assert.equal(controls.held,1)
+assert.equal(controls.update(16667),false)
+assert.equal(api.engine_fps_held(f),1n)
+assert(host.render())
+assert.deepEqual(xyz(api.engine_fps_eye(f)),[5000,0,0])
+assert.deepEqual(xyz(api.engine_fps_forward(f)),[-1000000,0,0])
+assert.equal(host.pick(90,89),obj)
+assert(api.engine_position(e,player,4700n,-1650n,0n) && host.render())
+assert.deepEqual(xyz(api.engine_fps_eye(f)),[4700,0,0])
+event(win,"blur",{})
+assert.equal(controls.held,0)
+canvas.requestPointerLock = () => Promise.reject(Error("denied"))
+const pointer = (kind,x,y) => event(canvas,kind,{
+    pointerId:23,button:0,pointerType:"mouse",isPrimary:true,clientX:x,clientY:y
+})
+assert.equal(controls.mouseMode,"drag")
+pointer("pointermove",1,2)
+pointer("pointermove",20,10)
+assert(!controls.update(1000),"mouse look starts with explicit capture or a drag")
+pointer("pointerdown",0,0)
+pointer("pointerup",0,0)
+await Promise.resolve()
+assert.equal(controls.locked,false)
+assert.equal(controls.mouseMode,"unlocked")
+pointer("pointermove",300,200)
+pointer("pointermove",320,190)
+assert(controls.update(12000),"permission denial still allows hands-free mouse look")
+assert.equal(api.engine_fps_yaw(f),2400n)
+assert.equal(api.engine_fps_pitch(f),1200n)
+pointer("pointerleave",500,600)
+pointer("pointermove",40,50)
+assert(!controls.update(1000),"crossing UI outside the canvas does not rotate the player")
+pointer("pointermove",20,60)
+assert(controls.update(12000))
+assert.equal(api.engine_fps_yaw(f),0n)
+assert.equal(api.engine_fps_pitch(f),0n)
+delete canvas.requestPointerLock
+controls.capture()
+assert.equal(controls.mouseMode,"unlocked")
+canvas.requestPointerLock = () => { throw Error("sandboxed") }
+controls.capture()
+assert.equal(controls.mouseMode,"unlocked")
+let requests = 0
+canvas.requestPointerLock = () => { ++requests }
+controls.capture()
+controls.capture()
+assert.equal(controls.mouseMode,"requesting")
+assert.equal(requests,1)
+event(doc,"pointerlockerror",{})
+assert.equal(controls.mouseMode,"unlocked")
+pointer("pointerdown",0,0)
+pointer("pointermove",1.5,2)
+pointer("pointermove",10,-5)
+pointer("pointerup",10,-5)
+assert(controls.update(12000))
+assert.equal(api.engine_fps_yaw(f),1200n)
+assert.equal(api.engine_fps_pitch(f),600n)
+assert(!controls.update(12000))
+controls.capture()
+doc.pointerLockElement=canvas
+doc.dispatchEvent(new Event("pointerlockchange"))
+assert(controls.locked)
+pointer("pointermove",100,200)
+pointer("pointermove",30,20)
+assert(!controls.update(1000),"locked input uses relative deltas only")
+event(doc,"mousemove",{movementX:-10,movementY:5})
+assert(controls.update(15000))
+assert.equal(api.engine_fps_yaw(f),0n)
+assert.equal(api.engine_fps_pitch(f),0n)
+assert(host.render() && api.engine_remove(e,player) && host.render())
+assert.equal(api.engine_fps_subject(f),0n)
+assert.deepEqual(xyz(api.engine_fps_eye(f)),[4700,0,0])
+const beforeClose=inputEvents
 host.close()
+assert.equal(canvas.style.touchAction,"auto")
+assert.equal(doc.pointerLockElement,null)
+event(win,"keydown",{code:"KeyD"})
+assert.equal(inputEvents,beforeClose)
+assert.equal(controls.update(1000),false)
+assert.throws(() => host.firstPerson(),/closed/)
 assert.equal(host.render(), false)
 assert.equal(host.pick(90,89), 0n)
 assert(api.engine_rgba(e))
@@ -136,13 +251,22 @@ const scene = api.meridian(360n, 225n)
 assert(scene)
 for (const backend of [4n, 3n]) {
     assert(api.engine_browser_attach(scene, backend, 1n))
+    assert.equal(api.engine_preview_method(scene), 0n)
     assert(api.engine_profile(scene, 2n, 16667n))
     assert(api.engine_render(scene))
+    assert.equal(api.engine_preview_method(scene), 0n, "a GPU plan is not a presented image")
+    assert(api.engine_presented(scene,500n,80n,0n,0n,0n))
+    assert.equal(api.engine_preview_method(scene), 1n)
+    assert.equal(api.engine_preview_samples(scene), 1n)
+    assert.equal(api.engine_refining(scene), 0n)
+    assert.equal(api.engine_rgba(scene), 0n, "the browser owns the GPU display pixels")
     const initial = api.engine_stat(scene, 10n)
     assert(initial > 1000000n)
     assert(api.engine_stat(scene, 3n) > 1000n)
     assert(api.engine_render(scene))
     assert.equal(api.engine_stat(scene, 10n), 0n)
+    assert(api.engine_presented(scene,50n,30n,0n,1n,0n))
+    assert.equal(api.engine_preview_method(scene), 1n, "an unchanged canvas retains its preview")
     assert(api.orrery_pose(scene, backend * 31n))
     assert(api.engine_render(scene))
     assert.equal(api.engine_stat(scene, 17n), 0n)
@@ -188,8 +312,11 @@ for (let i=0; i<20; ++i) {
     const s = api.engine_create(96n, 64n, 8n, 1n)
     const m = api.engine_box(s, 400n, 500n, 500n)
     assert.equal(api.engine_add(s, 0n, m, api.engine_material(s, 0xabcdefn)), 1n)
+    assert(api.engine_fps_create(s) && api.engine_collision_solids(s))
     assert(api.engine_render(s))
     api.engine_close(s)
 }
 assert.equal(api.memory.buffer.byteLength, stable)
 console.log("Wasm retained renderer, automatic software fallback and device changes passed")
+
+checkWebTrees(api)

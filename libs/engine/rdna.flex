@@ -6,17 +6,27 @@ import "software.flex";
 global en_hsa_users=0;
 global en_hsa_owned=0;
 
-fn en_rdna_open(e,dir) {
-    if !dir || !load8(dir) {return 0;}
+// A preview and several cancellable stills can share the same HSA
+// runtime. Leave a runtime opened by the application in its ownership.
+fn en_hsa_acquire() {
     let fresh=!hsa_is_open;
     if !hsa_open() {return 0;}
+    if fresh {en_hsa_owned=1;}
+    en_hsa_users=en_hsa_users+1;return 1;
+}
+fn en_hsa_release() {
+    en_hsa_users=en_hsa_users-1;
+    if !en_hsa_users && en_hsa_owned {hsa_close();en_hsa_owned=0;}
+    return 0;
+}
+fn en_rdna_open(e,dir) {
+    if !dir || !load8(dir) {return 0;}
+    if !en_hsa_acquire() {return 0;}
     let d=rdna_create(dir,RDNA_PREVIEW);let world=0;
     if d {world=scene_new(load64(e),load64(e),5);}
     if !d || !world {
-        if d {rdna_destroy(d);}if fresh {hsa_close();}return 0;
+        if d {rdna_destroy(d);}return en_hsa_release();
     }
-    if fresh {en_hsa_owned=1;}
-    en_hsa_users=en_hsa_users+1;
     store64(e+40,d);store64(e+10400,world);store64(e+24,ENGINE_RDNA);return 1;
 }
 fn en_rdna_drop(a) {
@@ -39,8 +49,7 @@ fn en_rdna_close(e) {
         table=table+1;
     }
     scene_drop(load64(e+10400));rdna_destroy(load64(e+40));store64(e+40,0);store64(e+10400,0);
-    en_hsa_users=en_hsa_users-1;
-    if !en_hsa_users && en_hsa_owned {hsa_close();en_hsa_owned=0;}
+    en_hsa_release();
     return 1;
 }
 fn en_hsa_data(p,bytes) {

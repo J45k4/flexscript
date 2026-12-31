@@ -4,7 +4,7 @@ export function webGLDevice(canvas, source, capacity) {
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: false })
     if (!gl) throw Error("WebGL 2 unavailable")
     const hdr = !!gl.getExtension("EXT_color_buffer_float")
-    let fence, submitted
+    let fence, submitted, volume, volumeWidth
     const assets = new Map(), programs = new Map(), targets = new Map()
     const max = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE))
     const array = gl.ARRAY_BUFFER, uniform = gl.UNIFORM_BUFFER, tex = gl.TEXTURE_2D
@@ -28,7 +28,10 @@ export function webGLDevice(canvas, source, capacity) {
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p))
         gl.useProgram(p)
         gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "sw_block0"), 0)
-        if (id === 9) gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "sw_block15"), 1)
+        if (id === 9) {
+            gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "sw_block15"), 1)
+            gl.uniform1i(gl.getUniformLocation(p, "sw_r4016"), 14)
+        }
         for (const unit of [1, 3, 5, 7, 9, 11, 13]) gl.uniform1i(gl.getUniformLocation(p, "sw_r" + (4000 + unit)), unit)
         programs.set(id, p)
         return p
@@ -85,7 +88,7 @@ export function webGLDevice(canvas, source, capacity) {
         assets.delete(id)
     }
     const instance = buffer(array, capacity * 80, gl.DYNAMIC_DRAW)
-    const blocks = Array.from({length: 9}, () => buffer(uniform, 256, gl.DYNAMIC_DRAW))
+    const blocks = Array.from({length: 9}, (_, i) => buffer(uniform, i === 8 ? 288 : 256, gl.DYNAMIC_DRAW))
     gl.bindBufferBase(uniform, 1, blocks[8])
     const white = texture(1, 1, new Uint8Array([255, 255, 255, 255]))
     const sample = name => targets.get(name)?.texture ?? white
@@ -107,7 +110,32 @@ export function webGLDevice(canvas, source, capacity) {
             }
         },
         instances(offset, data) { gl.bindBuffer(array, instance); gl.bufferSubData(array, offset, data) },
-        uniform(pass, data) { gl.bindBuffer(uniform, blocks[pass]); gl.bufferSubData(uniform, 0, data) },
+        uniform(pass, data) {
+            gl.bindBuffer(uniform, blocks[Math.min(pass, 8)])
+            gl.bufferSubData(uniform, pass === 9 ? 256 : 0, data)
+        },
+        volume(side, levels) {
+            if (volumeWidth === side) return
+            if (volume) gl.deleteTexture(volume)
+            volume = gl.createTexture()
+            volumeWidth = side
+            const t = gl.TEXTURE_3D
+            gl.activeTexture(gl.TEXTURE0 + 14)
+            gl.bindTexture(t, volume)
+            gl.texStorage3D(t, levels, gl.R8, side, side, side)
+            gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+            gl.texParameteri(t, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+            for (const key of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R])
+                gl.texParameteri(t, key, gl.CLAMP_TO_EDGE)
+        },
+        volumeBox(level, side, x, y, z, w, h, d, data) {
+            gl.activeTexture(gl.TEXTURE0 + 14)
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, side)
+            gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, side)
+            gl.texSubImage3D(gl.TEXTURE_3D, level, x, y, z, w, h, d, gl.RED, gl.UNSIGNED_BYTE, data)
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+            gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, 0)
+        },
         begin(w, h, shadow, post, glass, mirror, floating, env, samples) {
             if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
             ensure("main", post * w, h, floating, true)
@@ -209,6 +237,7 @@ export function webGLDevice(canvas, source, capacity) {
             for (const b of blocks) gl.deleteBuffer(b)
             gl.deleteBuffer(instance)
             gl.deleteTexture(white)
+            if (volume) gl.deleteTexture(volume)
             gl.getExtension("WEBGL_lose_context")?.loseContext()
         }
     }
