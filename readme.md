@@ -3,10 +3,11 @@
 Use [project commands](docs/projects.md) to build native and WebAssembly
 targets, compile GPU kernels and run tests from a `flexscript.json` file.
 
-See [what changed in 0.3.0](docs/releases/0.3.0.md) and
-[install the signed compiler and libraries](docs/upgrade.md#installing-030).
-From 0.1.0 or 0.2.0, `flexscript upgrade` updates the compiler alone. Use the signed
-bundle for the matching libraries or to upgrade from 0.0.8 or earlier.
+See [what changed in 0.4.0](docs/releases/0.4.0.md) and
+[install the signed compiler and libraries](docs/upgrade.md#installing-040).
+On 0.1.0 and later, `flexscript upgrade` updates the compiler alone. Use the
+signed bundle for the new engine and matching libraries or to upgrade
+from 0.0.8 or earlier.
 
 The [native Linux x86-64 compiler](docs/native-elf.md) emits position-independent
 executables with separate code and data pages, a non-executable stack,
@@ -36,9 +37,11 @@ Independent security review is still needed.
 For 3D applications, start with [`import "engine";`](docs/render.md#building-a-3d-application).
 The [Meridian orrery](libs/engine/README.md#run-meridian) uses one retained
 scene for native and browser rendering, with instancing, physically based
-materials, environment lighting, shadows and a software fallback.
-[Sunroom](examples/render/kitchen/README.md) uses the same engine for a
-kitchen with adjustable daylight, folded curtains and four cameras.
+materials, environment lighting and a software fallback. `ENGINE_AUTO`
+selects [interactive ray tracing](libs/engine/README.md#interactive-ray-tracing)
+on compatible Vulkan and WebGPU devices. In [Sunroom](examples/render/kitchen/README.md),
+adjust the daylight and curtains or choose **Walk** to explore the kitchen
+with the [first-person camera](docs/game.md#attach-a-first-person-camera).
 
 The [native RDNA4 renderer](libs/render/path/README.md) runs ordinary
 Flexscript scenes in a game or as a path-traced film. Start with
