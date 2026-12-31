@@ -45,6 +45,29 @@ fn kernel(index,input,output,count) {
     let j=gpu_launch_word(3);
     if o && load64(p+104) {id=load64(o+16);}
     pt_coverage(q,stride,id,j);
+    if gpu_launch_word(7)&128 {
+        // Stills have neither a motion pass nor an exported material
+        // matte. Use those planes to integrate the camera footprint of
+        // the albedo. A single jittered guide would reintroduce aliasing.
+        let albedo=0;
+        if id {albedo=load64(p+128)&0xffffffffffff;}
+        let rg=(albedo&65535)|(((albedo>>16)&65535)<<32);let b=albedo>>32;
+        if j {rg=rg+load64(q+4*stride);b=b+load64(q+5*stride);}
+        store64(q+4*stride,rg);store64(q+5*stride,b);
+        if gpu_launch_word(7)&4 {
+            let n=j+1;let half=n/2;
+            let mean=film_pack(((rg&4294967295)+half)/n,((rg>>32)+half)/n,(b+half)/n);
+            store64(q+2*stride,mean);
+            store64(q+5*stride,((load64(q+8*stride)>>32)*4096)/n);
+        }
+        if j {return 0;}
+        let distance=0;let axis=0;
+        if id {
+            distance=load64(p+72)&4294967295;
+            axis=((load64(p+80)>>2)&65535)|(((load64(p+88)>>2)&65535)<<16)|(((load64(p+96)>>2)&65535)<<32);
+        }
+        store64(q,distance);store64(q+stride,axis);store64(q+3*stride,id);return 0;
+    }
     if j {return 0;}
     let mat=0;
     if o && load64(p+104) {

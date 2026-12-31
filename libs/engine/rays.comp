@@ -1,0 +1,738 @@
+#version 460
+// Retained native preview. PASS=0 traces, 1..4 filter doubling scales
+// and 5 resolves the display. Colours stay linear through history.
+// PASS=6..10 expose a separate, full-mesh film in bounded sensor tiles.
+#extension GL_EXT_ray_query : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform accelerationStructureEXT scene;
+layout(set=0,binding=1,std430) readonly buffer Scene {
+    vec4 eye, right, up, forward; // focal, near, far, exposure in w
+    vec4 lastEye, lastRight, lastUp, lastForward;
+    vec4 sun, power;              // angular radius and ambient in w
+    vec4 environment, clear, fog;  // yaw/blur/sky, clear colour, air and bounce
+    uvec4 frame;                  // width, height, sequence, stationary sample
+    uvec4 options;                // atlas offset, history mode, lights, packed ray grid
+    vec4 lens;                    // sample jitter, film aperture and focus
+    vec4 lamps[8], panels[8];
+    uint words[];                 // object records, vertices, RGBA textures
+};
+// Two ping-pong history planes, immutable guides and one filter plane.
+// A history plane holds this frame's raw lighting until the last pass.
+// No invocation ever reads a neighbour being written by the same pass.
+layout(set=0,binding=2,std430) buffer Work { uvec4 cells[]; };
+layout(set=0,binding=3,std430) writeonly buffer Image { uint rgba[]; };
+const float TAU=6.28318530718;
+vec3 unit(vec3 v) { return v*inversesqrt(max(dot(v,v),1e-24)); }
+vec3 direction(vec2 pixel) {
+    vec2 d=(pixel-.5*vec2(frame.xy))*vec2(2.,-2.)/(float(frame.y)*eye.w);
+    return forward.xyz+right.xyz*d.x+up.xyz*d.y;
+}
+vec2 octFold(vec2 v) { return (1.-abs(v.yx))*mix(vec2(-1.),vec2(1.),greaterThanEqual(v,vec2(0))); }
+uint guideNormal(vec3 n) {
+    vec2 p=n.xy/max(1e-8,dot(abs(n),vec3(1)));
+    return packSnorm4x8(vec4(n.z<0.?octFold(p):p,0,0));
+}
+vec3 unpackNormal(uint packed) {
+    vec2 p=unpackSnorm4x8(packed).xy;
+    vec3 n=vec3(p,1.-dot(abs(p),vec2(1)));
+    if(n.z<0.) n.xy=octFold(p);
+    return unit(n);
+}
+vec3 factor(uint packed) {
+    vec3 a=unpackUnorm4x8(packed).rgb;
+    return a*a;
+}
+uvec4 encodeLight(vec3 key,float visible,vec3 fill) {
+    return uvec4(packHalf2x16(key.rg),packHalf2x16(vec2(key.b,visible)),
+                 packHalf2x16(fill.rg),packHalf2x16(vec2(fill.b,0.)));
+}
+vec4 readFill(uvec4 v) { return vec4(unpackHalf2x16(v.z),unpackHalf2x16(v.w).x,unpackHalf2x16(v.y).y); }
+vec3 readKey(uvec4 v) { return vec3(unpackHalf2x16(v.x),unpackHalf2x16(v.y).x); }
+
+uvec2 gridSize() { return uvec2(options.w&65535u,options.w>>16); }
+#if PASS == 0 || PASS == 4 || PASS == 6
+// Independent per-pixel rotations of a low-discrepancy sequence. The
+// lighting dimensions are decorrelated from the subpixel camera sample.
+uint hash(uint x) {
+    x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; return x^(x>>16);
+}
+vec2 sample2(uint pixel,uint stream) {
+    uint n=frame.z+1u;
+#if PASS == 6
+    // Independent rotations and lattice generators for the lens, light
+    // disk and scattering. Reusing the same radial sequence in all three
+    // dimensions would correlate the pupil with the sampled light point.
+    vec2 shift=vec2(hash(pixel+stream*7919u),hash(pixel+stream*12721u))*(1./4294967296.);
+    vec2 step=vec2(.754877666,.569840296);
+    if(stream==19u) step=vec2(.414213562,.732050808);
+    else if(stream==3u) step=vec2(.236067978,.645751311);
+    else if(stream==4u) step=vec2(.316624790,.605551275);
+    else if(stream>=5u) step=fract(vec2(.330127019,.618033989)*float(stream)+vec2(.14159265,.71828183));
+    return fract(shift+float(n)*step);
+#else
+    return vec2(hash(pixel+stream*7919u)+bitfieldReverse(n),
+                hash(pixel+stream*12721u)+n*0x9e3779b9u)*(1./4294967296.);
+#endif
+}
+vec3 tangent(vec3 n) {
+    return unit(cross(abs(n.y)>.96?vec3(1,0,0):vec3(0,1,0),n));
+}
+vec2 disk(vec2 u) { return sqrt(u.x)*vec2(cos(TAU*u.y),sin(TAU*u.y)); }
+vec3 cone(vec3 n,float radius,vec2 u) {
+    vec3 t=tangent(n); vec2 xy=radius*disk(u);
+    return unit(n+t*xy.x+cross(n,t)*xy.y);
+}
+float scalar(uint p) { return uintBitsToFloat(words[p]); }
+vec2 uvAt(uint p) { return vec2(scalar(p+6),scalar(p+7)); }
+vec3 triple(uint p) { return vec3(scalar(p),scalar(p+1),scalar(p+2)); }
+vec3 interpolate(uint p,vec3 w) { return triple(p)*w.x+triple(p+8)*w.y+triple(p+16)*w.z; }
+vec3 weights(vec2 b) { return vec3(1.-b.x-b.y,b); }
+vec2 uvAt(uint p,vec3 w) { return uvAt(p)*w.x+uvAt(p+8)*w.y+uvAt(p+16)*w.z; }
+float wrap(float t,uint mode) {
+    if(mode==1u) return fract(t);
+    if(mode==2u) return 1.-abs(2.*fract(t*.5)-1.);
+    return clamp(t,0.,1.);
+}
+// The atlas is a linear array of arbitrary-sized tightly packed maps.
+// Handle all four taps across repeat seams, including a one-texel map.
+vec4 texel(uint t,vec2 uv,uint mode) {
+    ivec2 size=ivec2(words[t],words[t+1]); t+=2;
+    vec2 st=vec2(wrap(uv.x,mode&3u),wrap(uv.y,mode>>2))*vec2(size)-.5;
+    ivec2 a=clamp(ivec2(floor(st)),ivec2(-1),size-1), b=a+1;
+    bvec2 repeatUV=equal(uvec2(mode&3u,mode>>2),uvec2(1u));
+    a=mix(a,mix(ivec2(0),size-1,repeatUV),lessThan(a,ivec2(0)));
+    b=mix(b,mix(size-1,ivec2(0),repeatUV),greaterThanEqual(b,size));
+    uint top=t+uint(a.y*size.x), bottom=t+uint(b.y*size.x);
+    vec2 f=fract(st);
+    return mix(mix(unpackUnorm4x8(words[top+a.x]),unpackUnorm4x8(words[top+b.x]),f.x),
+               mix(unpackUnorm4x8(words[bottom+a.x]),unpackUnorm4x8(words[bottom+b.x]),f.x),f.y);
+}
+vec3 sky(vec3 d,float level,bool diffuse) {
+    if(options.x==0u) return vec3(1.);
+    vec2 uv=vec2(fract(.5+atan(d.z,d.x+1e-8)/TAU+environment.x),
+                 acos(clamp(d.y,-1.,1.))*2./TAU);
+    float w=max(64.,512.*exp2(-level));
+    vec2 base=vec2(max(0.,level-3.)*64.,512.-w);
+    if(diffuse) { w=64.; base=vec2(256.); }
+    vec3 c=texel(options.x,(base+.5+uv*vec2(w-1.,w*.5-1.))/512.,0u).rgb;
+    return c*c*32.;
+}
+bool covered(uint id,uint tri,vec2 b) {
+    uint a=id*16u;
+    uint p=words[a]+tri*24u;
+    return texel(words[a+4],uvAt(p,weights(b)),words[a+2]).a*255.+.001>=float(words[a+3]);
+}
+struct Hit {
+    vec3 p, ng, n, base, grain;
+    float t, rough, metal, coat, emission, thin, ao, aspect, mirror;
+    uint id;
+};
+// The TLAS mask separates camera visibility, indirect geometry and
+// shadow casters. Only cutouts generate non-opaque candidates.
+bool surface(vec3 o,vec3 d,float nearT,float farT,uint mask,out Hit h) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,scene,gl_RayFlagsNoneEXT,mask,o,nearT,d,farT);
+    while(rayQueryProceedEXT(q)) {
+        if(covered(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
+                   rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
+                   rayQueryGetIntersectionBarycentricsEXT(q,false))) rayQueryConfirmIntersectionEXT(q);
+    }
+    if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionTriangleEXT) return false;
+    h.id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,true);
+    uint a=h.id*16u;
+    uint p=words[a]+rayQueryGetIntersectionPrimitiveIndexEXT(q,true)*24u;
+    vec3 w=weights(rayQueryGetIntersectionBarycentricsEXT(q,true));
+    mat3 transform=mat3(rayQueryGetIntersectionObjectToWorldEXT(q,true));
+    h.t=rayQueryGetIntersectionTEXT(q,true);
+    h.p=o+h.t*d;
+    vec3 x=transform*(triple(p+8)-triple(p)), y=transform*(triple(p+16)-triple(p));
+    h.ng=unit(cross(x,y));
+    if(dot(h.ng,d)>0.) h.ng=-h.ng;
+    vec3 n=unit(transform*interpolate(p+3,w));
+    if(dot(n,n)<.5) n=h.ng;
+    if(dot(n,d)>0.) n=-n;
+    vec2 uv=uvAt(p,w); uint mode=words[a+2];
+    vec3 tint=unpackUnorm4x8(words[a+1]).bgr;
+    if(words[a+4]!=0u) tint*=texel(words[a+4],uv,mode).rgb;
+    h.base=pow(tint,vec3(2.2));
+    vec3 orm=vec3(1.);
+    if(words[a+6]!=0u) orm=texel(words[a+6],uv,mode).rgb;
+    h.ao=orm.r; h.rough=clamp(scalar(a+9)*orm.g,.09,1.);
+    h.metal=scalar(a+10)*orm.b; h.coat=scalar(a+11);
+    h.emission=max(0.,scalar(a+8)); h.thin=max(0.,-scalar(a+8));
+    h.mirror=abs(h.p.y-scalar(a+12))<.0015 && n.y>.999 ? scalar(a+13) : 0.;
+    h.aspect=1.; h.grain=tangent(n);
+    if(words[a+5]!=0u || words[a+7]!=0u) {
+        vec2 tx=uvAt(p+8)-uvAt(p), ty=uvAt(p+16)-uvAt(p);
+        float det=tx.x*ty.y-ty.x*tx.y;
+        if(abs(det)>1e-12) {
+            vec3 t=(x*ty.y-y*tx.y)*sign(det);
+            vec3 b=(y*tx.x-x*ty.x)*sign(det);
+            t=unit(t-n*dot(n,t));
+            vec3 side=cross(n,t); if(dot(side,b)<0.) side=-side;
+            if(words[a+5]!=0u) {
+                vec3 map=texel(words[a+5],uv,mode).xyz*2.-1.;
+                n=unit(t*map.x+side*map.y+n*max(.001,map.z));
+            }
+            if(words[a+7]!=0u) {
+                float brush=float(words[a+7]);
+                if(brush>1000.) { t=side; brush-=1000.; }
+                h.grain=unit(t-n*dot(n,t)); h.aspect=sqrt(1.-.0009*brush);
+            }
+        }
+    }
+    h.n=n;
+    return true;
+}
+bool clearRay(vec3 p,vec3 d,float distance) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,scene,gl_RayFlagsTerminateOnFirstHitEXT,4u,p,.00008,d,distance);
+    while(rayQueryProceedEXT(q)) {
+        if(covered(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
+                   rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
+                   rayQueryGetIntersectionBarycentricsEXT(q,false))) rayQueryConfirmIntersectionEXT(q);
+    }
+    return rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT;
+}
+vec3 origin(Hit h,vec3 l) {
+    float bias=max(.00016,max(max(abs(h.p.x),abs(h.p.y)),abs(h.p.z))*1e-6);
+    return h.p+(dot(h.ng,l)<0.?-bias:bias)*h.ng;
+}
+vec3 fresnel(vec3 f,float c) { return f+(1.-f)*pow(1.-clamp(c,0.,1.),5.); }
+vec3 brdf(Hit h,vec3 v,vec3 l,float radius) {
+    float nl=dot(h.n,l);
+    if(nl<=0.) return -nl*h.thin*h.base;
+    float nv=max(.001,dot(h.n,v));
+    vec3 m=unit(l+v); float nh=clamp(dot(h.n,m),0.,1.);
+    float a=clamp(h.rough*h.rough+.44*radius,.01,1.);
+    float a2=a*a;
+    float d=nh*nh*(a2-1.)+1.;
+    if(h.aspect<1.) {
+        vec2 t=vec2(dot(m,h.grain)*h.aspect,dot(m,cross(h.n,h.grain))/h.aspect);
+        d=dot(t,t)+nh*nh*a2;
+    }
+    float g=nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2);
+    vec3 f=fresnel(mix(vec3(.04),h.base,h.metal),dot(m,v));
+    vec3 value=h.base*(1.-h.metal)*(1.-f)+f*min(96.,.5*a2/max(1e-8,d*d*g));
+    if(h.coat>0.) {
+        float c=.018+.44*radius, q=1.+nh*nh*(c*c-1.);
+        float coat=h.coat*fresnel(vec3(.04),dot(m,v)).x;
+        value=value*(1.-coat)+coat*min(64.,.5*c*c/max(1e-8,q*q*g));
+    }
+    return value*nl*(1.-h.thin);
+}
+vec3 directSun(Hit h,vec3 v,vec3 l,out float visible) {
+    vec3 key=power.rgb*brdf(h,v,l,sun.w);
+    visible=0.;
+    if(any(greaterThan(key,vec3(0.)))) visible=clearRay(origin(h,l),l,1e6)?1.:0.;
+    return key;
+}
+vec3 localLights(Hit h,vec3 v,uint pixel) {
+    vec3 sum=vec3(0.);
+#if PASS != 6
+    // In preview test one local emitter per vertex, sampled in proportion
+    // to its unoccluded contribution. Film tests every emitter.
+    vec3 selected=vec3(0.); vec4 path=vec4(0.); float total=0.;
+#endif
+    for(uint i=0u;i<4;i++) {
+        if((options.z&(1u<<i))==0u) continue;
+        vec4 pos=lamps[i*2], energy=lamps[i*2+1];
+        vec4 u=panels[i*2], b=panels[i*2+1];
+        vec3 delta=pos.xyz-h.p;
+        vec2 r=sample2(pixel,7u+i);
+        bool panel=energy.w<0.;
+        if(panel) delta+=u.xyz*(u.w*(2.*r.x-1.))+b.xyz*(b.w*(2.*r.y-1.));
+        float distance=length(delta);
+        if(distance>=pos.w || distance<.0005) continue;
+        vec3 l=delta/distance;
+        float facing=panel?max(0.,dot(cross(u.xyz,b.xyz),l)):1.;
+        float radius=min(.95,abs(energy.w)/distance);
+        if(!panel && radius>0.) l=cone(l,radius,r);
+        if(facing<=0. || (dot(h.n,l)<=0. && h.thin==0.)) continue;
+        float d=distance/pos.w; d*=d;
+        float weight=facing*(1.-d)*(1.-d)/(.06+d);
+        float end=max(.0001,distance-max(0.,energy.w)-.0003);
+        vec3 value=energy.rgb*weight*brdf(h,v,l,radius);
+#if PASS == 6
+        if(clearRay(origin(h,l),l,end)) sum+=value;
+#else
+        float importance=dot(value,vec3(.2126,.7152,.0722));
+        total+=importance;
+        float draw=float(hash(pixel+hash(frame.z*4u+i)))*(1./4294967296.);
+        if(importance>0. && draw*total<=importance) {
+            selected=value/importance;
+            path=vec4(l,end);
+        }
+#endif
+    }
+#if PASS != 6
+    if(path.w>0. && clearRay(origin(h,path.xyz),path.xyz,path.w)) sum=selected*total;
+#endif
+    return sum;
+}
+// Importance sample a diffuse or glossy continuation. The same geometry
+// supplies offscreen reflections, contact shadows and indirect sunlight.
+vec3 scatter(Hit h,vec3 v,uint pixel,out vec3 d) {
+    float nv=max(0.,dot(h.n,v));
+    vec3 f=fresnel(mix(vec3(.04),h.base,h.metal),nv);
+    f=mix(f,vec3(1.),h.mirror);
+    f+=h.coat*(1.-f)*fresnel(vec3(.04),nv);
+    vec3 diffuse=h.base*(1.-h.metal)*(1.-f);
+    vec2 u=sample2(pixel,3u);
+    float spec=clamp(max(max(f.r,f.g),f.b),.12,.92);
+    if(h.metal>.99 || h.mirror>.99) spec=1.;
+    vec3 weight;
+    if(sample2(pixel,4u).x<spec) {
+        float a=mix(h.rough*h.rough,.002,h.mirror);
+        vec2 slope=disk(u)*a*inversesqrt(max(.001,1.-u.x));
+        vec3 halfVector=unit(h.n+h.grain*(slope.x/h.aspect)+cross(h.n,h.grain)*(slope.y*h.aspect));
+        d=reflect(-v,halfVector);
+        if(dot(h.ng,d)<=0.) return vec3(0.);
+        weight=f/spec;
+    } else {
+        vec2 xy=disk(u);
+        vec3 t=tangent(h.n);
+        d=h.n*sqrt(max(0.,1.-u.x))+xy.x*t+xy.y*cross(h.n,t);
+        weight=diffuse/(1.-spec);
+        if(sample2(pixel,5u).y<h.thin) d=-d;
+    }
+    return weight*h.ao;
+}
+// Light returned at a secondary hit includes finite emitters. This matters
+// indoors, where a source often illuminates a wall outside the camera.
+// Terminate in the same environment approximation in motion and at rest.
+// Shortening the path on a drag changes the colour of indirect light.
+vec3 bounce(Hit h,vec3 v,uint pixel) {
+    const uint limit=4u;
+    vec3 radiance=vec3(0.), weight=vec3(1.);
+    uint seed=pixel;
+    for(uint k=1u;k<=limit;k++) {
+        vec3 d;
+        weight*=scatter(h,v,seed,d);
+        if(max(max(weight.x,weight.y),weight.z)<.00025) break;
+        vec3 o=origin(h,d);
+        if(!surface(o,d,.00008,1e6,2u,h)) {
+            radiance+=weight*sky(d,0.,false)*power.w;
+            break;
+        }
+        v=-d;
+        seed=hash(pixel+hash(k+frame.z*13u));
+        float vis;
+        vec3 l=cone(sun.xyz,sun.w,sample2(seed,1u));
+        vec3 key=directSun(h,v,l,vis);
+        float layer=max(0.,1.-h.emission);
+        if(k==1u && fog.z>0.) {
+            float nearField=max(0.,1.-h.t/fog.z);
+            weight*=max(.05,1.-nearField*nearField*max(0.,environment.w-1.));
+            weight*=1.+nearField*fog.w;
+        }
+        radiance+=weight*(h.base*h.emission+layer*(1.-h.mirror)*(key*vis+localLights(h,v,seed)));
+        weight*=layer;
+        if(k==limit) radiance+=weight*sky(h.n,0.,true)*power.w*h.base*h.ao*(1.-h.metal);
+    }
+    return min(radiance,vec3(8.));
+}
+vec3 air(vec3 d,float t,vec3 l,uint pixel) {
+    float u=sample2(pixel,12u).x;
+    if(!clearRay(eye.xyz+d*(u*t),l,1e6)) return vec3(0.);
+    float g=fog.y;
+    float v=max(.001,1.+g*g-2.*g*dot(d,l));
+    float phase=(1.-g*g)/max(.001,4.*v*sqrt(v));
+    return power.rgb*(phase*fog.x*t*exp(-u*fog.x*t));
+}
+void trace(uvec2 xy,uint i,uint n,uint dst) {
+    vec2 pitch=vec2(frame.xy)/vec2(gridSize());
+    vec3 view=direction((vec2(xy)+.5+lens.xy)*pitch);
+    float len=length(view);
+    vec3 d=view/len;
+    Hit h;
+    uvec4 guide;
+    vec3 key=vec3(0.), fill=vec3(0.);
+    float vis=1.;
+    if(surface(eye.xyz,d,right.w*len,up.w*len,1u,h)) {
+        vec3 l=cone(sun.xyz,sun.w,sample2(i,1u));
+        key=directSun(h,-d,l,vis);
+        fill=(1.-h.mirror)*localLights(h,-d,i);
+        fill+=bounce(h,-d,i);
+        float layer=max(0.,1.-h.emission)*(1.-h.mirror);
+        fill=fill*max(0.,1.-h.emission)+h.base*h.emission;
+        key*=layer;
+        if(fog.x>0.) {
+            float trans=exp(-h.t*fog.x);
+            fill=fill*trans+air(d,h.t,l,i); key*=trans;
+        }
+        // Filter illumination separately from the receiver's texture.
+        float spread=mix(h.rough,0.,h.mirror);
+        uint material=packUnorm4x8(vec4(sqrt(max(h.base,vec3(.025))),spread));
+        guide=uvec4(floatBitsToUint(h.t/len),guideNormal(h.n)|(h.id<<16),material,guideNormal(h.ng));
+        fill/=factor(material);
+    } else {
+        guide=uvec4(0u,0u,0xffffffffu,0u);
+        key=environment.z>0.?sky(d,round(environment.y),false)*environment.z:clear.rgb;
+    }
+    cells[2*n+i]=guide;
+    cells[dst+i]=encodeLight(min(key,vec3(64.)),vis,min(fill,vec3(512.)));
+}
+#if PASS == 6
+// The sensor and random sequence are global even when a photo is tiled.
+// Integrate radiance and its luminance second moment in binary32 before
+// doing any filtering. No screen-space preview history enters this sum.
+void expose(uvec2 xy,uint i,uint n) {
+    uint pixel=xy.y*frame.x+xy.x;
+    vec3 o=eye.xyz;
+    vec3 view=direction(vec2(xy)+.5+lens.xy);
+    if(lens.z>0. && frame.z!=0u) {
+        vec2 pupil=lens.z*disk(sample2(pixel,19u));
+        vec3 shift=right.xyz*pupil.x+up.xyz*pupil.y;
+        o+=shift; view-=shift/lens.w;
+    }
+    float len=length(view);
+    vec3 d=view/len;
+    vec3 radiance=vec3(0.), throughput=vec3(1.);
+    uvec4 guide=uvec4(0u,0u,0xffffffffu,0u);
+    for(uint k=0u;k<options.y;k++) {
+        Hit h;
+        if(!surface(o,d,k==0u?right.w*len:.00008,k==0u?up.w*len:1e6,k==0u?1u:2u,h)) {
+            vec3 env=sky(d,0.,false)*power.w;
+            if(k==0u) env=environment.z>0.?sky(d,round(environment.y),false)*environment.z:clear.rgb;
+            radiance+=throughput*env;
+            break;
+        }
+        if(k==0u) {
+            uint material=packUnorm4x8(vec4(sqrt(max(h.base,vec3(.025))),h.rough));
+            guide=uvec4(floatBitsToUint(h.t/len),guideNormal(h.n)|(h.id<<16),material,guideNormal(h.ng));
+        }
+        // Scramble later path vertices independently of the primary lens
+        // stratum. Each surface samples the sun and every active emitter.
+        uint seed=k==0u?pixel:hash(pixel+hash(k+frame.z*13u));
+        vec3 l=cone(sun.xyz,sun.w,sample2(seed,1u));float vis;
+        vec3 key=directSun(h,-d,l,vis);
+        float layer=max(0.,1.-h.emission);
+        vec3 incoming=h.base*h.emission+layer*(1.-h.mirror)*(key*vis+localLights(h,-d,seed));
+        if(k==0u && fog.x>0.) {
+            radiance+=air(d,h.t,l,seed);
+            throughput*=exp(-h.t*fog.x);
+        }
+        radiance+=throughput*incoming;
+        if(k+1u==options.y) {
+            radiance+=throughput*layer*sky(h.n,0.,true)*power.w*h.base*h.ao*(1.-h.metal);
+            break;
+        }
+        vec3 next;
+        throughput*=layer*scatter(h,-d,seed,next);
+        if(max(max(throughput.x,throughput.y),throughput.z)<.00025) break;
+        o=origin(h,next);d=next;
+    }
+    radiance=min(radiance,vec3(64.));
+    float y=dot(radiance,vec3(.2126,.7152,.0722));
+    vec4 sum=vec4(radiance,y*y);
+    vec3 albedo=factor(guide.z);
+    if(frame.z==0u) cells[2*n+i]=guide;
+    else {
+        sum+=uintBitsToFloat(cells[i]);
+        albedo+=uintBitsToFloat(cells[n+i].xyz);
+    }
+    // Integrate the albedo over the same pixel and lens footprint as the
+    // radiance. A single pinhole texture tap would reintroduce aliasing
+    // into the filtered result, particularly on wood and out-of-focus edges.
+    if(frame.z+1u==frame.w) {
+        cells[2*n+i].z=packUnorm4x8(vec4(sqrt(albedo/float(frame.w)),1.));
+    }else cells[n+i]=uvec4(floatBitsToUint(albedo),0u);
+    cells[i]=floatBitsToUint(sum);
+}
+#endif
+#endif
+#if PASS == 5
+// Spatial antialiasing only affects presentation. Preserve the linear
+// samples for the next camera pose and uninterrupted stationary average.
+vec3 linearPixel(uint i) {
+    uvec2 c=cells[i].zw;
+    return vec3(unpackHalf2x16(c.x),unpackHalf2x16(c.y).x);
+}
+vec3 tone(vec3 light) {
+    vec3 a=max(vec3(0.),light*forward.w);
+    return pow(clamp(a*(2.51*a+.03)/(a*(2.43*a+.59)+.14),0.,1.),vec3(1./2.2));
+}
+float luma(vec3 x) { return dot(x,vec3(.2126,.7152,.0722)); }
+vec3 antialias(uvec2 xy,uint i) {
+    vec3 mid=linearPixel(i), center=tone(mid);
+    if(frame.w>=16u || any(equal(xy,uvec2(0))) || any(greaterThanEqual(xy+1u,frame.xy))) return center;
+    vec3 a=linearPixel(i-1), b=linearPixel(i+1), c=linearPixel(i-frame.x), d=linearPixel(i+frame.x);
+    vec4 l=vec4(luma(tone(a)),luma(tone(b)),luma(tone(c)),luma(tone(d)));
+    float m=luma(center);
+    float high=max(m,max(max(l.x,l.y),max(l.z,l.w)));
+    float low=min(m,min(min(l.x,l.y),min(l.z,l.w)));
+    float contrast=high-low;
+    if(contrast<max(.04,high*.1)) return center;
+    // Measure contrast in display space but mix coverage in linear light
+    // like the stationary average. Limit spill from very bright emitters.
+    float curvature=abs(m-dot(l,vec4(.25)))/contrast;
+    float coverage=smoothstep(.12,.75,curvature)*smoothstep(.035,.18,contrast);
+    float t=.9*coverage*(1.-smoothstep(1.,16.,float(frame.w)));
+    return tone(mix(mid,min((a+b+c+d)*.25,mid+1.6/forward.w),t));
+}
+#elif PASS >= 7
+float brightness(vec3 rgb) { return dot(rgb,vec3(.2126,.7152,.0722)); }
+vec4 filmPixel(uint i) {
+    vec4 color=uintBitsToFloat(cells[i]);
+#if PASS == 7
+    color/=float(frame.w);
+    float mean=brightness(color.rgb);
+    color.w=max(0.,color.w-mean*mean)/max(1.,float(frame.w-1));
+#endif
+    return color;
+}
+#if PASS < 10
+// Three variance-guided scales in linear radiance. Suppress noise in
+// smooth regions while retaining the albedo of the centre texel.
+void develop(ivec2 xy,uint i,uint n,ivec2 size) {
+    const int stride=1<<(PASS-7);
+    uint src=(PASS==8)?n:0u, dst=n-src;
+    uvec4 g=cells[2*n+i];vec4 center=filmPixel(src+i);
+    if(g.x==0u) { cells[dst+i]=floatBitsToUint(center);return; }
+    float depth=uintBitsToFloat(g.x);
+    vec3 nrm=unpackNormal(g.y), plane=unpackNormal(g.w);
+    vec3 albedo=factor(g.z);
+    vec3 fill=center.rgb/albedo;
+    float energy=brightness(center.rgb), mean=brightness(fill);
+    float dx=2.*float(stride)/(float(frame.y)*eye.w);
+    vec2 slope=dx*vec2(dot(plane,right.xyz),-dot(plane,up.xyz));
+    float incidence=dot(plane,direction(vec2(xy)+vec2(words[0],words[1])+.5));
+    vec3 sum=fill*4.;float total=4., variance=center.w*16.;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+        if(x==0 && y==0) continue;
+        ivec2 p=xy+stride*ivec2(x,y);
+        if(any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,size))) continue;
+        uint j=p.y*size.x+p.x;
+        uvec4 other=cells[2*n+j];
+        if((other.y>>16)!=(g.y>>16)) continue;
+        float z=uintBitsToFloat(other.x);
+        float gap=abs((z-depth)*incidence+z*dot(slope,vec2(x,y)));
+        float match=clamp(1.-gap/(depth*dx+.0001),0.,1.)*clamp((dot(nrm,unpackNormal(other.y))-.8)*5.,0.,1.);
+        vec4 tap=filmPixel(src+j);
+        vec3 value=tap.rgb/factor(other.z);
+        float sigma=2.8*sqrt(center.w+tap.w)+.002+.025*energy;
+        float delta=abs(brightness(value)-mean)*max(.025,brightness(albedo));
+        float w=match*match*((x*y==0)?2.:1.)*exp(-delta*delta/(sigma*sigma));
+        sum+=w*value;variance+=w*w*tap.w;total+=w;
+    }
+    cells[dst+i]=floatBitsToUint(vec4(albedo*(sum/total),variance/(total*total)));
+}
+#else
+// A small highlight halo models the film sensor before the display curve.
+void resolveFilm(ivec2 xy,uint i,uint n,ivec2 size) {
+    vec3 c=filmPixel(n+i).rgb;
+    vec3 bloom=vec3(0.);
+    for(int r=1;r<=8;r*=2) {
+        for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+            if(x==0 && y==0) continue;
+            ivec2 p=clamp(xy+ivec2(x,y)*r,ivec2(0),size-1);
+            vec3 neighbor=filmPixel(n+p.y*size.x+p.x).rgb;
+            bloom+=max(vec3(0.),min(neighbor,vec3(8.))-.9);
+        }
+    }
+    vec3 a=max(vec3(0.),(c+bloom*(.065/32.))*forward.w);
+    vec3 color=pow(clamp(a*(2.51*a+.03)/(a*(2.43*a+.59)+.14),0.,1.),vec3(1./2.2));
+    rgba[i]=packUnorm4x8(vec4(color,1.));
+}
+#endif
+#elif PASS >= 1 && PASS <= 4
+// An a trous wavelet filter on illumination. Compare distance to the
+// local tangent plane instead of camera depth so a grazing floor stays
+// connected. Shading normals still separate glossy lighting features.
+vec4 gatherLight(ivec2 xy,uint n,uint src,uvec4 guide,vec4 center,int stepSize) {
+    if(guide.x==0u) return center;
+    float depth=uintBitsToFloat(guide.x);
+    vec3 normal=unpackNormal(guide.y);
+    vec3 plane=unpackNormal(guide.w);
+    uvec2 grid=gridSize();
+    vec2 pitch=vec2(frame.xy)/vec2(grid);
+    float incidence=dot(plane,direction((vec2(xy)+.5+lens.xy)*pitch));
+    float step=2.*float(stepSize)/(float(frame.y)*eye.w);
+    float scale=step*pitch.y;
+    vec2 slope=step*pitch*vec2(dot(plane,right.xyz),-dot(plane,up.xyz));
+    float limit=depth*scale*.72+.00025;
+    vec4 sum=center*4.; float total=4.;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+        if(x==0 && y==0) continue;
+        ivec2 p=xy+stepSize*ivec2(x,y);
+        if(any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,ivec2(grid)))) continue;
+        uint j=p.y*grid.x+p.x;
+        uvec4 other=cells[2*n+j];
+        if((guide.y>>16)!=(other.y>>16)) continue;
+        float z=uintBitsToFloat(other.x);
+        float delta=abs((z-depth)*incidence+z*dot(slope,vec2(x,y)));
+        float match=clamp(1.-delta/limit,0.,1.)*clamp((dot(normal,unpackNormal(other.y))-.75)*4.,0.,1.);
+        float w=match*match*((x*y==0)?2.:1.);
+        sum+=readFill(cells[src+j])*w; total+=w;
+    }
+    float radius=unpackUnorm4x8(guide.z).w;
+    // Keep fine reflections sharp, then narrow the reconstruction filter
+    // as stationary samples supply enough information for contact detail.
+    float width=mix(.25,1.,smoothstep(.03,.46,radius));
+    float amount=stepSize<3?1.:width;
+    if(stepSize>4) amount*=1.-smoothstep(2.,24.,float(frame.w));
+    if(stepSize==4) amount*=1.-.7*smoothstep(12.,60.,float(frame.w));
+    return mix(center,sum/total,amount);
+}
+#if PASS == 4
+// Motion only reuses samples from the same surface reprojected into the
+// previous camera. A scene edit disables reuse even for offscreen lights.
+vec4 history(vec3 ray,uint i,uint prior,uvec4 g,vec3 rgb) {
+    if(options.y==0u) return vec4(rgb,1.);
+    if(options.y==1u) {
+        if(g.x==0u) return vec4(rgb,1.);
+        vec3 p=eye.xyz+ray*uintBitsToFloat(g.x)-lastEye.xyz;
+        float z=dot(p,lastForward.xyz);
+        if(z<=0.) return vec4(rgb,1.);
+        vec2 size=vec2(frame.xy);
+        vec2 screen=.5*size+vec2(dot(p,lastRight.xyz),-dot(p,lastUp.xyz))*(.5*size.y*lastEye.w/z);
+        screen-=.5;
+        if(any(lessThan(screen,vec2(-1))) || any(greaterThanEqual(screen,size))) return vec4(rgb,1.);
+        vec3 normal=unpackNormal(g.y);
+        float footprint=z*2./(size.y*lastEye.w);
+        float limit=.0006+2.*footprint/max(.08,abs(dot(normal,unit(p))));
+        vec2 uv=fract(screen);
+        vec4 sum=vec4(0.); float total=0.;
+        for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
+            ivec2 q=ivec2(floor(screen))+ivec2(x,y);
+            if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(size)))) continue;
+            uvec4 old=cells[prior+q.y*uint(size.x)+q.x];
+            if((old.y>>16)!=(g.y>>16) || abs(z-uintBitsToFloat(old.x))>limit
+                || dot(unpackNormal(old.y),normal)<.94) continue;
+            vec2 tap=1.-abs(uv-vec2(x,y));
+            float w=tap.x*tap.y;
+            sum+=vec4(unpackHalf2x16(old.z),unpackHalf2x16(old.w))*w; total+=w;
+        }
+        if(total<.05) return vec4(rgb,1.);
+        vec4 prev=sum/total;
+        // Reduce lag where the view-dependent contribution changes.
+        float confidence=clamp(total*1.5,0.,1.);
+        float count=1.+min(7.,prev.w)*confidence;
+        float rough=unpackUnorm4x8(g.z).w;
+        vec3 span=mix(.025+rgb*.65,.10+rgb,smoothstep(.2,.6,rough));
+        return vec4(mix(clamp(prev.rgb,rgb-span,rgb+span),rgb,1./count),count);
+    }
+    uvec4 prev=cells[prior+i];
+    vec2 ba=unpackHalf2x16(prev.w);
+    // Carry up to three valid reprojected samples into the first few
+    // stationary frames. A fresh view keeps the regular running average.
+    float count=max(float(frame.w),min(4.,ba.y+1.));
+    vec3 value=vec3(unpackHalf2x16(prev.z),ba.x);
+    return vec4(mix(value,rgb,1./count),count);
+}
+// With adaptive sampling, the first three filters run on the lighting
+// grid. Resolve geometry and materials at display resolution and reuse
+// the same full-sized history across changes in sampling density.
+void reconstruct(uvec2 xy,uint i,uint n,uint dst) {
+    uvec2 size=gridSize();
+    vec2 pitch=vec2(frame.xy)/vec2(size);
+    vec2 uv=(vec2(xy)+.5)/pitch-.5-lens.xy;
+    vec3 ray=direction(vec2(xy)+.5);
+    float len=length(ray); vec3 d=ray/len;
+    Hit h;
+    if(!surface(eye.xyz,d,right.w*len,up.w*len,1u,h)) {
+        vec3 c=environment.z>0.?sky(d,round(environment.y),false)*environment.z:clear.rgb;
+        cells[dst+i]=uvec4(0,0,packHalf2x16(c.rg),packHalf2x16(vec2(c.b,1)));
+        return;
+    }
+    float depth=h.t/len;
+    uint material=packUnorm4x8(vec4(0,0,0,mix(h.rough,0.,h.mirror)));
+    uvec4 g=uvec4(floatBitsToUint(depth),guideNormal(h.n)|(h.id<<16),material,0);
+    float pixel=2.*depth/(eye.w*float(size.y));
+    float incidence=dot(h.ng,ray);
+    vec2 slope=2.*pitch/(float(frame.y)*eye.w)*vec2(dot(h.ng,right.xyz),-dot(h.ng,up.xyz));
+    float total=0.; vec4 light=vec4(0);
+    ivec2 nearest=ivec2(floor(uv+.5));
+    // Estimate silhouette coverage from the four surrounding samples.
+    // The wider illumination kernel rejects other objects and planes.
+    vec3 rgb=vec3(0); float totalWeight=0.;
+    vec3 colour=vec3(0); float cavity=0.;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+        ivec2 q=nearest+ivec2(x,y);
+        if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(size)))) continue;
+        uint j=q.y*size.x+q.x;
+        uvec4 other=cells[2*n+j], raw=cells[3*n+j];
+        vec4 radiance=readFill(raw);
+        vec2 delta=vec2(q)-uv;
+        vec2 tent=max(vec2(0),1.-abs(delta));
+        float amount=tent.x*tent.y;
+        vec3 albedo=factor(other.z);
+        rgb+=amount*(readKey(raw)*radiance.w+radiance.rgb*albedo);
+        colour+=albedo*amount;
+        totalWeight+=amount;
+        // Estimate occlusion of subpixel recesses from the height above
+        // the tangent plane within four lighting pixels.
+        float dz=uintBitsToFloat(other.x);
+        float rise=(dz-depth)*incidence+dz*dot(slope,delta);
+        float dist2=dot(delta,delta)*pixel*pixel+(dz-depth)*(dz-depth);
+        float falloff=max(0.,1.-dist2/(16.*pixel*pixel));
+        cavity+=amount*falloff*clamp(rise*inversesqrt(dist2+.04*pixel*pixel),0.,1.);
+        if((other.y>>16)!=h.id) continue;
+        float gap=abs(rise);
+        float similarity=clamp(1.-gap/(pixel+.00025),0.,1.)*clamp((dot(h.n,unpackNormal(other.y))-.7)*3.333,0.,1.);
+        float weight=similarity*similarity*exp(-2.*dot(delta,delta));
+        light+=radiance*weight; total+=weight;
+    }
+    vec3 l=cone(sun.xyz,sun.w,sample2(i,1u));
+    float trans=exp(-h.t*fog.x);
+    float layer=trans*max(0.,1.-h.emission)*(1.-h.mirror);
+    vec3 direct=min(power.rgb*brdf(h,-d,l,sun.w)*layer,vec3(64.));
+    // Restore the receiver colour only where same-surface support is sparse.
+    float inv=1./max(.001,totalWeight);
+    vec3 ratio=clamp(max(h.base,vec3(.025))/max(colour*inv,vec3(.025)),vec3(.125),vec3(8.));
+    rgb*=inv*mix(vec3(1.),ratio,.7)*(1.-.7*cavity*inv);
+    if(total>.001) {
+        light/=total;
+        vec3 shading=direct*light.w+light.rgb*max(h.base,vec3(.025));
+        rgb=mix(rgb,shading,smoothstep(.04,.48,total));
+    }
+    rgb=max(rgb,h.base*h.emission*trans);
+    vec4 value=history(ray,i,n-dst,g,rgb);
+    cells[dst+i]=uvec4(g.xy,packHalf2x16(value.rg),packHalf2x16(value.ba));
+}
+#endif
+#endif
+void main() {
+    uvec2 xy=gl_GlobalInvocationID.xy;
+#if PASS >= 6
+    uvec2 size=uvec2(words[2],words[3]);
+    if(any(greaterThanEqual(xy,size))) return;
+    uint n=size.x*size.y, i=xy.y*size.x+xy.x;
+#if PASS == 6
+    expose(xy+uvec2(words[0],words[1]),i,n);
+#elif PASS < 10
+    develop(ivec2(xy),i,n,ivec2(size));
+#else
+    resolveFilm(ivec2(xy),i,n,ivec2(size));
+#endif
+#else
+    uvec2 size=PASS<4?gridSize():frame.xy;
+    if(any(greaterThanEqual(xy,size))) return;
+    uint n=frame.x*frame.y, i=xy.y*size.x+xy.x, dst=(frame.z&1u)*n;
+#if PASS == 0
+    trace(xy,i,n,dst);
+#elif PASS == 5
+    rgba[i]=packUnorm4x8(vec4(antialias(xy,dst+i),1.));
+#else
+#if PASS == 4
+    if(any(notEqual(gridSize(),frame.xy))) {
+        reconstruct(xy,i,n,dst);
+        return;
+    }
+#endif
+    uint src=(PASS%2==1)?dst:3*n;
+    uvec4 raw=cells[src+i], g=cells[2*n+i];
+    vec4 fill=gatherLight(ivec2(xy),n,src,g,readFill(raw),1<<(PASS-1));
+    float vis=unpackHalf2x16(raw.y).y;
+#if PASS < 4
+    if(PASS==1) vis=mix(vis,fill.w,.68);
+    cells[(PASS%2==1?3*n:dst)+i]=encodeLight(readKey(raw),vis,fill.rgb);
+#else
+    vec3 rgb=readKey(raw)*vis+fill.rgb*factor(g.z);
+    vec4 value=history(direction(vec2(xy)+.5),i,n-dst,g,rgb);
+    cells[dst+i]=uvec4(g.xy,packHalf2x16(value.rg),packHalf2x16(value.ba));
+#endif
+#endif
+#endif
+}

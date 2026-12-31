@@ -1,4 +1,5 @@
 import "scene.flex";
+import "fps.flex";
 
 // Per-frame counters. GPU bytes are owned vertex, texture, instance and
 // render-target storage, excluding driver metadata and the swap chain.
@@ -28,6 +29,11 @@ global ENGINE_SHADOW_UPDATES=22;
 global ENGINE_TEXTURE_BYTES=23;
 global ENGINE_BATCHES=24;
 global ENGINE_UPDATED_RANGES=25;
+global ENGINE_DISPATCHES=32;
+global ENGINE_AS_BUILDS=33;
+global ENGINE_PRESENT_BYTES=34;
+global ENGINE_RAY_WIDTH=35;
+global ENGINE_RAY_HEIGHT=36;
 
 fn en_axis(b,x,y,z) {return (load64(b)*x+load64(b+24)*y+load64(b+48)*z)/1000000;}
 fn en_dot(v,x,y,z) {return (load64(v)*x+load64(v+8)*y+load64(v+16)*z)/1000000;}
@@ -87,6 +93,22 @@ fn en_pose(e,n) {
     }
     store64(n+232,load64(e+144));en_inc(e,ENGINE_TRANSFORMS,1);return 1;
 }
+// Conservative world AABB of this mesh alone, shared by collision,
+// lighting and ray queries. The hierarchy uses looser subtree bounds.
+fn en_mesh_extent(dst,n,mesh) {
+    let packed=load64(mesh+24);let scale=load64(n+224)<<(packed>>60&15);
+    let x=packed&1048575;let y=(packed>>20)&1048575;let z=(packed>>40)&1048575;
+    let k=0;
+    while k<24 {
+        let b=n+152+k;
+        let half=(render__abs(load64(b))*x+render__abs(load64(b+24))*y+
+                  render__abs(load64(b+48))*z+999999)/1000000;
+        half=(half*scale+999)/1000+2;
+        store64(dst+k,load64(n+240+k)-half);store64(dst+24+k,load64(n+240+k)+half);
+        k=k+8;
+    }
+    return 1;
+}
 fn en_bounds(e,n) {
     store64(n+472,0);
     let count=0;let k=0;let keep=load64(n+56)&ENGINE_NO_CULL;
@@ -120,6 +142,7 @@ fn en_bounds(e,n) {
 fn en_world(e) {
     let n=load64(e+64);
     if !load64(n+120) {return 1;}
+    if load64(e+152)&1 {store64(e+17360,0);store64(e+7144,1);}
     while n {
         if load64(n+120)&1 && !en_pose(e,n) {return 0;}
         let child=load64(n+16);
@@ -183,15 +206,25 @@ fn engine_view(e,view) {
        render_view_distance(view)<1 || render_view_distance(view)>1000000000 {return 0;}
     // An explicit camera takes over from a tracked subject.
     store64(e+7904,0);store64(e+7960,0);
+    let f=load64(e+17344);if f {store64(f+128,1);}
     if !en_equal(view,e+1024,296) {
-        en_copy(e+1024,view,296);en_reproject(e,2);
+        en_copy(e+1024,view,296);store64(e+6848,load64(e+6848)+1);en_revision(e,2);
     }
     return 1;
 }
 // Preserve vertical field of view, camera basis, pan and projection mode.
 fn engine_resize(e,w,h) {
     if !e || !en_dimensions(w,h) {return 0;}
-    if w==engine_width(e) && h==engine_height(e) {return 1;}
+    store64(e+17272,0);
+    return en_sensor(e,w,h,w,h);
+}
+fn en_sensor(e,w,h,dw,dh) {
+    let display=dw!=load64(e+17328) || dh!=load64(e+17336);
+    if w==engine_width(e) && h==engine_height(e) {
+        if !display {return 1;}
+        store64(e+17328,dw);store64(e+17336,dh);
+        return en_reproject(e,2);
+    }
     let old=e+1024;let v=e+1536;en_copy(v,old,296);
     if render_view_proj(old)==RENDER_PROJ_ORTHO_BOX {
         let half=en_max(1,load64(v+272)*w/h);
@@ -210,8 +243,26 @@ fn engine_resize(e,w,h) {
     }
     store64(v+208,w);store64(v+216,h);en_copy(old,v,296);
     store64(e+8,w);store64(e+16,h);store64(engine_packet(e),w);store64(engine_packet(e)+8,h);
-    if load64(e+384) {store64(e+464,1);}
-    store64(e+7528,0);en_reset_budget(e);en_free_buffers(e);return en_reproject(e,2);
+    store64(e+17328,dw);store64(e+17336,dh);
+    store64(e+7528,0);en_reset_budget(e);
+    if display || !load64(e+17272) {
+        if load64(e+384) {store64(e+464,1);}
+        en_free_buffers(e);return en_reproject(e,2);
+    }
+    // World-space software shadow maps do not depend on sample density.
+    en_free_image(e);
+    return en_reproject(e,2);
+}
+// Only engine_fit opts into a lower resolution. Use the same rounding
+// when the device first reports its limit and on later window polls.
+fn en_fit_pixels(e,w,h,dw,dh) {
+    let cap=load64(e+17264);
+    if load64(e+184)==ENGINE_ADAPTIVE && cap>0 && w*h>cap && w*h<=4*cap {
+        let scale=fixed3_root(cap*10000000000/(w*h));
+        w=en_max(1,w*scale/100000);h=en_max(1,h*scale/100000);
+    }
+    if !en_sensor(e,en_min(w,64*h),en_min(h,64*w),dw,dh) {return 0;}
+    store64(e+17272,1);return 1;
 }
 // Fit an interactive backing image to the display. Pixel dimensions on
 // the engine always denote the image actually used for picking and I/O.
@@ -220,16 +271,20 @@ fn engine_fit(e,w,h) {
     if !engine_running(e) || !en_dimensions(w,h) {return 0;}
     let scale=1000000;let quality=engine_quality(e);
     if load64(e+504) {quality=load64(e+504)-1;}
-    if engine_backend(e)==ENGINE_SOFTWARE && w*h>144000 {
+    if engine_backend(e)==ENGINE_SOFTWARE && !load64(e+17168) && w*h>144000 {
         scale=fixed3_root(144000000000000000/(w*h));
     }
     // Let the budget scheduler keep its chosen ceiling. Reallocating on
     // each memory step would reset that ceiling and cause oscillation.
-    if load64(e+184)==ENGINE_ADAPTIVE && !load64(e+6856) && quality<2 && w*h>230400 {
+    // Ray previews vary the internal sampling grid instead. Picking,
+    // temporal history and presentation stay in display coordinates.
+    let probing=!load64(e+160) && !load64(e+32) &&
+                (load64(e+17280) || engine_backend(e)==ENGINE_GL || engine_backend(e)==ENGINE_RDNA);
+    if !probing && !load64(e+17168) && load64(e+184)==ENGINE_ADAPTIVE && !load64(e+6856) && quality<2 && w*h>230400 {
         if quality==1 {scale=scale*17/20;}else {scale=scale*2/3;}
     }
     let iw=en_max(1,(w*scale+500000)/1000000);let ih=en_max(1,(h*scale+500000)/1000000);
-    return engine_resize(e,en_min(iw,64*ih),en_min(ih,64*iw));
+    return en_fit_pixels(e,iw,ih,w,h);
 }
 fn engine_camera(e,ex,ey,ez,tx,ty,tz,focal,near,far) {
     if !e || !en_coord(ex) || !en_coord(ey) || !en_coord(ez) ||
@@ -277,16 +332,21 @@ fn engine_track(e,id,yaw,pitch,distance,focal,near,far) {
        focal<1000 || focal>10000000 || near<1 || far<=near || far>1000000000 {return 0;}
     let temp=en_vec(e+7168,id,yaw%360000,pitch);
     en_vec(temp+24,distance,focal,near);store64(temp+48,far);
-    if !en_equal(temp,e+7904,56) {en_copy(e+7904,temp,56);en_change(e,2);}
+    if !en_equal(temp,e+7904,56) {en_copy(e+7904,temp,56);en_revision(e,2);}
     return 1;
 }
 fn engine_subject(e) {if !e {return 0;}return load64(e+7904);}
 fn en_follow(e) {
     let a=e+7904;let id=load64(a);
     if !id || !(load64(e+152)&3) {return 1;}
-    let p=engine_world_position(e,id);if !p {return 0;}
-    let ok=engine_orbit_camera(e,load64(p),load64(p+8),load64(p+16),load64(a+8),load64(a+16),
+    let n=en_node(e,id);if !n {return 0;}
+    // Orbit distances start at two mm. Zero denotes a first-person mount.
+    let ok=0;
+    if !load64(a+24) {ok=en_fps_apply(load64(e+17344),n);}
+    else {
+        ok=engine_orbit_camera(e,load64(n+128),load64(n+136),load64(n+144),load64(a+8),load64(a+16),
                                load64(a+24),load64(a+32),load64(a+40),load64(a+48));
+    }
     store64(a,id);store64(a+56,!ok);return ok;
 }
 fn engine_frame_invalid(e) {return load64(load64(e+64)+120)!=0 || load64(e+7960);}
@@ -344,7 +404,7 @@ fn engine_indirect(e,radius,occlusion,bounce) {
     en_vec(e+7080,radius,occlusion,bounce);return en_change(e,4);
 }
 fn en_haze(e) {
-    return load64(e+7040) && engine_quality(e)==ENGINE_FULL &&
+    return load64(e+7040) && en_scene_quality(e)==ENGINE_FULL &&
            !render_view_proj(e+1024) && load64(engine_packet(e)+24);
 }
 fn en_sun_radius(e) {
@@ -378,7 +438,7 @@ fn en_emitter(e,index,x,y,z,rgb,range,radius,intensity,axes,normal) {
     let light=e+5120+index*32;
     en_f4(light,x,y,z,range,1000);
     en_f4(light+16,(rgb>>16)*intensity,((rgb>>8)&255)*intensity,(rgb&255)*intensity,radius*255,255000);
-    let packet=engine_packet(e);store64(packet+152,load64(packet+152)&255);
+    let packet=engine_packet(e);store64(packet+152,load64(packet+152)& ~256);
     return en_change(e,4);
 }
 fn engine_emitter(e,index,x,y,z,rgb,range,radius,intensity) {
@@ -435,7 +495,7 @@ fn engine_reflector(e,id,local_y,strength) {
 fn engine_limits(e,min_millipixels,distance,gpu_bytes,retain_frames) {
     if !e || min_millipixels<0 || min_millipixels>1000000 || distance<0 ||
        distance>1000000000 || gpu_bytes<0 || retain_frames<0 || retain_frames>1000000 {return 0;}
-    if gpu_bytes!=load64(e+344) {en_reset_budget(e);}
+    if gpu_bytes!=load64(e+344) {en_reset_budget(e);store64(e+17264,0);}
     store64(e+344,gpu_bytes);store64(e+352,retain_frames);
     if load64(e+240)==min_millipixels && load64(e+248)==distance {return 1;}
     store64(e+240,min_millipixels);store64(e+248,distance);return en_reproject(e,2);
@@ -443,20 +503,28 @@ fn engine_limits(e,min_millipixels,distance,gpu_bytes,retain_frames) {
 fn en_quality(e,q) {
     store64(e+504,0);
     if load64(e+6856) && load64(e+184)==ENGINE_ADAPTIVE {q=en_min(q,load64(e+6856)-1);}
-    if load64(e+176)!=q {store64(e+176,q);en_reproject(e,1);}
+    store64(e+176,q);
     store64(e+200,0);store64(e+208,0);return 1;
 }
 fn engine_profile(e,quality,target_us) {
     if !e || quality< -1 || quality>2 || target_us<100 || target_us>1000000 {return 0;}
+    let before=en_scene_quality(e);
     store64(e+184,quality);store64(e+192,target_us);store64(e+6856,0);
     if quality==ENGINE_ADAPTIVE {quality=ENGINE_FULL;}
-    return en_quality(e,quality);
+    en_quality(e,quality);
+    if before!=quality {en_reproject(e,1);}
+    return 1;
 }
 fn engine_interacting(e,active) {
     if !e {return 0;}
-    if !active && load64(e+216) && load64(e+184)<0 {store64(e+504,3);}
+    // A final edit can be a single click with no preceding drag. Explicit
+    // rest requests full detail even after several expensive discrete edits.
+    if !active && load64(e+184)<0 {store64(e+504,3);}
     store64(e+216,active!=0);
-    if active && load64(e+184)<0 && engine_quality(e)>1 {en_quality(e,1);}
+    // Ray previews have their own sampling grid. WebGPU uses completed
+    // submissions and Vulkan has synchronous timings, so a pointer press
+    // alone is no reason to lower quality on a fast ray device.
+    if active && !load64(e+17168) && load64(e+184)<0 && engine_quality(e)>1 {en_quality(e,1);}
     return 1;
 }
 // Distinguish CPU submission time from the age of unfinished GPU work.
@@ -472,14 +540,18 @@ fn en_frame_timing(e,us,queue_us) {
     let q=engine_quality(e);let budget=load64(e+192);
     // Apply timing decisions on the next plan. Picking still refers to
     // the frame just presented, even on a quality transition.
-    if !load64(e+216) && load64(engine_packet(e)+200)>=6 {
+    // A stationary ray sample can deliberately cost more than a moving
+    // frame. Changing resolution in response would restart accumulation
+    // and can repeatedly toggle the display size on a slow device.
+    if !load64(e+216) && (load64(e+17200)>1 || load64(engine_packet(e)+200)>=6) {
+        store64(e+200,0);store64(e+208,0);
         if q<2 {store64(e+504,3);}
         return 1;
     }
     if us>budget*6/5 {
         store64(e+208,0);store64(e+200,load64(e+200)+1);
         if q && load64(e+200)>=3 {store64(e+504,q);}
-    }else if us<budget*4/5 && !load64(e+216) {
+    }else if us<budget*4/5 && (!load64(e+216) || (!load64(e+17280) && engine_stat(e,ENGINE_DISPATCHES))) {
         store64(e+200,0);store64(e+208,load64(e+208)+1);
         if q<2 && load64(e+208)>=12 {store64(e+504,q+2);}
     }else {store64(e+200,0);store64(e+208,0);}

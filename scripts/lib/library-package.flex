@@ -17,6 +17,7 @@ fn lp_bundle(dist,version) {
     h_add(args,"examples/relay");h_add(args,"docs/game-multiplayer.md");
     h_add(args,"examples/render");h_add(args,"docs/render.md");h_add(args,"docs/wasm.md");
     h_add(args,"scripts/test-render.flex");h_add(args,"tests/render");h_add(args,"tests/assets/fixtures");
+    h_add(args,"scripts/gen-engine-film.py");h_add(args,"scripts/gen-engine-rays.py");
     h_add(args,"docs/game.md");h_add(args,"examples/seta/ragdoll.seta");
     h_add(args,"examples/thread");
     h_add(args,"examples/web-services");h_add(args,"docs/web-services.md");

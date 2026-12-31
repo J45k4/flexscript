@@ -35,8 +35,8 @@ fn kitchen_window(k,curtains,fill) {
     let sky=270;let room=134;let oak=16;let sill=43;
     if !fill {sky=360;room=186;oak=0;sill=0;}
     if fill==2 {sky=146;room=66;oak=40;sill=103;}
-    // The panels have no shadow map. Allow for the loss of diffuse light
-    // through the linen while the cloth itself occludes the direct sun.
+    // Vary the incoming daylight with the open area of the window.
+    // The renderer handles occlusion of both the sun and the panels.
     let light=100;
     if !curtains {light=52;}else if curtains==1 {light=74;}else if curtains==3 {light=107;}
     return engine_softbox(e,0,-2560,1840,1860,0,1620,1860,2350,1480,0,0x9bc2ff,6300,sky*light/100) &&
@@ -52,12 +52,42 @@ fn kitchen_light(e,hour) {
         engine_sun(e,-1000,height,z,302,3950);
 }
 fn kitchen_camera(e,shot,zoom) {
+    return kitchen_slide(e,shot,zoom,0,0);
+}
+// Start in the open aisle. The close-up cameras can sit inside furniture.
+fn kitchen_walk(e) {
+    let f=engine_fps_create(e);
+    if !f || !kitchen_camera(e,0,1000) || !engine_fps_from_view(f) ||
+       !engine_fps_body(f,190,1800,1680) || !engine_fps_speed(f,1850) ||
+       !engine_fps_collision(f,1) || !kitchen_walk_lens(f,1000) {return 0;}
+    return f;
+}
+fn kitchen_walk_lens(f,zoom) {
+    return zoom>=500 && zoom<=3000 && engine_fps_lens(f,1450*zoom,30,35000);
+}
+// Move the eye and target together, parallel to the floor. This keeps
+// the direction and focal length of each of the four compositions.
+fn kitchen_slide(e,shot,zoom,side,advance) {
+    return kitchen_frame(e,shot,zoom,side,advance,0,0);
+}
+// A drag tilts the lens in place. Keep the bounded dolly of each shot
+// separate from Walk, which needs a clear starting position for collisions.
+fn kitchen_frame(e,shot,zoom,side,advance,pan,tilt) {
     if shot<0 || shot>3 || zoom<500 || zoom>3000 {return 0;}
     let focal=2490;let x=1470;let y=1680;let z=4940;let u= -770;let v=1310;let w=1290;
     if shot==1 {x=220;y=1490;z=3830;u= -1970;v=1470;w=1690;focal=2430;}
     if shot==2 {x=815;y=1330;z=3410;u= -117;v=985;w=1940;focal=3430;}
     if shot==3 {x= -870;y=1500;z=3770;u= -180;v=1340;w=510;focal=2740;}
-    return engine_camera(e,x,y,z,u,v,w,focal*zoom,50,35000);
+    let dx=u-x;let dz=w-z;let length=fixed3_root(dx*dx+dz*dz);
+    let a=(dx*advance-dz*side)/length;let b=(dz*advance+dx*side)/length;
+    if pan || tilt {
+        let f=engine_fps_create(e);
+        let yaw=fixed3_atan2_mdeg(dx,-dz)+pan%360000;
+        let pitch=fixed3_atan2_mdeg(v-y,length)+game_clamp(tilt,-75000,75000);
+        return f && engine_fps_position(f,x+a,y,z+b) &&
+            engine_fps_lens(f,focal*zoom,50,35000) && engine_fps_angles(f,yaw,pitch);
+    }
+    return engine_camera(e,x+a,y,z+b,u+a,v,w+b,focal*zoom,50,35000);
 }
 fn kitchen_focus(shot) {
     if shot==1 {return 3120;}

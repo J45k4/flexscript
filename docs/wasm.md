@@ -14,7 +14,12 @@ its backend is `wasm32`.
 For 3D applications, use the [retained scene engine](../libs/engine/README.md).
 The overlay supplies `import "engine";` with the same scene API as native.
 [The shared canvas host](../libs/engine/web.js) consumes a frame packet and
-selects WebGPU, WebGL 2 or the Flexscript software rasterizer. See the
+selects WebGPU, WebGL 2 or the Flexscript software rasterizer.
+With `ENGINE_AUTO`, WebGPU can [trace rays](../libs/engine/README.md#interactive-ray-tracing)
+using GPU compute and Wasm-built scene trees. Call `host.render()` on
+edits, `await host.refine()` when motion stops and `await host.expose()`
+for a full-resolution still. The offline example packer embeds the shader
+and adapter along with the Wasm module. See the
 [Meridian browser entry point](../examples/render/orrery-web.flex) and
 [HTML host](../examples/render/orrery.html).
 

@@ -4,9 +4,11 @@
 // coverage, including on shared edges of translucent triangles.
 import "schedule.flex";
 
+global en_sw_stride=192;
+
 fn en_pixels(e) {
     let count=engine_width(e)*engine_height(e);
-    if count>load64(e+400) {en_free_buffers(e);}
+    if count>load64(e+400) {en_free_image(e);}
     if !load64(e+368) {
         let p=en_alloc(count*4);if !p {return 0;}
         store64(e+368,p);store64(e+400,count);
@@ -96,7 +98,67 @@ fn en_sw_spec(n,v,l,tmp,rough,nv,nl) {
     let g=nl*fixed3_root(nv*nv*(1000-a2)/1000+a2*1000)+nv*fixed3_root(nl*nl*(1000-a2)/1000+a2*1000);
     return en_min(64000,dist*nl*500/en_max(1,g));
 }
-fn en_sw_lights(e,tmp,n,v,rough,nv) {
+fn en_sw_slice(p,side,x,y) {
+    let a=load8(p)*(256-x)+load8(p+1)*x;
+    let b=load8(p+side)*(256-x)+load8(p+side+1)*x;
+    return (a*(256-y)+b*y)>>8;
+}
+// Trilinear coverage at a mip level, in 1/256 cells. The outer half
+// texel of each level is open sky on the software path.
+fn en_sw_density(d,x,y,z) {
+    let w=load64(d+8);let limit=(w-1)*256;
+    x=x-128;y=y-128;z=z-128;
+    if x<0 || y<0 || z<0 || x>=limit || y>=limit || z>=limit {return 0;}
+    let p=load64(d)+(x>>8)+w*((y>>8)+w*(z>>8));
+    let a=en_sw_slice(p,w,x&255,y&255);let b=en_sw_slice(p+w*w,w,x&255,y&255);
+    return (a*(256-(z&255))+b*(z&255))>>16;
+}
+fn en_sw_grid(g,point,k) {
+    return (load64(point+k)-load64(g+k)*1000)*256/(load64(g+24)*1000);
+}
+fn en_sw_ambient(g,point,n) {
+    if !load64(g+56) {return 1000;}
+    let x=en_sw_grid(g,point,0);let y=en_sw_grid(g,point,8);let z=en_sw_grid(g,point,16);
+    let nx=load64(n);let ny=load64(n+8);let nz=load64(n+16);
+    let u=point+128;let v=u+24;
+    if render__abs(nz)>950000 {en_vec(u,0,nz,-ny);}else {en_vec(u,ny,-nx,0);}
+    fixed3_normalize(u);fixed3_cross(v,n,u);
+    let ux=load64(u)*371/1000000;let uy=load64(u+8)*371/1000000;let uz=load64(u+16)*371/1000000;
+    let vx=load64(v)*371/1000000;let vy=load64(v+8)*371/1000000;let vz=load64(v+16)*371/1000000;
+    let vis=1000;let i=0;
+    while i<en_vol_levels {
+        let d=g+256+i*64;let t=(load64(g+24)<<i)*1680/load64(g+48);
+        if t>5000 {return 180+820*vis/1000;}
+        let a=(x>>i)+nx*430/1000000;let b=(y>>i)+ny*430/1000000;let c=(z>>i)+nz*430/1000000;
+        let ring=en_sw_density(d,a+ux,b+uy,c+uz)+en_sw_density(d,a-ux,b-uy,c-uz)+
+                 en_sw_density(d,a+vx,b+vy,c+vz)+en_sw_density(d,a-vx,b-vy,c-vz);
+        let amount=24*en_sw_density(d,a,b,c)+19*ring;
+        let blocked=amount*load64(g+56)*1000000/25500/(1000000+t*t);
+        vis=vis*(1000-en_min(800,blocked))/1000;i=i+1;
+    }
+    return 180+820*vis/1000;
+}
+fn en_sw_lamp(g,point,n,ray,distance,radius,nl) {
+    let x=en_sw_grid(g,point,0);let y=en_sw_grid(g,point,8);let z=en_sw_grid(g,point,16);
+    let end=distance*256/(load64(g+24)*1000);
+    let spread=render__limit(radius*95/100,170,550);
+    let t=294;let i=0;let vis=1000;let lod=0;
+    while i<20 {
+        let width=en_max(256,spread*t/1000);
+        if t>=end || vis<40 {return 100+900*vis/1000;}
+        if lod<en_vol_levels-1 && width>=(362<<lod) {lod=lod+1;}
+        let lift=en_max(0,((256<<lod)*1630-t*nl)/1000);
+        let a=x+(load64(n)*lift+load64(ray)*t)/1000000;
+        let b=y+(load64(n+8)*lift+load64(ray+8)*t)/1000000;
+        let c=z+(load64(n+16)*lift+load64(ray+16)*t)/1000000;
+        let blocked=en_sw_density(g+256+64*lod,a>>lod,b>>lod,c>>lod);
+        let fade=render__limit(((end-t)*1000/width-100)*10/13,0,1000);
+        vis=vis*(1000-blocked*880*fade/255000)/1000;
+        t=t+width*97/100;i=i+1;
+    }
+    return 100+900*vis/1000;
+}
+fn en_sw_lights(e,tmp,n,v,rough,nv,grid) {
     let result=tmp+304;render__view_zero(result,48);
     let mask=load64(e+296);let slot=e+7680;let lamp=tmp+72;
     let panels=load64(e+6936);let normal=e+6944;
@@ -120,6 +182,9 @@ fn en_sw_lights(e,tmp,n,v,rough,nv) {
                 let radius=en_min(1000,load64(slot+40)*1000000/en_max(1,distance));
                 let spread=en_min(1000,fixed3_root(rough*rough+440*radius));
                 let nl=render__limit(en_dot(n,load64(lamp),load64(lamp+8),load64(lamp+16))/1000,0,1000);
+                if grid && nl && attenuation {
+                    attenuation=attenuation*en_sw_lamp(grid,tmp,n,lamp,distance,radius,nl)/1000;
+                }
                 let shine=en_sw_spec(n,v,lamp,tmp+96,spread,nv,nl);let i=0;
                 while i<3 {
                     let channel=(load64(slot+32)>>(16-i*8))&255;
@@ -135,30 +200,19 @@ fn en_sw_lights(e,tmp,n,v,rough,nv) {
 }
 // Dense toe and a coarser highlight shoulder for the same display curve.
 fn en_sw_curve(e) {
-    if load64(e+15088) {return 1;}
+    if load64(e+16128) {return 1;}
     let i=0;
     while i<1024 {
         let x=i;if x>512 {x=512+(i-512)*8;}
         let v=fixed3_root(65025*x*(251*x+3000)/(x*(243*x+59000)+14000000));
-        store8(e+15104+i,en_byte(v+v*(255-v)/1700));i=i+1;
+        store8(e+16144+i,en_byte(v+v*(255-v)/1700));i=i+1;
     }
-    store64(e+15088,1);return 1;
+    store64(e+16128,1);return 1;
 }
 fn en_sw_display(e,linear) {
     let x=en_max(0,linear*load64(e+232)/1000);
     if x>512 {x=en_min(1023,512+(x-512)/8);}
-    return load8(e+15104+x);
-}
-fn en_sw_wrap(x,mode) {
-    if mode==ENGINE_REPEAT {return (x%1000000+1000000)%1000000;}
-    if mode==ENGINE_MIRROR {return 1000000-render__abs(render__abs(x%2000000)-1000000);}
-    return render__limit(x,0,1000000);
-}
-fn en_sw_texel(tex,m,u,v) {
-    let mode=load64(m+88);let w=load64(tex+24);let h=load64(tex+32);
-    let x=en_min(w-1,en_sw_wrap(u,mode&3)*w/1000000);
-    let y=en_min(h-1,en_sw_wrap(v,mode>>2)*h/1000000);
-    return load64(tex)+(y*w+x)*4;
+    return load8(e+16144+x);
 }
 // The CPU path computes a face tangent and bitangent once, then samples
 // the normal and roughness maps at each vertex alongside the lighting.
@@ -181,7 +235,7 @@ fn en_sw_tangent(e,p) {
 fn en_sw_perturb(e,m,uv,n) {
     let t=e+11200;let b=t+24;let side=t+56;let right=t+80;
     if !load64(t+48) {return 0;}
-    let map=en_sw_texel(load64(m+64),m,load64(uv),load64(uv+8));
+    let map=en_texel(load64(m+64),m,load64(uv),load64(uv+8));
     fixed3_normalize(n);fixed3_cross(side,n,t);
     if !fixed3_normalize(side) {return 0;}
     fixed3_cross(right,side,n);
@@ -194,7 +248,8 @@ fn en_sw_perturb(e,m,uv,n) {
     return 1;
 }
 // Vertex records: view position, lit RGB, UV, light position, pixel x/y,
-// reciprocal depth, direct RGB and shadow bias. Interpolated colour is unclamped until the final store.
+// reciprocal depth, direct RGB and shadow bias. Full indirect shading
+// also interpolates a world normal, roughness, metalness and Fresnel term.
 fn en_sw_position(e,v,n,m,src,out,pass,pick) {
     // Keep world coordinates in the direct-light lanes until shading.
     let tmp=out+112;
@@ -252,18 +307,22 @@ fn en_sw_shade(e,v,n,m,src,out,pass) {
     let rough=en_max(90,1000-load64(m+32));let finish=load64(m+40);
     let metal=finish&65535;let coat=(finish>>16)&65535;
     if load64(m+72) {
-        let factors=en_sw_texel(load64(m+72),m,load64(out+48),load64(out+56));
+        let factors=en_texel(load64(m+72),m,load64(out+48),load64(out+56));
         ambient=ambient*load8(factors)/255;
         rough=en_max(90,rough*load8(factors+1)/255);metal=metal*load8(factors+2)/255;
     }
     let key_rough=rough;
-    if en_sun_radius(e) && engine_quality(e)==ENGINE_FULL {
+    if en_sun_radius(e) && en_scene_quality(e)==ENGINE_FULL {
         key_rough=en_min(1000,fixed3_root(rough*rough+440*en_sun_radius(e)));
     }
     let sun_spec=en_sw_spec(normal,eye,e+256,tmp+96,key_rough,nv,ndl)*key/1000;
     let env=en_sw_env(e,tmp+120,normal,eye,nv,rough);
-    let lights=en_sw_lights(e,tmp,normal,eye,rough,nv);
+    let lights=0;
+    if !load64(e+7136) || pass!=2 {lights=en_sw_lights(e,tmp,normal,eye,rough,nv,0);}
     let fr=rim*rim*rim*rim*rim/1000000000000;
+    if !lights {
+        en_copy(out+144,normal,24);en_vec(out+168,rough,metal,fr);
+    }
     if finish<0 {
         let ior=(-finish)>>16;let thick=(-finish)&65535;
         let f=(ior-1000)*1000/(ior+1000);f=f*f/1000;
@@ -300,7 +359,7 @@ fn en_sw_shade(e,v,n,m,src,out,pass) {
         let f=f0+(1000-f0)*fr/1000;let coated=f+coat*40/1000;
         let solar=(diffuse*en_max(0,solar_cos)*key/1000000+sun_spec*f/1000)*power/255;
         let light=diffuse*load64(sky+k*8)*ambient/1000000+load64(env+k*8)*coated*ambient/520000;
-        light=light+(diffuse*load64(lights+k*8)+f*load64(lights+24+k*8))/1000;
+        if lights {light=light+(diffuse*load64(lights+k*8)+f*load64(lights+24+k*8))/1000;}
         if thin {
             let beam=diffuse*en_max(0,-solar_cos)*key/1000000*power/255;
             solar=solar+(beam-solar)*thin/1000;
@@ -335,14 +394,14 @@ fn en_sw_cut(a,b,da,db,dst,bytes) {
     return 1;
 }
 fn en_sw_clip(v,source,count,target,plane,bytes) {
-    let a=source+(count-1)*144;let da=en_sw_distance(v,a,plane);
+    let a=source+(count-1)*en_sw_stride;let da=en_sw_distance(v,a,plane);
     let used=0;let i=0;
     while i<count {
-        let b=source+i*144;let db=en_sw_distance(v,b,plane);
+        let b=source+i*en_sw_stride;let db=en_sw_distance(v,b,plane);
         if (da<0)!=(db<0) {
-            en_sw_cut(a,b,da,db,target+used*144,bytes);used=used+1;
+            en_sw_cut(a,b,da,db,target+used*en_sw_stride,bytes);used=used+1;
         }
-        if db>=0 {en_copy(target+used*144,b,bytes);used=used+1;}
+        if db>=0 {en_copy(target+used*en_sw_stride,b,bytes);used=used+1;}
         a=b;da=db;i=i+1;
     }
     return used;
@@ -438,7 +497,7 @@ fn en_sw_level(t,a,b,c,area) {
 // shadow or pick write. Keep cutout silhouettes at the original level.
 fn en_sw_filter(t,m,u,v,target) {
     let w=load64(t+24);let h=load64(t+32);let wrap=load64(m+88);
-    u=en_sw_wrap(u,wrap&3);v=en_sw_wrap(v,wrap>>2);
+    u=en_wrap_uv(u,wrap&3);v=en_wrap_uv(v,wrap>>2);
     let x=render__limit(u*w*1024/1000000-512,0,(w-1)*1024);
     let y=render__limit(v*h*1024/1000000-512,0,(h-1)*1024);
     let p=load64(t)+((y>>10)*w+(x>>10))*4;
@@ -535,6 +594,29 @@ fn en_sw_haze(e,size,at,u,v,z) {
     let sun=lit*(1000000-step)/1000000*phase/1000000*load64(e+288)/1000;
     return weight+(sun<<24);
 }
+// A large floor can be just two triangles. Interpolate the receiving
+// point and evaluate visibility here, never just at the floor corners.
+fn en_sw_receiver(e,g,a,b,c,wa,wb,wc) {
+    let tmp=e+11008;let n=tmp+24;let eye=tmp+48;let v=e+1024;
+    let x=en_sw_sample(a,b,c,wa,wb,wc,0);let y=en_sw_sample(a,b,c,wa,wb,wc,8);
+    let z=en_sw_sample(a,b,c,wa,wb,wc,16);let k=0;
+    while k<24 {
+        let diff=en_axis(v+136+k,x,y,z);
+        store64(tmp+k,en_eye(v,k)*1000+diff);
+        store64(n+k,en_sw_sample(a,b,c,wa,wb,wc,144+k));
+        if render_view_proj(v) {diff=load64(v+184+k);}
+        store64(eye+k,-diff);k=k+8;
+    }
+    if !fixed3_normalize(n) {render__view_zero(tmp+304,48);return 1000;}
+    let vis=1000;
+    if load64(e+280) {vis=en_sw_ambient(g,tmp,n);}
+    if load64(e+296) {
+        en_norm(eye);
+        let nv=render__limit(en_dot(n,load64(eye),load64(eye+8),load64(eye+16))/1000,1,1000);
+        en_sw_lights(e,tmp,n,eye,en_sw_sample(a,b,c,wa,wb,wc,168),nv,g);
+    }
+    return vis;
+}
 fn en_sw_pixel(e,pass,m,tex,a,b,c,wa,wb,wc,at) {
     let dst=load64(e+368)+at*4;let source=0;
     let alpha=load64(m+8);let shadowed=0;
@@ -569,14 +651,31 @@ fn en_sw_pixel(e,pass,m,tex,a,b,c,wa,wb,wc,at) {
         if scatter {air=en_sw_haze(e,size,at,u,v,z);}
         if load64(m+24)<1000 && x>=0 && y>=0 && x<size && y<size {
             let bias=r*en_sw_sample(a,b,c,wa,wb,wc,136)/1000/size;
-            if en_sun_radius(e) && engine_quality(e)==ENGINE_FULL {
+            if en_sun_radius(e) && en_scene_quality(e)==ENGINE_FULL {
                 shadowed=en_sw_penumbra(e,size,x,y,z-bias,en_sun_radius(e));
             }else {shadowed=12*(z>load64(load64(e+384)+(y*size+x)*8)+bias);}
         }
     }
+    let grid=load64(e+7136);let vis=1000;let metal=0;let fr=0;
+    if pass!=2 || load64(m+24)>=1000 {grid=0;}
+    if grid {
+        vis=en_sw_receiver(e,grid,a,b,c,wa,wb,wc);
+        metal=en_sw_sample(a,b,c,wa,wb,wc,176);fr=en_sw_sample(a,b,c,wa,wb,wc,184);
+    }
     let k=0;
     while k<3 {
         let value=en_sw_sample(a,b,c,wa,wb,wc,24+8*k);
+        if grid {
+            let channel=(load64(e+10952)>>(16-k*8))&255;let albedo=channel*channel*1000/65025;
+            let emit=load64(m+24);
+            let unlit=albedo*en_max(0,emit)/1000+en_sw_sample(a,b,c,wa,wb,wc,112+8*k);
+            value=unlit+(value-unlit)*vis/1000;
+            if load64(e+296) {
+                let diffuse=albedo*(1000-metal)/1000;let f0=40+(albedo-40)*metal/1000;
+                let f=f0+(1000-f0)*fr/1000;let lights=e+11008+304+k*8;
+                value=value+(diffuse*load64(lights)+f*load64(lights+24))*(1000-render__abs(emit))/1000000;
+            }
+        }
         if shadowed {value=value-en_sw_sample(a,b,c,wa,wb,wc,112+8*k)*shadowed/12;}
         if source {
             let c0=load8(source+k);value=value*c0/255;
@@ -612,12 +711,12 @@ fn en_sw_triangle(e,v,n,m,a,b,c,pass,pick) {
     let da=(load64(b+96)-load64(c+96))*16;let db=(load64(c+96)-load64(a+96))*16;
     let fa=1-en_sw_inside(b,c);let fb=1-en_sw_inside(c,a);let fc=1-en_sw_inside(a,b);
     let depth=load64(e+376);if !pass {depth=load64(e+384);}
-    if !pick && (pass==2 || pass==3) && en_sun_radius(e) && engine_quality(e)==ENGINE_FULL &&
+    if !pick && (pass==2 || pass==3) && en_sun_radius(e) && en_scene_quality(e)==ENGINE_FULL &&
        load64(engine_packet(e)+24) && load64(m+40)>=0 && load64(m+24)<1000 {
         en_sw_gradient(e,a,b,c,load64(engine_packet(e)+24));
     }
     let tex=load64(m+56);
-    if tex && !pick && (pass==2 || pass==3) && !load64(m+80) && engine_quality(e)==ENGINE_FULL {
+    if tex && !pick && (pass==2 || pass==3) && !load64(m+80) && en_scene_quality(e)==ENGINE_FULL {
         tex=en_sw_level(tex,a,b,c,area);
     }
     let y=y0;
@@ -683,29 +782,31 @@ fn en_sw_inside_view(v,n) {
 fn en_sw_object(e,n,mesh,pass,pick) {
     let v=e+1024;if !pass {v=e+2048;}
     let mat=en_mat(e,load64(n+48));
-    let bytes=144;if pick || pass<2 {bytes=24;if load64(mat+80) {bytes=64;}}
+    if !pick && pass==2 {store64(e+10952,en_colour(n,mat));}
+    let bytes=144;if load64(e+7136) && pass==2 {bytes=en_sw_stride;}
+    if pick || pass<2 {bytes=24;if load64(mat+80) {bytes=64;}}
     let inside=pass && en_sw_inside_view(v,n);let i=0;
     while i<load64(mesh+16) {
-        let a=e+11520;let b=e+13248;let count=3;let j=0;
+        let a=e+11520;let b=e+11520+12*en_sw_stride;let count=3;let j=0;
         while j<3 {
-            en_sw_position(e,v,n,mat,load64(mesh)+(i+j)*32,a+j*144,pass,pick);j=j+1;
+            en_sw_position(e,v,n,mat,load64(mesh)+(i+j)*32,a+j*en_sw_stride,pass,pick);j=j+1;
         }
         if inside {
-            if !en_sw_screen(v,a) || !en_sw_screen(v,a+144) || !en_sw_screen(v,a+288) ||
-               !en_sw_covered(a,a+144,a+288) {count=0;}
+            if !en_sw_screen(v,a) || !en_sw_screen(v,a+en_sw_stride) || !en_sw_screen(v,a+2*en_sw_stride) ||
+               !en_sw_covered(a,a+en_sw_stride,a+2*en_sw_stride) {count=0;}
         }
         if count && !pick && pass>=2 {
             if load64(mat+64) {en_sw_tangent(e,load64(mesh)+i*32);}
             j=0;
             while j<3 {
-                en_sw_shade(e,v,n,mat,load64(mesh)+(i+j)*32,a+j*144,pass);j=j+1;
+                en_sw_shade(e,v,n,mat,load64(mesh)+(i+j)*32,a+j*en_sw_stride,pass);j=j+1;
             }
         }
         let plane=0;if inside {plane=6;}
         while count>=3 && plane<6 {
             let all=1;let any=0;j=0;
             while j<count {
-                let keep=en_sw_distance(v,a+j*144,plane)>=0;
+                let keep=en_sw_distance(v,a+j*en_sw_stride,plane)>=0;
                 all=all && keep;any=any || keep;j=j+1;
             }
             if !any {count=0;}
@@ -714,11 +815,11 @@ fn en_sw_object(e,n,mesh,pass,pick) {
         }
         j=0;
         while !inside && j<count {
-            if !en_sw_screen(v,a+j*144) {count=0;}j=j+1;
+            if !en_sw_screen(v,a+j*en_sw_stride) {count=0;}j=j+1;
         }
         j=2;
         while j<count {
-            en_sw_triangle(e,v,n,mat,a,a+(j-1)*144,a+j*144,pass,pick);j=j+1;
+            en_sw_triangle(e,v,n,mat,a,a+(j-1)*en_sw_stride,a+j*en_sw_stride,pass,pick);j=j+1;
         }
         i=i+3;
     }

@@ -9,7 +9,8 @@ shader fragment {
         p0: vec4f, c0: vec4f, p1: vec4f, c1: vec4f,
         p2: vec4f, c2: vec4f, p3: vec4f, c3: vec4f,
         u0: vec4f, v0: vec4f, u1: vec4f, v1: vec4f,
-        u2: vec4f, v2: vec4f, u3: vec4f, v3: vec4f
+        u2: vec4f, v2: vec4f, u3: vec4f, v3: vec4f,
+        grid: vec4f, gather: vec4f
     }
     uniform frame: Frame binding(0)
     uniform lights: Emitters binding(15)
@@ -20,6 +21,7 @@ shader fragment {
     texture mirror binding(9)
     texture normals binding(11)
     texture surfaceMap binding(13)
+    texture3d coverage binding(16)
     input world: vec3f location(0)
     input axis: vec3f location(1)
     input uv: vec2f location(2)
@@ -250,6 +252,62 @@ shader fragment {
         return (diffuse * (vec3f(1.0) - fresnel) * matte + fresnel * (gloss * gain)) *
                (d2 / max(0.000001, 4.0 * u.w * v.w))
     }
+    // Both gathers operate in world cells. Outside the lattice the sky
+    // is open. The normal bias scales with the filter footprint, keeping
+    // the receiving plane out of its own trilinear samples.
+    fn density(q: vec3f, lod: f32, width: f32) -> f32 {
+        let st = q / lights.gather.z
+        let edge = min(q,vec3f(lights.gather.z)-q)
+        let fade = clamp(min(edge.x,min(edge.y,edge.z))/width,0.0,1.0)
+        return sample_level(coverage,st,lod).x * fade
+    }
+    fn skyVisibility(n: vec3f) -> f32 {
+        if lights.grid.w <= 0.0 or lights.gather.y <= 0.0 { return 1.0 }
+        let q = (world - lights.grid.xyz) / lights.grid.w
+        let a = vec3f(0.0,0.0,1.0)
+        if abs(n.z) > 0.95 { a = vec3f(1.0,0.0,0.0) }
+        let u = unit(cross(n,a))
+        let v = cross(n,u)
+        let vis = 1.0
+        let width = 1.0
+        for i in 0..6 {
+            let lod = f32(i)
+            let h = 1.68 * width
+            let t = h / lights.gather.x
+            let p = q + n * h
+            let x = u * (1.45 * width)
+            let y = v * (1.45 * width)
+            let ring = density(p+x,lod,width) + density(p-x,lod,width) +
+                       density(p+y,lod,width) + density(p-y,lod,width)
+            let obscured = 0.24 * density(p,lod,width) + 0.19 * ring
+            vis *= 1.0 - min(0.80,obscured * lights.gather.y / (1.0 + t * t))
+            width *= 2.0
+        }
+        return 0.18 + 0.82 * vis
+    }
+    // Widen the footprint toward the emitter. Stop short of the emitting
+    // plane itself, so a wall behind a window cannot darken the room.
+    fn lampVisibility(n: vec3f, l: vec3f, radius: f32) -> f32 {
+        if lights.grid.w <= 0.0 { return 1.0 }
+        let ray = unit(l)
+        let d = length(l)
+        let end = d / lights.grid.w
+        let q = (world - lights.grid.xyz) / lights.grid.w
+        let spread = clamp(0.95 * radius / max(d,0.0001),0.17,0.55)
+        let nl = max(0.0,dot(n,ray))
+        let t = 1.15
+        let vis = 1.0
+        for i in 0..20 {
+            let width = max(1.0,spread*t)
+            if t >= end or vis < 0.04 { break }
+            let lift = max(0.0,1.63 * width - t * nl)
+            let lod = min(lights.gather.w,log(width)*1.442695)
+            let blocked = density(q + n * lift + ray * t,lod,width)
+            vis *= 1.0 - 0.88 * blocked * smoothstep(0.1,1.4,(end-t)/width)
+            t += width * 0.97
+        }
+        return 0.10 + 0.90 * vis
+    }
     // A finite emitter broadens the GGX lobe by its apparent radius.
     // The squared range window and its derivative vanish at the cutoff.
     fn bulb(p: vec4f, c: vec4f, u: vec4f, v: vec4f, n: vec3f, eye: vec3f, f0: vec3f, diffuse: vec3f, rough: f32, brush: vec4f) -> vec3f {
@@ -259,6 +317,10 @@ shader fragment {
         if d2 >= p.w * p.w { return vec3f(0.0) }
         let t = d2 / (p.w * p.w)
         let attenuation = (1.0 - t) * (1.0 - t) / (0.06 + t)
+        if c.w < 0.0 and dot(cross(u.xyz,v.xyz), l) <= 0.0 { return vec3f(0.0) }
+        let receiver = unit(axis)
+        if dot(receiver,n) < 0.0 { receiver = -receiver }
+        attenuation *= lampVisibility(receiver,l,abs(c.w))
         if c.w < 0.0 {
             if d2 <= 4096.0 * u.w * v.w {
                 return panel(l,d2,u,v,n,eye,f0,diffuse,rough,brush) * c.xyz * attenuation
@@ -414,7 +476,9 @@ shader fragment {
         let r = reflect(-eye,n)
         let brush = grain(n,px,py,tx,ty,code)
         let env = glossy(n,eye,r,rough,brush)
-        let ambient = frame.sun.w
+        let receiver = smoothN
+        if dot(receiver,n) < 0.0 { receiver = -receiver }
+        let ambient = frame.sun.w * skyVisibility(receiver)
         let plain = vec4f(0.0,0.0,0.0,1.0)
         if material.w < 0.0 {
             let shine = direct(n, eye, frame.sun.xyz, vec3f(1.0), vec3f(0.0), keyRough,plain)

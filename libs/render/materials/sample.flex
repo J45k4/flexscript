@@ -57,7 +57,8 @@ fn mt_extra_ptr(attr) {
 fn mt_keep(m,attr,bary,seed) {
     let info=load64(m+64);let a=load64(info+32);
     let s=info+64;
-    if load64(s) {
+    // Retained constant-opacity surfaces explicitly ignore texture alpha.
+    if load64(s) && !(load64(m+80)&8) {
         let p=attr+72;
         if load64(s+40) {p=mt_extra_ptr(attr);}
         let u=0;let v=0;

@@ -22,7 +22,7 @@ fn en_gl_close(e) {
         en_gl_target(g+88,d,0,0,0);en_gl_target(g+96,d,0,0,0);
         en_gl_target(g+120,d,0,0,0);en_gl_target(g+128,d,0,0,0);render_close(d);en_release(d,128);
     }
-    render__view_zero(g,152);store64(e+40,0);store64(e+48,0);return 1;
+    render__view_zero(g,168);store64(e+40,0);store64(e+48,0);return 1;
 }
 fn en_gl_open(e,title) {
     let w=engine_width(e);let h=engine_height(e);let window=0;
@@ -40,8 +40,9 @@ fn en_gl_open(e,title) {
     store64(g+32,render_texture_2d(d,1,1,4,white,4,0,0,0));store64(g+40,render_array(d));
     if !load64(g) || !load64(g+32) || !load64(g+40) ||
        !render_upload(d,load64(g+16),0x8892,load64(e)*80,0,0x88e8) ||
-       !render_upload(d,load64(g+24),0x8a11,9*256,0,0x88e8) ||
+       !render_upload(d,load64(g+24),0x8a11,9*256+32,0,0x88e8) ||
        (render_gl(d,"glGetError",0,0,0,0,0,0)&0xffffffff) {en_gl_close(e);return 0;}
+    en_stat(e,ENGINE_RESIDENT_BYTES,load64(e)*80+9*256+32+4);
     store64(engine_packet(e)+184,1);render_cull(d,0);render_depth_lequal(d,1);store64(e+24,ENGINE_GL);return 1;
 }
 fn en_gl_mesh(d,g,a) {
@@ -61,6 +62,45 @@ fn en_gl_mesh(d,g,a) {
             render_gl(d,"glVertexAttribDivisor",i,1,0,0,0,0);
         }
         i=i+1;
+    }
+    return 1;
+}
+// A 1x1x1 binding keeps the mesh program valid on the cheaper profiles.
+// The sub-box source retains its full row and slice stride at each level.
+fn en_gl_volume(e,d,g,p) {
+    let grid=load64(e+7136);let w=1;let levels=1;
+    if grid {w=en_vol_side;levels=en_vol_levels;}
+    let args=e+7168;let tex=load64(g+152);
+    if w!=load64(g+160) {
+        if tex {render_delete(d,4,tex);render_trim(d);}
+        store64(args,0);render_gl(d,"glCreateTextures",0x806f,1,args,0,0,0);
+        tex=render_track(d,4,load64(args));if !tex {return 0;}
+        store64(g+152,tex);store64(g+160,w);
+        render_gl(d,"glTextureStorage3D",tex,levels,0x8229,w,w,w);
+        render_gl(d,"glTextureParameteri",tex,0x2801,0x2703,0,0,0);
+        render_gl(d,"glTextureParameteri",tex,0x2800,0x2601,0,0,0);
+        render_gl(d,"glTextureParameteri",tex,0x2802,0x812f,0,0,0);
+        render_gl(d,"glTextureParameteri",tex,0x2803,0x812f,0,0,0);
+        render_gl(d,"glTextureParameteri",tex,0x8072,0x812f,0,0,0);
+        render_gl(d,"glBindTextureUnit",16,tex,0,0,0,0);
+    }
+    if load64(p+128)&2048 {
+        render_gl(d,"glNamedBufferSubData",load64(g+24),2304,32,e+7104,0,0);
+    }
+    if grid && (load64(p+128)&4096) {
+        let upload=gui_gl_cached_proc(load64(d),"glTextureSubImage3D");if !upload {return 0;}
+        let i=0;
+        while i<levels {
+            let b=grid+256+i*64;let side=load64(b+8);
+            let start=load64(b+16)+side*(load64(b+24)+side*load64(b+32));
+            store64(args,tex);store64(args+8,i);en_copy(args+16,b+16,48);
+            en_vec(args+64,0x1903,0x1401,load64(b)+start);
+            render_gl(d,"glPixelStorei",0x0cf2,side,0,0,0,0);
+            render_gl(d,"glPixelStorei",0x806e,side,0,0,0,0);
+            ffi_call_words(upload,args);i=i+1;
+        }
+        render_gl(d,"glPixelStorei",0x0cf2,0,0,0,0,0);
+        render_gl(d,"glPixelStorei",0x806e,0,0,0,0,0);
     }
     return 1;
 }
@@ -95,8 +135,9 @@ fn en_gl_sync(e,d,g,p) {
     if load64(p+128)&256 {
         let bytes=128;if load64(p+128)&1024 {bytes=256;}
         render_gl(d,"glNamedBufferSubData",load64(g+24),2048,bytes,e+5120,0,0);
-        render_gl(d,"glBindBufferRange",0x8a11,15,load64(g+24),2048,256,0);
+        render_gl(d,"glBindBufferRange",0x8a11,15,load64(g+24),2048,288,0);
     }
+    if !en_gl_volume(e,d,g,p) {return 0;}
     let size=load64(p+24);let post=load64(p+112);
     let hdr=load64(p+192);
     let sum=load64(g+128);

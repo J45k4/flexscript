@@ -2,6 +2,7 @@
 // scene traversal, culling, ordering, LOD and dirty ranges come from Wasm.
 import { webGLDevice } from "./webgl.js"
 import { webGPUDevice } from "./webgpu.js"
+import { firstPersonControls } from "./web-fps.js"
 
 const SOFTWARE = 1, WEBGL2 = 3, WEBGPU = 4, UPLOAD_BYTES = 10n
 const decoder = new TextDecoder()
@@ -40,6 +41,23 @@ function submit(api, packet, device, index = 0, samples = 0, reuse = false) {
         if (field(128) & (1 << i)) device.uniform(i, bytes(field(32) + i * 256, 256))
     }
     if (field(128) & 256) device.uniform(8, bytes(field(32) + 2048, field(128) & 1024 ? 256 : 128))
+    // The light block ends with the world-to-volume transform. The six
+    // level descriptors keep the original row and slice strides on edits.
+    if (field(128) & 2048) {
+        device.uniform(9, bytes(packet + 6336, 32))
+        const grid = field(6368)
+        device.volume(grid ? read(grid + 264) : 1, grid ? 6 : 1)
+    }
+    if (field(128) & 4096) {
+        for (let i = 0; i < 6; ++i) {
+            const b = field(6368) + 256 + i * 64, side = read(b + 8)
+            const x = read(b + 16), y = read(b + 24), z = read(b + 32)
+            const w = read(b + 40), h = read(b + 48), d = read(b + 56)
+            const start = x + side * (y + side * z)
+            const size = w + side * (h - 1 + side * (d - 1))
+            device.volumeBox(i, side, x, y, z, w, h, d, bytes(read(b) + start, size))
+        }
+    }
     device.begin(w, h, shadow, post, glass, mirror, hdr, field(168), samples)
     let cmd = field(72)
     const end = cmd + field(80) * 40
@@ -92,7 +110,7 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
     const capacity = new DataView(api.memory.buffer).getUint32(packet + 104, true)
     const output = canvas.getContext("2d", { alpha: false })
     if (!output) throw Error("A fresh presentation canvas is required")
-    let width, height, displayWidth, displayHeight, image, device, backend, presented
+    let width, height, displayWidth, displayHeight, image, device, backend, presented, controls
     let closed = false, switches = 0, generation = 0
     function present() {
         if (backend === WEBGPU && device.canvas.transferToImageBitmap) {
@@ -110,11 +128,11 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
         if (u < 0 || u >= 1 || v < 0 || v >= 1) return 0n
         return query(e, BigInt(Math.floor(u * width)), BigInt(Math.floor(v * height)))
     }
-    function resize(fit = false) {
+    function resize(fit = false, planned = false) {
         let w = Number(api.engine_width(e)), h = Number(api.engine_height(e))
         // An explicit engine_resize from the application establishes a
         // new display size. A temporary reduction must never compound.
-        if (w !== width || h !== height) {
+        if (!planned && (w !== width || h !== height)) {
             displayWidth = w
             displayHeight = h
         }
@@ -140,6 +158,10 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
         device?.close()
         device = next
         backend = kind
+        if (kind === WEBGPU && !request) {
+            api.engine_browser_tracer(e, BigInt(next.rays?.limit ?? (next.rayError ? -1 : 0)))
+            if (next.rayError) options.onFallback?.(next.rayError)
+        }
     }
     function fallback(error, previous) {
         if (request) throw error
@@ -161,19 +183,31 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
         if (request === WEBGL2) return selectGL()
         try {
             const target = surface(canvas, width, height)
-            const gpu = await webGPUDevice(target, id => shader(api, WEBGPU, id), capacity, options)
+            const gpu = await webGPUDevice(target, id => shader(api, WEBGPU, id), capacity,
+                request ? {...options, rayTracing: false} : options)
             attach(WEBGPU, gpu)
         } catch (error) { fallback(error, WEBGPU) }
     }
     await select()
     const host = {
         get backend() { return ["", "software", "", "webgl2", "webgpu"][backend] },
+        get adapterInfo() { return device?.adapterInfo },
+        get refining() { return !closed && !!api.engine_refining(e) },
+        settle: async () => { await device?.settle?.() },
         pick: (x, y) => hit(api.engine_pick, x, y),
         focusAt: (x, y) => hit(api.engine_focus_at, x, y),
+        firstPerson(settings) {
+            if (closed) throw Error("The canvas host is closed")
+            controls?.close()
+            controls = firstPersonControls(canvas, api, e, settings)
+            return controls
+        },
         restore: select,
         render({force = false} = {}) {
             if (closed || !api.engine_running(e)) return false
             ++generation
+            // A cache-only redraw also interrupts an outstanding exposure.
+            device?.rays?.endFilm()
             const start = performance.now()
             for (;;) {
                 const before = performance.now()
@@ -185,12 +219,21 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
                         throw Error("Frame exceeds the available resources")
                     }
                     const planned = performance.now()
+                    // The ray planner can fit the sensor after measuring
+                    // the scene, even if a later check selects raster.
+                    if (device?.rays) resize(false, true)
                     // The public 2D canvas keeps the last image across
                     // compositor frames, even after transferToImageBitmap.
                     const revision = api.engine_revision(e)
                     const reused = !force && presented === revision && !api.engine_stat(e, UPLOAD_BYTES)
                     if (device) {
-                        submit(api, packet, device, 0, 0, reused)
+                        const rays = device.rays && api.engine_browser_rays(e)
+                        if (rays) {
+                            if (!reused) device.rays.submit(api, rays, {publish: true})
+                        } else {
+                            device.rays?.reset()
+                            submit(api, packet, device, 0, 0, reused)
+                        }
                         if (!reused) present()
                     } else {
                         if (!api.engine_browser_draw(e)) throw Error("Software rendering failed")
@@ -208,14 +251,49 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
                     // Background tabs and idle frames do not add pressure.
                     const delay = device && !reused && !globalThis.document?.hidden ? device.queueAge(end) : 0
                     api.engine_presented(e, us, plan, BigInt(switches), BigInt(reused), BigInt(Math.round(delay * 1000)))
+                    const motion = device?.rays && !reused && api.engine_browser_motion(e)
+                    if (motion && !globalThis.document?.hidden) {
+                        const current = device
+                        current.settle().then(() => {
+                            if (!closed && device === current && !globalThis.document?.hidden)
+                                api.engine_browser_completed(e, motion, BigInt(Math.round((performance.now()-start)*1000)))
+                        }, () => {}) // The next render handles device loss.
+                    }
                     presented = revision
                     switches = 0
                     return true
                 } catch (error) {
                     if (!device || error instanceof WebAssembly.RuntimeError) throw error
+                    if (device.rays && !device.lost && api.engine_browser_rays(e)) {
+                        device.rays.reset()
+                        api.engine_browser_tracer(e, -1n)
+                        options.onFallback?.(error)
+                        ++switches
+                        presented = undefined
+                        continue
+                    }
                     fallback(error, backend)
                 }
             }
+        },
+        // Optional event-driven loop. Wait for device completion and a
+        // display tick, without competing with an edit, export or restore.
+        async refine({signal, onProgress} = {}) {
+            let token = generation
+            while (host.refining && !signal?.aborted) {
+                const revision = api.engine_revision(e)
+                await Promise.all([new Promise(requestAnimationFrame), host.settle()])
+                if (closed || token !== generation || signal?.aborted ||
+                    api.engine_revision(e) !== revision || !host.refining) return false
+                if (!host.render()) return false
+                token = generation
+                if (onProgress) {
+                    const submitted = api.engine_revision(e)
+                    onProgress(Number(api.engine_preview_samples(e)))
+                    if (closed || token !== generation || api.engine_revision(e) !== submitted) return false
+                }
+            }
+            return !closed && !signal?.aborted
         },
         // Yield between samples. A render, device switch, scene edit or
         // close cancels the exposure without publishing a partial image.
@@ -223,10 +301,12 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
                       shutterUs = 0, onPose} = {}) {
             const software = backend === SOFTWARE
             if (closed || signal?.aborted || (!software && !device?.hdr) || !api.engine_running(e)) return false
-            samples ??= Number(api.engine_photo_samples(e))
+            const automatic = samples == null || samples === 0
+            if (automatic) samples = Number(shutterUs ? api.engine_browser_raster_samples(e) : api.engine_photo_samples(e))
             if (!Number.isInteger(samples) || samples < 2 || samples > 256) return false
             if (!Number.isInteger(shutterUs) || shutterUs < 0 || shutterUs > 1e9 ||
                 (shutterUs && typeof onPose !== "function")) return false
+            if (![aperture, focus, softness].every(Number.isSafeInteger)) return false
             const settings = [samples, aperture, focus, softness].map(BigInt)
             const token = ++generation
             const start = performance.now()
@@ -236,14 +316,75 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
             const oldW = Number(api.engine_width(e)), oldH = Number(api.engine_height(e))
             const fitted = oldW === width && oldH === height
             const w = fitted ? displayWidth : oldW, h = fitted ? displayHeight : oldH
-            if (!api.engine_resize(e, BigInt(w), BigInt(h))) return false
             let revision = api.engine_revision(e)
             const currentSize = () => Number(api.engine_width(e)) === w && Number(api.engine_height(e)) === h
             const canceled = () => closed || signal?.aborted || token !== generation ||
                 api.engine_revision(e) !== revision
             const bytes = BigInt(w * h * 4)
-            let out = 0n, complete = false
+            let out = 0n, complete = false, film = 0n
+            const rays = device?.rays
             try {
+                if (!software) {
+                    rays?.endFilm()
+                    api.engine_browser_prepare_photo(e, BigInt(!!shutterUs))
+                }
+                if (rays && !shutterUs) {
+                    const before = performance.now()
+                    film = api.engine_browser_ray_photo(e, ...settings, BigInt(w), BigInt(h))
+                    revision = api.engine_revision(e)
+                    if (film) {
+                        const plan = performance.now() - before
+                        const tiles = new DataView(api.memory.buffer).getUint32(Number(film)+80,true)
+                        const steps = samples * tiles
+                        for (let j=0; j<steps; ++j) {
+                            if (canceled() || !api.engine_browser_ray_step(e, BigInt(j))) return false
+                            try {
+                                if (device.lost) throw Error("Graphics device lost")
+                                rays.submit(api, film, {start: j===0, finish: (j+1)%samples===0})
+                                await device.settle()
+                                if (canceled()) return false
+                                if (device.lost) throw Error("Graphics device lost")
+                                if (j+1===steps) {
+                                    rays.publishFilm()
+                                    // The film sensor is independent of the
+                                    // interactive viewport and picking size.
+                                    if (canvas.width !== w) canvas.width = w
+                                    if (canvas.height !== h) canvas.height = h
+                                    present()
+                                    presented = undefined
+                                    complete = !!api.engine_browser_ray_exposed(e, micros(performance.now()-start), micros(plan))
+                                    if (!complete) return false
+                                }
+                            } catch (error) {
+                                if (canceled()) return false
+                                if (error instanceof WebAssembly.RuntimeError) throw error
+                                if (device.lost) {
+                                    fallback(error, backend)
+                                    host.render()
+                                    return false
+                                }
+                                // A failed compute submission cannot contribute to a
+                                // raster exposure. Restart from its first sample.
+                                api.engine_browser_tracer(e, -1n)
+                                api.engine_browser_prepare_photo(e, 0n)
+                                rays.reset()
+                                film = 0n
+                                presented = undefined
+                                options.onFallback?.(error)
+                                break
+                            }
+                            if ((j+1)%tiles === 0) onProgress?.((j+1)/tiles, samples)
+                        }
+                        if (complete) return true
+                    }
+                    if (automatic) {
+                        samples = Number(api.engine_browser_raster_samples(e))
+                        settings[0] = BigInt(samples)
+                    }
+                }
+                // Raster samples render through the ordinary view.
+                if (!api.engine_resize(e, BigInt(w), BigInt(h))) return false
+                revision = api.engine_revision(e)
                 if (software) {
                     out = api.engine_buffer(bytes)
                     if (!out) return false
@@ -268,6 +409,7 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
                     if (!software) {
                         try {
                             if (device.lost) throw Error("Graphics device lost")
+                            device.rays?.reset()
                             submit(api, packet, device, i, samples)
                             await device.settle?.()
                             if (canceled()) return false
@@ -295,16 +437,26 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
                 }
                 return true
             } finally {
+                if (film && !closed && token === generation) {
+                    rays.endFilm()
+                    if (!complete) api.engine_shutter_cancel(e)
+                }
                 if (out) api.engine_buffer_free(out, bytes)
                 if (!complete && !closed && token === generation) {
                     if (software) api.engine_shutter_cancel(e)
-                    if (currentSize()) api.engine_resize(e, BigInt(oldW), BigInt(oldH))
+                    if ((oldW !== w || oldH !== h) && currentSize())
+                        api.engine_resize(e, BigInt(oldW), BigInt(oldH))
                 }
             }
         },
         close() {
             ++generation
-            if (!closed && backend === SOFTWARE) api.engine_shutter_cancel(e)
+            controls?.close()
+            controls = null
+            if (!closed && api.engine_running(e)) {
+                api.engine_shutter_cancel(e)
+                if (device?.rays) api.engine_browser_tracer(e, 0n)
+            }
             if (!closed) device?.close()
             closed = true
             device = null

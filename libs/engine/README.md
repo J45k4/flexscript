@@ -19,13 +19,16 @@ and surface maps.
 ```sh
 mkdir -p build/render
 FLEXSCRIPT_LIB="$PWD/libs" flexscript examples/render/kitchen.flex -o build/render/kitchen
-build/render/kitchen --width 960 --samples 4 --stats
+build/render/kitchen --live
+build/render/kitchen --width 960 --stats
 flexscript examples/render/kitchen-page.flex -o build/render/kitchen-page
 build/render/kitchen-page --compiler flexscript
 ```
 
-Open `build/render/sunroom.html` locally. Click a surface to set focus,
-then select **Refine** and **Save PNG**. No server or network is required.
+Open `build/render/sunroom.html` locally. Choose **Walk** to move around
+using WASD and mouse look. In the native window press **Tab**. From a
+preset camera, click a surface to set focus, then select **Refine** and
+**Save PNG**. No server or network is required.
 
 ## Run Meridian
 
@@ -36,9 +39,9 @@ geometry, textures and lighting are generated locally.
 
 ![A brass orrery with a glowing sun, an enamel globe and a ringed planet reflected in a dark stone tabletop](../../examples/render/meridian.webp)
 
-*Studio lighting, 2,048 × 1,280, 128 samples. The native OpenGL renderer
-produced this frame with the capture command below. The WebP is for this
-guide only. The running example builds the scene from scratch.*
+*OpenGL reference frame with studio lighting, 2,048 × 1,280, 128 samples.
+The same capture command can now select path tracing. The running example
+builds the scene from scratch.*
 
 Run these commands from a writable checkout or unpacked library bundle
 with the matching compiler on `PATH`. For a checkout compiler, substitute
@@ -64,8 +67,10 @@ Press **P** to take a photo. **Shift-click** a surface to focus on it and
 shoot, or hold a finger still on a touch screen. The native window saves
 to `--capture` (default `meridian.png`). On the page you can also click
 the camera. When the download arrow appears, click it to save the PNG.
-Moving the view cancels an unfinished exposure. Meridian samples 16 times
-on supported GPU devices and four times on software.
+Moving the view cancels an unfinished exposure. Both viewers use
+[automatic photography](#automatic-photography). In the browser, a
+compatible WebGPU device traces 64 samples. The raster paths use 16
+samples on HDR graphics devices and four on software.
 The browser sizes its initial image to the display up to 1,440 pixels wide.
 Append `?width=2048` to the page URL to choose an explicit width for the
 viewer and PNG (320–4,096 pixels). A slower device may reduce it during
@@ -105,14 +110,16 @@ proxies. Images may be up to 8,192 pixels on either axis,
 
 | Target | Automatic choice and fallback |
 | --- | --- |
-| Linux desktop | Configured RDNA4 preview on compatible hardware, OpenGL 4.5 window, then software canvas |
-| Linux headless | Configured RDNA4 preview, surfaceless EGL OpenGL 4.5, then CPU RGBA |
-| Browser | WebGPU, WebGL 2, then Wasm rasterization and Canvas 2D |
+| Linux desktop | Vulkan ray queries when eligible. Raster fallback uses configured RDNA4, OpenGL 4.5 or a software canvas |
+| Linux headless | Vulkan ray queries when eligible. Raster fallback uses configured RDNA4, surfaceless EGL OpenGL 4.5 or CPU RGBA |
+| Browser | WebGPU compute rays when eligible, WebGPU raster, WebGL 2, then Wasm rasterization and Canvas 2D |
 | Wasm without a presenter | Software RGBA in linear memory |
 
 Explicit `ENGINE_GL`, `ENGINE_RDNA`, `ENGINE_WEBGPU`, `ENGINE_WEBGL2` and
-`ENGINE_SOFTWARE` requests are strict. Use `engine_backend(e)` to check the
-active device after rendering. AUTO can switch when the required features
+`ENGINE_SOFTWARE` requests are strict. `engine_backend(e)` identifies the
+presenter and raster device. `engine_preview_method(e)` identifies the last
+interactive image. A window can present a ray-traced frame through OpenGL
+or a canvas. AUTO can switch when the required features
 or buffers are unavailable. `engine_recover(e)` retries native selection
 and reuploads from the retained CPU assets. The browser presenter offers
 `await host.restore()`. Both preserve node IDs and local poses.
@@ -122,9 +129,94 @@ To opt into the [RDNA4 preview](../render/raster/README.md), set
 kernels, or use `engine_open_with_kernels(title,w,h,capacity,backend,dir)`.
 The preview accepts a perspective view, bounded triangle counts and a
 subset of materials. A scene using the full lighting stack, mapped normals,
-selection, a planar reflector or multi-sample photography uses the next
-compatible device in AUTO. The separate [RDNA4 path tracer](../render/path/README.md)
-remains available for film workflows.
+selection or a planar reflector uses the next compatible preview device
+in AUTO. [Automatic photography](#automatic-photography) selects a still
+renderer independently. It includes the [RDNA4 path tracer](../render/path/README.md)
+and needs no preview kernel directory.
+
+### Interactive ray tracing
+
+On Linux x86-64, `ENGINE_AUTO` looks for a discrete GPU first and then an
+integrated GPU. It needs a Vulkan 1.2 loader and driver with buffer device
+addresses, KHR acceleration structures, ray queries, deferred host operations,
+synchronization2 and push descriptors. The SDK ships the compute programs.
+No separate kernel directory, shader compiler or HSA installation is required
+for this path.
+
+In a browser, `ENGINE_AUTO` uses [WGSL compute](rays.wgsl) on a compatible
+WebGPU adapter. Flexscript builds one bounding volume hierarchy (BVH) per
+mesh and one over the instances in Wasm. Each node links to the first
+node beyond its subtree, so the GPU can skip a missed branch without a
+traversal stack. This runs on ordinary GPU shader cores. It needs no
+hardware ray-query extension. The [adapter](web-rays.js) compiles the
+shader once per device and keeps the image, history and filters on the GPU.
+WebGPU raster remains available if compute compilation or scene fitting
+fails. The adapter needs a secure context with WebGPU enabled. Both
+offline viewers embed the shader.
+
+Use a perspective camera, an active mesh, `ENGINE_SHADOW` and `ENGINE_POST`.
+The default adaptive profile and `ENGINE_FULL` allow ray tracing. The fixed
+`ENGINE_BALANCED` and `ENGINE_FAST` profiles, blended transparency or glass,
+selection outlines, technical overlays and orthographic views use raster
+passes. Alpha cutouts and thin, backlit fabric work on both tracers.
+Explicitly requesting `ENGINE_WEBGPU` pins the WebGPU rasterizer.
+
+Both tracers use the same path depth in motion and at rest. Each path
+can follow four indirect bounces. At a surface the preview tests the sun
+and samples a local emitter in proportion to its estimated contribution.
+Objects outside the image can block light and appear in reflections.
+
+* **Moving.** A fitted preview can trace fewer lighting paths while keeping
+  the camera, picking, visible materials and history at the display size.
+  The renderer resolves surfaces at pixel centres and reconstructs lighting
+  using object identity, surface orientation and depth. Where the lighting
+  grid misses a thin detail, it estimates contact shading from nearby depths
+  and restores the visible surface colour. It reprojects recent
+  samples from the previous view where those checks agree. A held drag with
+  no edits keeps the last image.
+* **Stationary.** Keep calling `engine_render(e)` while `engine_refining(e)`
+  is true. Each call accumulates one more jittered sample in linear light.
+  When lighting returns to full density, compatible history from the walk
+  contributes to the first few samples. Further samples reduce noise and resolve thin
+  edges. At 64 samples the renderer keeps the image for redraws. Scene edits
+  invalidate the history, including changes to offscreen lighting.
+* **Photograph.** Use [automatic photography](#automatic-photography)
+  for a separate, multi-bounce exposure at full mesh detail. A photograph
+  starts its own sample sequence. `engine_capture(e,path)` saves the current
+  preview at its existing sample count.
+
+In an event-driven viewer render once on startup, after edits and on window
+exposure or resize. Poll input between refinement frames. Set
+`engine_interacting(e,1)` during a drag to pause refinement while the pointer
+is held still. Call `engine_interacting(e,0)` and redraw on release. Once
+settled, wait for input. A continuously animated scene can simply call
+`engine_render(e)` each frame. See [Sunroom's event loop](../../examples/render/kitchen.flex).
+
+`engine_preview_method(e)` returns zero before a successful frame,
+`ENGINE_RAY_TRACED` for Vulkan ray queries or WebGPU compute and
+`ENGINE_RASTERIZED` for rasterization.
+`engine_preview_samples(e)` counts samples at the current pose, starting
+at one. For logs use `engine_preview_method_name(e)` and
+`engine_preview_reason_name(e)`. `engine_preview_reason(e)` returns zero
+when tracing or `ENGINE_RAY_NO_DEVICE`, `ENGINE_RAY_FEATURES`,
+`ENGINE_RAY_MEMORY`, `ENGINE_RAY_FAILED` or `ENGINE_RAY_PINNED` on raster.
+After a device failure use `engine_recover(e)` or `await host.restore()`
+in a browser to try discovery again.
+
+Each referenced mesh has one shared acceleration structure. The preview
+keeps meshes and their display-detail alternatives resident, uploads
+changed instance records and updates the top-level structure when needed.
+WebGPU refits the existing tree for small movements and sends only the
+changed node ranges. It repartitions on structural changes, widespread
+motion or after 120 refits. A new asset can require repacking the scene.
+The preview needs 68 bytes per pixel for its
+working buffers and RGBA output, plus scene storage and the presenter.
+An OpenGL window uses another four bytes per pixel for its display texture.
+If the working set exceeds `engine_limits`, the engine releases ray
+resources and uses the raster path. It can retry when the scene, size
+or budget changes.
+
+### Events and image access
 
 In a native window, drain events with `engine_update(e)` or read individual
 borrowed GUI events with `engine_poll(e)`. Both handle resize and quit.
@@ -133,7 +225,7 @@ and offer each event to each scene with `engine_event(e,event)`. It
 returns zero for input targeting a different window. A global quit applies
 to every scene. Check `engine_running(e)` before submitting another frame.
 Call `engine_render(e)` after updates and check its result. For a still,
-`engine_capture(e,path)` saves the last successful frame. `engine_rgba(e)`
+`engine_capture(e,path)` saves the last successful preview. `engine_rgba(e)`
 borrows its read-only top-down RGBA8 buffer. GL reads back at most once per
 completed image. Copy before the next render or resize. Call
 `engine_close(e)` once to release the scene,
@@ -153,7 +245,9 @@ const { instance } = await WebAssembly.instantiate(bytes)
 const scene = instance.exports.main()
 const host = await connectEngine(canvas, instance, scene)
 instance.exports.orrery_pose(scene, 800n)
-host.render()
+if (host.render()) await host.refine()
+// On the user's photo action
+if (await host.expose()) canvas.toBlob(savePNG)
 // When the view closes
 host.close()
 instance.exports.engine_close(scene)
@@ -161,9 +255,26 @@ instance.exports.engine_close(scene)
 
 Use BigInt for Flexscript integer arguments in JS. Avoid retaining memory
 views across Wasm calls that could grow memory. On a connected canvas,
-`host.render()` plans, submits and presents a frame in one call. An unchanged
+`host.render()` plans, submits and presents a frame in one call. A settled
 scene reuses the visible pixels. Call `host.render({force:true})` if another
 component has drawn over the canvas or cleared it.
+
+For an event-driven viewer, call `host.render()` on each edit and
+`await host.refine({signal,onProgress})` after motion stops. The optional
+helper waits for both GPU completion and an animation frame between
+samples. It stops on a new render, scene revision, exposure, abort or close.
+The callback receives the accumulated sample count. A viewer with its own
+frame loop can instead check `host.refining` and draw another frame.
+Use `await host.settle()` when measuring GPU completion on WebGPU.
+`host.backend` identifies the presenter. On WebGPU, `host.adapterInfo`
+returns the active adapter information exposed by the browser.
+
+The fourth argument to `connectEngine` accepts `{rayTracing:false}` to
+disable compute. By default the presenter skips known software WebGPU
+adapters for tracing. Use `{rayTracing:true}` to exercise the shader on
+such an adapter in tests. Normal scene, backend and budget checks still
+apply. For a served application, keep `web.js`, `webgpu.js`, `webgl.js`,
+`web-fps.js`, `web-rays.js` and `rays.wgsl` together.
 
 ## Hierarchy, cameras and visibility
 
@@ -181,6 +292,7 @@ component has drawn over the canvas or cleared it.
   a whole branch. `ENGINE_SELECTED` requests fine detail and a highlight.
   `ENGINE_OVERLAY` draws a technical overlay, `ENGINE_NO_SHADOW` suppresses
   casting, and `ENGINE_NO_CULL` retains a node outside the view.
+  `ENGINE_NO_COLLISION` excludes the entire branch from walking collisions.
 - `engine_camera(e,ex,ey,ez,tx,ty,tz,focal,near,far)` uses a Y-up eye and
   target. Focal length is the cotangent of half the vertical field of view
   in millionths. The default looks from (0,0,5000) at the origin.
@@ -207,9 +319,18 @@ component has drawn over the canvas or cleared it.
   latest visibility result.
 - `engine_fit(e,w,h)` sizes an interactive preview to a display. Native
   window polling and the canvas host use it automatically. Software previews
-  target 144,000 pixels or fewer. At larger display sizes adaptive quality
-  can reduce each axis to 85% or two thirds during sustained load. Use
-  `engine_width` and `engine_height` for the actual backing size. A browser
+  target 144,000 pixels or fewer. At larger display sizes the adaptive
+  profile can reduce each axis to 85% or two thirds during sustained load.
+  Raster scales its backing image. Ray previews scale their internal
+  lighting grid, keeping the display image and history allocated. Adaptive
+  WebGPU interaction starts with up to 230,400 lighting paths per frame
+  and adjusts that cap from completed frames. On release the engine
+  traces one lighting path per output pixel.
+  Storage limits can still shrink the entire preview to fit the memory
+  remaining after uploading the scene. When that would cost more than
+  half the requested resolution per axis the renderer falls back to
+  rasterization. Use `engine_width`
+  and `engine_height` after rendering for the actual backing size. A browser
   presenter can opt out with `{adaptiveResolution:false}` as the fourth
   argument of `connectEngine`. Headless renders keep their exact dimensions.
 
@@ -217,6 +338,108 @@ Groups with bounds entirely outside the frustum skip traversal. Occlusion
 uses conservative interiors of solid primitives, up to 32 screen rectangles.
 Arbitrary meshes, transparent materials and alpha cutouts cannot act as
 occluders.
+
+### First-person controls
+
+`engine_fps_create(e)` returns the engine's first-person controller. It
+borrows the current view on first use and lives until `engine_close(e)`.
+Creating it again returns the same handle. Camera movement works on all
+presenters and offscreen. Input capture is optional.
+
+```flex
+let fps=engine_fps_create(e);
+engine_fps_attach(fps,player,1650);  // Once, 1.65 m above the local origin
+engine_fps_mouse(fps,dx,dy);         // In the game's input loop
+engine_position(e,player,x,y,z);     // From the game simulation
+engine_render(e);
+```
+
+**Mounting.** Attach to any live node, including a player's head, a
+vehicle seat or a camera rig. Use height zero for a node at eye level.
+`engine_fps_offset(fps,x,y,z)` replaces the full local offset. The eye
+inherits translation, rotation and uniform scale. The viewing direction
+inherits rotation, including roll. A new mount looks down its local −Z
+axis. Updating the height of the same mount keeps the current look angles.
+The engine resolves the view after parent transforms and before visibility
+or a photo. `engine_fps_eye(fps)` and `engine_fps_forward(fps)` borrow
+the resolved XYZ eye in mm and world direction in millionths. Read them
+after a successful render.
+
+`engine_fps_subject(fps)` returns the current mount ID, or zero. Passing
+`engine_fps_attach(fps,0,0)` or removing the mount freezes the latest
+view. A manual camera or `engine_track` takes over the view as well.
+`engine_fps_from_view(fps)` starts independent walking at the current
+camera and resets fractional movement. Walking uses a level horizon.
+`engine_fps_player(fps,feet,eye_height)` copies a `game_character` or
+three signed XYZ words each tick when there is no retained player node.
+
+**Looking.** Use `engine_fps_angles(fps,yaw,pitch)` for absolute angles,
+`engine_fps_look(fps,dyaw,dpitch)` for deltas, or `engine_fps_mouse(fps,dx,dy)`
+for pixel deltas with Y down. Positive yaw turns right. Positive pitch
+looks up and is limited to ±89,000 millidegrees. Read the local angles with
+`engine_fps_yaw` and `engine_fps_pitch`. `engine_fps_sensitivity(fps,120)`
+sets millidegrees per pixel. `engine_fps_lens(fps,1500000,10,100000)`
+sets focal length and clip planes using the same units as `engine_camera`.
+
+**Game input.** `engine_fps_input(fps,held,dx,dy,elapsed_us)` samples
+mouse deltas and movement together. W, S, A and D use bits 1, 2, 4 and 8.
+Read `engine_fps_held(fps)` for the latest mask. On a mount, the game
+applies movement to its own body. See the [fixed-tick example](../../docs/game.md#attach-a-first-person-camera).
+`engine_fps_moving(fps)` reports whether this input sample changed the
+camera. A game can also move the mount without input.
+
+**Walking without a player.** Set the eye directly with
+`engine_fps_position(fps,x,y,z)`. `engine_fps_step(fps,held,elapsed_us)`
+walks on a level XZ plane relative to yaw. It normalizes diagonals, carries
+fractional mm and caps long pauses at 100 ms. Set `engine_fps_speed(fps,3500)`
+in mm/s. To enable wall sliding, call `engine_fps_collision(fps,1)` and
+configure `engine_fps_body(fps,220,1800,1650)` with the body's horizontal
+half-width, total height and eye height in mm. Start clear of obstacles.
+
+The optional `engine_collision_solids(e)` returns a borrowed `game_solids`
+snapshot refreshed on geometry or membership changes. Each active mesh
+contributes a conservative world-axis-aligned box, independent of the
+camera and display LOD. Hidden branches, overlays and `ENGINE_NO_COLLISION`
+branches are skipped. A hollow room built as one mesh would produce a
+solid box. Model the walls individually or supply the game with authored
+colliders. Games can use `game_walk` for gravity, jumping and steps on
+their own simulation clock.
+
+**Native input.** In a single-window viewer, `while engine_fps_update(fps)
+{engine_render(e);}` handles window events, mouse look, walking and the
+interaction flag. For a custom event loop, enable `engine_fps_controls(fps,1)`,
+drain `engine_poll(e)` or forward events with `engine_event`, then call
+`engine_fps_sample(fps)` once. Set the interaction flag from the game's
+motion state. Use `engine_fps_controls(fps,0)` to release capture. Mouse
+movement turns the camera without a button held. Backends without
+relative pointer mode track the cursor inside the focused window.
+
+**Browser input.** `host.firstPerson()` connects the canvas and keyboard
+to the same controller. Call `controls.update(elapsedUs)` once per frame
+with integer microseconds. It returns whether the sample changed the
+camera. Use `controls.handle` to attach a player from Wasm and
+`controls.held` for the movement mask. For event-driven rendering use
+`{onInput,onExit}` as in [Sunroom](../../examples/render/kitchen.html).
+
+Click the canvas to lock the mouse or call `controls.capture()` directly
+in the gesture that enters first-person mode. The browser needs that
+gesture before it can hide and confine the cursor.
+
+```js
+let controls
+play.onclick = () => {
+    controls = host.firstPerson({onExit() { controls.close() }})
+    controls.capture()
+}
+```
+
+`controls.mouseMode` starts at `"drag"`. During capture it changes to
+`"requesting"`, then `"locked"` when `controls.locked` is true. If the
+browser denies capture or lacks the API, `"unlocked"` lets the mouse
+turn the camera over the canvas, up to its edges. Neither mode requires
+holding a button. Touch input uses drag. Pass `{pointerLock:false}` for
+drag only. Blur clears keys. `controls.close()`, a new call to
+`host.firstPerson()` or `host.close()` releases the listeners and lock.
 
 ### Display detail
 
@@ -296,10 +519,12 @@ bindings and pass agree. Transparent objects retain stable back-to-front
 order by centre depth. Intersecting transparent geometry can still need
 separate meshes.
 
-The GL and WebGPU adapters generate mip chains for surface maps once at
+The GL and WebGPU raster paths generate mip chains for surface maps once at
 upload. LOD uses gradients from before the UV wrap, and averaged normal
 length increases roughness on distant detail. The memory estimate includes
 the whole chain. Texture transfer counters count the original pixels.
+WebGPU rays sample the original surface maps bilinearly and use the
+prefiltered environment atlas. Each map upload includes its two dimensions.
 Software samples colour bilinearly. At full quality it builds smaller
 levels on first use for distant opaque colour textures and selects a level
 per clipped triangle. Alpha-tested and blended textures keep their original
@@ -356,8 +581,9 @@ Add up to four local lights with
 `engine_emitter(e,index,x,y,z,rgb,range,radius,intensity)`. Slots are 0–3,
 lengths in mm and intensities in thousandths. Light RGB channels are linear
 energy ratios. Zero range disables a lamp. `engine_light(e,x,y,z,rgb,range)`
-is a shortcut for slot zero. Emissive materials brighten themselves. Place
-an emitter to illuminate their surroundings.
+is a shortcut for slot zero. Emissive materials brighten themselves and
+can contribute to traced reflections and indirect light. Place an explicit
+emitter for direct illumination across devices.
 
 Use `engine_softbox(e,index,x,y,z,tx,ty,tz,w,h,roll,rgb,range,intensity)`
 in any of the same four slots for a one-sided rectangular light. Aim its
@@ -371,10 +597,24 @@ engine_softbox(e,1,-2400,3300,1900,0,0,0,1800,410,15000,0xffdfac,6200,220);
 ```
 
 Calling `engine_emitter` again replaces the panel with a spherical lamp.
-On GPUs the shader integrates the projected solid angle and approximates
+The GPU raster shader integrates the projected solid angle and approximates
 the specular integral using the four corners in GGX half-vector space.
 Software uses a directional approximation with the average half extent.
-Only the key sun casts a shadow map.
+Only the key sun casts a shadow map. The Vulkan tracer samples the actual
+rectangle and tests visibility to the sampled point.
+
+Full-quality raster frames with shadows and post-processing also estimate
+how much skylight and local illumination each surface receives. The SDK
+voxelizes shadow casters in world space, including objects outside the
+camera, so a table shades the floor under it even in a room with no sun.
+The same field works with `engine_indirect` and shadows when post is off.
+The 128³ field uses six R8 levels (2,396,736 bytes on the GPU), plus
+CPU coverage counts and a record per node. Meshes, poses, cutouts and
+visibility changes update the affected regions. A change to the camera,
+light or surface tint reuses existing coverage. Large changes in scene
+extent can trigger a full refit. Alpha-blended surfaces, hidden nodes,
+overlays and `ENGINE_NO_SHADOW` objects do not block these rays.
+Thin details below the cell size can lose contrast.
 
 Use `engine_effects(e,flags,shadow_size,exposure)` to replace the automatic
 pass policy. This also suppresses automatic probe creation and uses a point
@@ -387,11 +627,11 @@ overlays and post-processing. It can add a depth prepass for large scenes.
 `engine_reflector(e,id,local_y,strength)` marks one horizontal mirror on
 an opaque node. Use 0–1,000 strength and a perspective view from above.
 
-The shared [GPU shaders](../render/shaders/engine-fragment.seta) use GGX,
+The shared [raster shaders](../render/shaders/engine-fragment.seta) use GGX,
 Smith masking, Fresnel, image lighting and a clearcoat layer. Full quality
 with floating-point post targets adds linear HDR, depth-based contact
 shading, bloom, edge reconstruction and a filmic display curve. The key
-light casts shadows. Local lights approximate finite emitters. Glass
+light casts directional shadows. Local lights use approximate soft shadows. Glass
 samples the opaque image, so it cannot refract offscreen content or another
 pane. The mirror draws opaque geometry at half resolution. Software uses
 per-vertex lighting and simpler map, shadow and post filters. It omits the
@@ -402,36 +642,118 @@ contact filter on full-quality HDR perspective images. Radius in mm
 (1–100,000) limits the search for nearby surfaces. Occlusion 0–2,000
 controls attenuation and bounce 0–1,000 controls diffuse colour picked up
 from those surfaces. A radius of zero restores the standard filter. This
-estimate uses visible colour and depth. It cannot shade from offscreen
-surfaces or trace multiple bounces. Photography varies the sample
-directions across the exposure.
+screen-space estimate uses visible colour and depth alongside the
+world-space shadow field. Radius and occlusion also control the reach
+and strength of the field's ambient shading. The ray preview uses these
+settings to adjust the near-field contribution of the first bounce. Traced
+photos integrate indirect light without that adjustment.
+
+### Automatic photography
 
 For native photography, call `engine_photo(e,path,samples,aperture,focus,softness)`
 or `engine_expose(e,out,samples,aperture,focus,softness)` with a caller-owned
-RGBA8 buffer. Use `engine_photo_samples(e)` for the SDK's interactive
-sample count, also the default for `host.expose()`. A result of one
+RGBA8 buffer. Pass `ENGINE_AUTO` for `samples` to let the engine select
+both the rendering method and its sample count at capture time. If the
+tracer cannot start, the engine uses the raster device's sample budget.
+An explicit count is preserved across fallback. For a photo taken across
+event polls, query `engine_photo_samples(e)` when the shutter opens.
+This is also the default for `host.expose()`. A result of one
 means the presenter can save its current frame. More than one sample
 requests full quality and restores the camera and quality policy afterwards.
-The sample count is 1–256, aperture
-is pupil **radius** in mm, focus is axial distance in mm (0 uses the
-target), and softness is the sun's angular radius in milliradians. Use a
+Explicit sample counts range from 1 to 256. Aperture is pupil **radius**
+in mm, focus is axial distance in mm (0 uses the target), and softness
+is the sun's angular radius in milliradians. Use a
 perspective view for nonzero aperture. GL with post combines the exposures
-in a 32-bit floating-point linear buffer before tone mapping. Other paths,
-including an insufficient float-target budget, use an approximate linear
-average of display samples. This is sampled raster photography.
+in a 32-bit floating-point linear buffer before tone mapping. Software and
+the fallback for insufficient float-target memory use an approximate linear
+average of display samples. The path tracers accumulate linear radiance,
+use measured variance to filter the result, then apply bloom and the
+display curve. The HSA sensor also models lens falloff.
 
-In a browser,
-`await host.expose({samples:16, aperture:58, focus:5550, softness:85})`
-renders at the requested dimensions even when the interactive preview is
-smaller. On WebGPU and WebGL 2 this requires floating-point targets and
-`ENGINE_POST` and accumulates into an RGBA16F target. Software uses the
-same display-sample accumulator as native, also available directly via
-`engine_expose` in Wasm without a presenter. The presenter yields to
-the browser between samples. Supply an AbortSignal in `signal` or call
-`host.render()` to interrupt it. An optional `onProgress(done,total)`
-receives the submitted sample count. A false return means the exposure was
-interrupted, unsupported or over budget. The presenter never publishes a
-partially accumulated photo.
+On native Linux, `ENGINE_AUTO` chooses between these methods for a still.
+
+| Request and available resources | Method |
+| --- | --- |
+| `ENGINE_AUTO` (0) for `engine_photo` or `engine_expose` | Choose the best compatible renderer and its recommended count |
+| One sample | Submit one interactive frame, which can be ray traced |
+| 2–7 samples | Fast sampled rasterization |
+| 8–256 samples and a compatible perspective scene | Try Vulkan ray queries first, then the HSA gfx1201 tracer. Both trace up to three bounces below 32 samples and five thereafter |
+| No compatible tracer, unsupported scene, insufficient working memory or recoverable device failure | Rasterize the full exposure on the best supporting preview device |
+
+Both tracers require `ENGINE_SHADOW` and `ENGINE_POST`. They use original
+mesh detail, transformed instances, texture and material maps, the sun,
+finite lights, the environment, thin sheets, reflection and single
+scattering in air. They build acceleration structures from all
+active meshes so offscreen geometry can cast shadows, reflect and return
+light. Their sampling and reconstruction differ, so their images can
+differ even with the same sample count.
+
+Blended materials and refractive glass use the HSA tracer when available.
+For direct light through glass it approximates one tinted pane
+per instance, including reflection losses at both interfaces. Camera
+and bounce rays refract at the surfaces. This approximation does not
+focus transmitted sunlight into caustics. Selection and technical
+overlays and orthographic cameras use rasterization. The HSA path also
+requires meshes with at most 65,535 triangles and coordinates in its
+supported range. Explicit GL and software requests stay on those
+devices. An explicitly requested RDNA device requires a supported RDNA
+path. Browser photography uses the browser presenter.
+
+The recommended sample count is 64 when the scene, current device and
+memory budget support tracing, 16 on an HDR graphics presenter, four
+on software, or one for a presenter that can only save a frame.
+At low sample counts fine
+highlights and indirect illumination can still show noise. A stationary
+photo can also be integrated between event polls with
+`engine_photo_sample(e,out,i,count,aperture,focus,softness)`. Supply
+indices in order starting at zero, with the same camera, scene and
+lens settings. Only the last call needs an output buffer. Changing the
+scene or lens cancels the still on the next step. A redraw, recovery,
+`engine_shutter_cancel(e)` or closing the engine releases unfinished
+photo resources. A traced photo leaves the preview image intact.
+
+The film working set counts the live preview against the configured
+nonzero `engine_limits` budget. Vulkan uses at most 2,097,152 working
+pixels per tile at 52 bytes per pixel, subject to the device's storage
+range. HSA also caps storage at half the GPU's memory. Large frames use
+overlapping tiles with identical
+full-frame sampling coordinates. A 16-pixel margin covers eight pixels
+of variance filtering and eight of optical bloom on each interior edge.
+Once the shot resolves, the temporary acceleration structures, textures,
+modules and tile storage are released. The preview device stays available.
+Precompiled kernels ship with the SDK. To rebuild from the source checkout,
+run `python3 scripts/gen-engine-rays.py` for Vulkan (glslangValidator and
+spirv-val required) or `FLEXSCRIPT=/path/to/flexscript python3 scripts/gen-engine-film.py`
+for HSA. Append `--check` to compare against the checked-in bundles.
+
+In a browser, `await host.expose({aperture:58, focus:5550, softness:85})`
+uses the requested dimensions even when the interactive preview is
+smaller. Omit `samples` or set it to zero for automatic selection. For a
+specific count use 2–256. On WebGPU, eligible stills of 8–31 samples use
+three bounces and 32–256 use five. The compute tracer uses the same
+perspective, lighting and material requirements as the WebGPU preview,
+independently of the interactive quality profile. A moving shutter,
+glass, alpha blending, technical overlays and selection use rasterization.
+
+The WebGPU film borrows compatible immutable meshes, maps and mesh BVHs
+from the preview. It builds its own full-detail instance tree. It stores
+linear radiance and variance in 32-bit floats and denoises at three scales
+before bloom and tone mapping. A tile holds at most 524,288 working pixels
+at 48 bytes each, with the same 16-pixel overlap as native. A separate
+RGBA8 texture holds the completed crops. Only the final image is presented.
+The photo can be larger than the preview. Use `canvas.width` and
+`canvas.height` for the published image dimensions. The preview keeps
+its own size and history for picking, cancellation and the next render.
+
+If tracing cannot start, the automatic count drops to the raster budget.
+WebGPU and WebGL 2 raster photos require floating-point targets and
+`ENGINE_POST` and accumulate into RGBA16F. Software uses the same
+display-sample accumulator as native, also available via `engine_expose`
+in Wasm without a presenter. The presenter yields to the browser between
+samples. Supply an AbortSignal in `signal` or call `host.render()` to
+interrupt it. An optional `onProgress(done,total)` reports progress in
+full-frame sample equivalents across tiles. A false return means the
+exposure was interrupted, unsupported or over budget.
 
 ### A moving exposure
 
@@ -483,9 +805,15 @@ one asynchronous completion marker to notice when the GPU falls behind.
 `engine_work_us(e)` returns the last timing input, the greater of CPU
 submission time and the age of unfinished work at the marker. It is an
 estimate of load. `ENGINE_FRAME_US` reports CPU time separately.
-`engine_interacting(e,1)` favours
-responsiveness, and `engine_interacting(e,0)` requests restoration.
-Stationary frames restore detail. For a fixed policy use `ENGINE_FULL`,
+Vulkan waits for each frame and uses those timings to keep full lighting
+density when the GPU can sustain the requested rate.
+For adaptive WebGPU camera motion the presenter also times completion of
+submitted ray frames. Four slow frames lower the lighting sample cap. Ten
+fast frames can raise it. Stationary samples do not adjust this cap.
+`engine_interacting(e,1)` favours responsiveness, and
+`engine_interacting(e,0)` requests full sampling again. These timing
+decisions preserve display-space LOD, shadow maps, local shadows, haze,
+reflections and the display curve. For a fixed policy use `ENGINE_FULL`,
 `ENGINE_BALANCED` (coarser LOD, half shadow size, no post or mirror) or
 `ENGINE_FAST` (also skips depth prepass and shadows).
 If a frame exceeds the memory budget, adaptive mode tries less expensive
@@ -493,8 +821,18 @@ quality levels on the current GPU before switching devices. It remembers
 the affordable level across idle frames. A larger budget or smaller
 working set lets it try the higher levels again.
 
-Read `engine_stat(e,field)` after a successful frame. Counters describe
-the last internal sample of a photograph except for its exposure totals.
+Read `engine_stat(e,field)` after a successful frame. For a raster photo
+the counters describe the last internal sample except for exposure totals.
+`engine_photo_method(e)` reports `ENGINE_PATH_TRACED`,
+`ENGINE_RASTERIZED` or, for a single preview frame, `ENGINE_RAY_TRACED`,
+independently of `engine_backend(e)`. For logs,
+use `engine_photo_method_name(e)` and `engine_photo_reason_name(e)`.
+Traced stills report the whole scene in `ENGINE_INSTANCES` and
+`ENGINE_TRIANGLES`, peak working memory in `ENGINE_GPU_BYTES`, retained
+preview memory in `ENGINE_RESIDENT_BYTES`, and the bounce limit and tile
+count through `engine_photo_bounces(e)` and `engine_photo_tiles(e)`.
+Ray previews report the camera-visible set separately from the active
+instances used by secondary rays. Traced photos skip visibility culling.
 
 | Fields | Meaning |
 | --- | --- |
@@ -502,9 +840,12 @@ the last internal sample of a photograph except for its exposure totals.
 | `ENGINE_VISIBLE`, `ENGINE_CULLED`, `ENGINE_GROUPS_CULLED`, `ENGINE_OCCLUDED`, `ENGINE_COARSE` | Visible and rejected geometry, skipped branches, occlusion and display LOD |
 | `ENGINE_PASSES`, `ENGINE_BATCHES`, `ENGINE_DRAW_CALLS`, `ENGINE_TRIANGLES`, `ENGINE_SHADOW_UPDATES` | Planned pass mask and batch count, actual submissions including filters, triangles executed and shadow refreshes. Cached frames issue zero draws and zero triangles |
 | `ENGINE_UPLOAD_BYTES`, `ENGINE_GEOMETRY_BYTES`, `ENGINE_TEXTURE_BYTES`, `ENGINE_INSTANCE_BYTES`, `ENGINE_UNIFORM_BYTES` | Data sent to the device, total and by class |
+| `ENGINE_DISPATCHES`, `ENGINE_AS_BUILDS` | Vulkan or WebGPU compute dispatches and acceleration structures built or refitted this frame. A changed ray preview runs six dispatches. A settled one runs zero |
+| `ENGINE_RAY_WIDTH`, `ENGINE_RAY_HEIGHT` | Lighting grid of the last ray preview, or zero without one. Compare with `engine_width(e)` and `engine_height(e)` for the displayed image |
+| `ENGINE_PRESENT_BYTES` | RGBA bytes uploaded to the window for a traced preview, included in `ENGINE_UPLOAD_BYTES`. Zero offscreen and on WebGPU, which copies the output on the GPU |
 | `ENGINE_GPU_BYTES`, `ENGINE_RETIRED`, `ENGINE_CACHE_HITS`, `ENGINE_FALLBACKS` | Estimated SDK allocations excluding driver overhead, eviction count, reuse and device changes |
 | `ENGINE_BUDGET_STEPS` | Optional probe or quality reductions needed to fit this frame into the device memory budget |
-| `ENGINE_PLAN_US`, `ENGINE_FRAME_US` | CPU planning and frame submission time in microseconds. Asynchronous GPU execution can outlast submission |
+| `ENGINE_PLAN_US`, `ENGINE_FRAME_US` | Planning and total frame time in microseconds. Vulkan waits for tracing to complete. WebGPU preview work can outlast submission |
 | `ENGINE_SAMPLES`, `ENGINE_LINEAR_SAMPLES`, `ENGINE_EXPOSURE_US` | Completed sample count, samples integrated before tone mapping and total time before PNG encoding |
 
 The [regression benchmark](../../tests/render/engine.flex) uses 1,024
@@ -527,6 +868,25 @@ time, median completion latency and the 95th percentile in microseconds.
 From a checkout or unpacked library bundle, run the CPU suite or enable EGL and the Node
 Wasm tests. The optional Chromium test exercises both graphics APIs using
 SwiftShader, compares presented frames and checks the offline controls.
+On a ray-query GPU add `--rays` for preview and photo tests, including
+reprojection, occlusion, incremental updates, resource recovery, cancellation
+and tile seams. This also runs the [Sunroom benchmark](../../tests/render/ray-kitchen.flex).
+It discards eight warm-up moves and reports the median and 95th percentile
+of 61 timed camera moves, then checks the 64-sample image, idle redraw
+and a single lemon edit. Add `--window` to include presentation. On an HSA
+gfx1201 device, add `--film` to exercise glass and its coloured shadows.
+
+After `--web`, pass `--rays` to the Chromium harness to test the actual
+embedded WGSL module. The orrery module supplies a small test scene for
+shadow, reflection, refit, cancellation and tile checks. The kitchen
+module measures 61 warmed camera moves per profile, including WebGPU
+completion, and compares the last moving frame and the first stopped
+frame with a settled view at the same pose. It optionally takes a
+path-traced photo. Use `--hardware`
+for a physical Vulkan adapter. Without it, the harness enables compute
+on SwiftShader for correctness tests. The larger kitchen test is intended
+for hardware. Set `FLEXSCRIPT_RAY_CAPTURE=build/render/web` to write the
+first, settled, moving and photo frames as PNGs with that prefix.
 
 ```sh
 mkdir -p build
@@ -535,9 +895,14 @@ build/test-render --compiler flexscript
 build/test-render --compiler flexscript --engine-gl --web
 build/test-render --compiler flexscript --benchmark
 SDL_VIDEODRIVER=offscreen build/test-render --compiler flexscript --gpu --window
+SDL_VIDEODRIVER=offscreen build/test-render --compiler flexscript --rays --window
 node tests/render/browser.mjs build/render/orrery.wasm chromium
 node tests/render/browser.mjs build/render/orrery.wasm chromium --compact --photo
 node tests/render/browser.mjs build/render/kitchen.wasm chromium --compact --photo
 node tests/render/browser.mjs build/render/kitchen.wasm chromium --compact --webgl
+node tests/render/browser.mjs build/render/kitchen.wasm chromium --hardware --compact --webgl --photo
 node tests/render/browser.mjs build/render/kitchen.wasm chromium --compact --software --photo
+node tests/render/browser.mjs build/render/orrery.wasm chromium --rays
+node tests/render/browser.mjs build/render/orrery.wasm chromium --hardware --rays
+node tests/render/browser.mjs build/render/kitchen.wasm chromium --hardware --rays --photo
 ```

@@ -4,7 +4,7 @@ fn kernel(index,input,output,count) {
     let q=input+index*64;let c=load64(q+56);
     if c && !pt_trace(q,load64(q+48),1) {
         let p=output+index*160+56;
-        store64(p,film_sum(load64(p),c));
+        store64(p,film_sum(load64(p),load64(q+56)));
     }
     return 0;
 }

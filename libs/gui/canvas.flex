@@ -40,6 +40,20 @@ fn gui_pixels(window,pixels,width,height,pitch,bytes) {
         store64(p+16,texture);store64(p+88,width);store64(p+96,height);
     }
     gui_metrics_add(3,1);gui_metrics_add(4,width*height*4);if gui__int("SDL_UpdateTexture",load64(p+16),0,pixels,pitch,0,0)<0 {return gui__sdl_error();}
+    return gui__draw_pixels(p);
+}
+// Redraw the last streaming texture after an expose. A device reset can
+// discard it, in which case the owner must resubmit the original pixels.
+fn gui_pixels_repeat(window,width,height) {
+    let p=gui__record(window);
+    if !p || !load64(p+8) || !load64(p+16) || load64(p+88)!=width || load64(p+96)!=height {return 0;}
+    return gui__draw_pixels(p);
+}
+fn gui__draw_pixels(p) {
+    if gui__native {
+        let g=load64(p+8);gui_metrics_add(1,1);
+        return gr_texture_draw(g,load64(p+16),0,0,load64(g+112),load64(g+120));
+    }
     gui_metrics_add(1,1);if gui__int("SDL_RenderCopy",load64(p+8),load64(p+16),0,0,0,0)<0 {return gui__sdl_error();}return 1;
 }
 fn gui_present(window) {

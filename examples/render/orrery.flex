@@ -6,8 +6,19 @@ fn or_stat(e,name,field) {
     h_print(2,name);h_print(2,h_int(engine_stat(e,field)));return 0;
 }
 fn or_stats(e) {
-    h_print(2,engine_backend_name(e));
-    or_stat(e,"  visible ",ENGINE_VISIBLE);or_stat(e,"  draws ",ENGINE_DRAW_CALLS);
+    if engine_photo_method(e)==ENGINE_PATH_TRACED && engine_stat(e,ENGINE_SAMPLES) {
+        h_print(2,engine_photo_method_name(e));
+        or_stat(e,"  instances ",ENGINE_INSTANCES);or_stat(e,"  triangles ",ENGINE_TRIANGLES);
+    }else {
+        h_print(2,engine_backend_name(e));
+        if engine_stat(e,ENGINE_SAMPLES) && engine_photo_method(e)==ENGINE_RASTERIZED {
+            h_print(2,h_cat3("  raster (",engine_photo_reason_name(e),")"));
+        }else {
+            h_print(2,h_cat("  ",engine_preview_method_name(e)));
+            or_stat(e,"  dispatches ",ENGINE_DISPATCHES);
+        }
+        or_stat(e,"  visible ",ENGINE_VISIBLE);or_stat(e,"  draws ",ENGINE_DRAW_CALLS);
+    }
     or_stat(e,"  transforms ",ENGINE_TRANSFORMS);or_stat(e,"  uploaded B ",ENGINE_UPLOAD_BYTES);
     or_stat(e,"  geometry B ",ENGINE_GEOMETRY_BYTES);or_stat(e,"  GPU B ",ENGINE_GPU_BYTES);
     or_stat(e,"  plan us ",ENGINE_PLAN_US);or_stat(e,"  frame us ",ENGINE_FRAME_US);
@@ -97,6 +108,8 @@ fn or_live(e,offset,tour,lighting,shot,output) {
             orrery_pose(e,time);
             if !orrery_view(e,shot,time*tour,inspect,yaw,pitch,zoom) || !engine_render(e) {return 0;}
             dirty=0;sample=0;
+        }else if !sample && engine_refining(e) {
+            if !engine_render(e) {return 0;}
         }
         if want && paused {
             focus=orrery_focus(shot);
@@ -119,7 +132,7 @@ fn or_live(e,offset,tour,lighting,shot,output) {
             }else if sample==count {sample=0;}
             else {sample=sample+1;}
         }
-        if paused {gui_delay(16);}
+        if paused && !sample && !dirty && !engine_refining(e) {gui_wait(250);}
     }
     return 1;
 }
@@ -158,11 +171,8 @@ fn main(argc,argv) {
         engine_close(e);h_assert(ok,"live rendering failed");return 0;
     }
     engine_profile(e,ENGINE_FULL,16667);
-    if !samples {
-        samples=1;
-        if shutter {samples=12;}
-        if !raw && frames==1 && engine_backend(e)==ENGINE_GL {samples=32;}
-    }
+    if !samples && shutter {samples=12;}
+    if !samples && (raw || frames>1) {samples=1;}
     let buffer=0;let bytes=width*height*4;
     if (raw || shutter) && samples>1 {buffer=engine_buffer(bytes);h_assert(buffer,"frame buffer allocation failed");}
     i=0;
@@ -171,7 +181,7 @@ fn main(argc,argv) {
         orrery_pose(e,time);h_assert(orrery_view(e,shot,time*tour,-1,0,0,1000),"camera failed");
         if shutter {h_assert(or_motion(e,buffer,samples,aperture,focus,softness,shutter,time,tour,shot),"moving exposure failed");}
         else if buffer {h_assert(engine_expose(e,buffer,samples,aperture,focus,softness),"exposure failed");}
-        else if !raw && i==frames-1 && samples>1 {
+        else if !raw && i==frames-1 && samples!=1 {
             h_assert(engine_photo(e,output,samples,aperture,focus,softness),"exposure failed");
         }else {h_assert(engine_render(e),"render failed");}
         if !i || i==frames-1 {or_stats(e);}

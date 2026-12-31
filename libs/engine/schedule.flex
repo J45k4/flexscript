@@ -1,5 +1,6 @@
 import "visibility.flex";
 import "environment.flex";
+import "occlusion.flex";
 
 global ENGINE_SHADOW_PASS=0;
 global ENGINE_DEPTH_PASS=1;
@@ -107,24 +108,26 @@ fn en_casts(e,n) {
 // The first reflective material gets a studio probe without application
 // setup. Keep it as the lighting for the scene even as objects leave the
 // frustum. An explicit probe, clear, or effects policy takes precedence.
+fn en_studio_surface(m) {return load64(m+40) || load64(m+32)>500;}
+fn en_default_studio(e) {
+    if engine_studio(e) {store64(e+6912,1);}
+    else {store64(e+6912,3);}
+    return 1;
+}
 fn en_defaults(e,count) {
     if !load64(e+6904) || load64(e+6912) || !load64(e+152) || !count ||
        engine_backend(e)==ENGINE_RDNA {return 1;}
     let list=load64(e+416);let i=0;
     while i<count {
         let n=load64(list+i*8);let m=en_mat(e,load64(n+48));
-        if load64(n+352)!=5 && (load64(m+40) || load64(m+32)>500) {
-            if engine_studio(e) {store64(e+6912,1);}
-            else {store64(e+6912,3);}
-            return 1;
-        }
+        if load64(n+352)!=5 && en_studio_surface(m) {return en_default_studio(e);}
         i=i+1;
     }
     return 1;
 }
 fn en_reflection(e,p) {
     let n=en_node(e,load64(p+240));let active=0;
-    if n && engine_visible(e,load64(n)) && engine_quality(e)==2 &&
+    if n && engine_visible(e,load64(n)) && en_scene_quality(e)==2 &&
        engine_backend(e)>=ENGINE_GL && engine_backend(e)<=ENGINE_WEBGPU &&
        !render_view_proj(e+1024) && load64(n+352)==ENGINE_OPAQUE_PASS &&
        load64(n+184)>999990 && (load64(e+168)&ENGINE_POST) && load64(p+184) {
@@ -146,16 +149,16 @@ fn en_reflected(e,n,p) {
 // draws keep stable instance slots even when the light or camera moves.
 fn en_shadows(e,count) {
     let p=engine_packet(e);let size=0;
-    if (load64(e+168)&ENGINE_SHADOW) && load64(e+288) && count && engine_quality(e) {
+    if (load64(e+168)&ENGINE_SHADOW) && load64(e+288) && count && en_scene_quality(e) {
         size=load64(e+336);
         if load64(e+6904) {
-            let side=en_max(engine_width(e),engine_height(e));
+            let side=en_max(load64(e+17328),load64(e+17336));
             size=256;
             while size<side && size<2048 {size=size*2;}
             if engine_backend(e)==ENGINE_SOFTWARE {size=en_min(size,512);}
             if engine_backend(e)==ENGINE_RDNA {size=0;}
         }
-        if size && engine_quality(e)==1 {size=en_max(32,size/2);}
+        if size && en_scene_quality(e)==1 {size=en_max(32,size/2);}
     }
     if size!=load64(p+24) {store64(e+464,1);}
     store64(p+24,size);store64(p+120,0);
@@ -223,14 +226,13 @@ fn en_emit(e,pass,index,n) {
 fn en_commands(e,visible,total) {
     let p=engine_packet(e);let list=load64(e+416);
     store64(p+80,0);store64(p+176,0);let pass=0;let depth=load64(e+168)&ENGINE_DEPTH;
-    // Large opaque scenes may amortize a prepass. Suppress optional
-    // passes at the lowest interactive quality.
-    if visible>=256 && engine_quality(e)==2 && engine_backend(e)>=ENGINE_GL &&
+    // Large opaque scenes may amortize a prepass.
+    if visible>=256 && en_scene_quality(e)==2 && engine_backend(e)>=ENGINE_GL &&
        engine_backend(e)<=ENGINE_WEBGPU {depth=1;}
     while pass<=5 {
         let i=0;let limit=visible;
         if !pass {limit=total;if !load64(p+120) {limit=0;}}
-        if pass==1 && (!depth || !engine_quality(e)) {limit=0;}
+        if pass==1 && (!depth || !en_scene_quality(e)) {limit=0;}
         while i<limit {
             let n=load64(list+i*8);let layer=load64(n+352);
             if pass==3 && layer==3 && load64(en_mat(e,load64(n+48))+40)<0 {store64(p+176,1);}
@@ -249,7 +251,7 @@ fn en_commands(e,visible,total) {
         }
         pass=pass+1;
     }
-    let post=(load64(e+168)&ENGINE_POST) && engine_quality(e)==2;
+    let post=(load64(e+168)&ENGINE_POST) && en_scene_quality(e)==2;
     if load64(e+6904) && (engine_backend(e)==ENGINE_RDNA || (!visible && !en_sky(e) && !load64(e+7600))) {post=0;}
     store64(p+112,post);
     store64(p+192,load64(p+112) && load64(p+184));
@@ -273,7 +275,7 @@ fn en_uniform(e,pass,block) {
         // Per-sample weight for linear integration.
         let samples=load64(e+7600);
         render_float(block+160,samples>0,en_max(1,samples));
-    }else if pass>=ENGINE_OPAQUE_PASS && engine_quality(e)==ENGINE_FULL {
+    }else if pass>=ENGINE_OPAQUE_PASS && en_scene_quality(e)==ENGINE_FULL {
         render_float(block+160,en_sun_radius(e),1000);
     }
     en_rgb(block+176,load64(e+304));render_float(block+188,load64(e+288),1000);
@@ -368,7 +370,9 @@ fn en_op(p,asset,create) {
 // working set is pinned. Evict cold buffers before allocating replacements.
 fn en_budget(e) {
     let p=engine_packet(e);let serial=load64(e+160);let table=0;
-    let used=load64(e)*80+9*256+4;
+    // Frame and light blocks, white 2D and inactive 3D bindings.
+    let used=load64(e)*80+9*256+32+4+1;
+    if load64(e+7136) {used=used+en_vol_bytes-1;}
     let area=engine_width(e)*engine_height(e);
     if load64(e+7600) {
         if engine_backend(e)==ENGINE_GL {used=used+area*16;}
@@ -451,6 +455,7 @@ fn en_invalidate(e) {
         table=table+1;
     }
     en_reset_budget(e);store64(engine_packet(e)+152,0);store64(e+360,0);
+    en_stat(e,ENGINE_RESIDENT_BYTES,0);
     store64(e+6888,0);return en_change(e,1);
 }
 // The retained pass mask describes the plan. Work counters describe the
@@ -464,7 +469,12 @@ fn en_schedule(e,coarse,hidden) {
     let visible=load64(p+144);
     if load64(e+152)&3 {
         let prior=visible;visible=en_visibility(e);
-        if visible<prior && !engine_stat(e,ENGINE_BUDGET_STEPS) {en_reset_budget(e);}
+        if visible<prior && !engine_stat(e,ENGINE_BUDGET_STEPS) {
+            let quality=en_scene_quality(e);en_reset_budget(e);
+            // Lifting a memory cap can restore details culled by the
+            // previous plan. Resolve them before packing this frame.
+            if en_scene_quality(e)!=quality {visible=en_visibility(e);}
+        }
     }
     else {
         en_stat(e,ENGINE_VISIBLE,visible);en_stat(e,ENGINE_CULLED,load64(root+320)-visible);
@@ -488,29 +498,45 @@ fn en_schedule(e,coarse,hidden) {
         }
     }
     en_describe(e);
+    if !en_vol_plan(e) {return 0;}
     let backend=engine_backend(e);
     if backend>=ENGINE_GL && backend<=ENGINE_WEBGPU {
         if !en_budget(e) {
             // No device operation was issued. Keep resident handles intact
             // and resend the uncommitted instance and uniform ranges later.
-            store64(p+152,0);store64(e+360,0);en_change(e,1);return -1;
+            store64(p+152,0);store64(e+360,0);en_reproject(e,1);return -1;
         }
     }else {en_stat(e,ENGINE_UNIFORM_BYTES,0);}
     store64(e+152,0);store64(e+464,0);return 1;
 }
-fn en_plan(e) {
+fn en_begin_plan(e) {
     let p=engine_packet(e);
     if load64(e+152) {store64(p+200,0);}else {store64(p+200,load64(p+200)+1);}
     if load64(e+504) {en_quality(e,load64(e+504)-1);}
-    let coarse=engine_stat(e,ENGINE_COARSE);let hidden=engine_stat(e,ENGINE_OCCLUDED);
-    render__view_zero(engine_stats(e),256);
+    render__view_zero(engine_stats(e),256);en_vec(e+17224,0,0,0);
+    // A collision query may already have resolved this frame's poses.
+    en_stat(e,ENGINE_TRANSFORMS,load64(e+17368));en_stat(e,ENGINE_BOUNDS,load64(e+17376));
+    store64(e+17368,0);store64(e+17376,0);
     store64(e+160,load64(e+160)+1);
-    if !en_world(e) || !en_follow(e) {return 0;}
+    return en_world(e) && en_follow(e);
+}
+fn en_plan(e) {return en_begin_plan(e) && en_plan_raster(e);}
+fn en_plan_raster(e) {
+    let p=engine_packet(e);
+    // A film exposure has its own counters and does not replace the
+    // interactive draw list. Keep the list's two retained counts with it.
+    let coarse=load64(e+8072);let hidden=load64(e+8080);
     let steps=0;
     while 1 {
         let ok=en_schedule(e,coarse,hidden);
-        if ok>=0 {return ok;}
-        let q=engine_quality(e);
+        if ok>=0 {
+            if ok {
+                store64(e+8072,engine_stat(e,ENGINE_COARSE));
+                store64(e+8080,engine_stat(e,ENGINE_OCCLUDED));
+            }
+            return ok;
+        }
+        let q=en_scene_quality(e);
         let drop_probe=load64(e+6912)==1;
         if !drop_probe && (!q || load64(e+184)!=ENGINE_ADAPTIVE) {return 0;}
         // Keep transform/refit counts and one frame serial. No GPU work

@@ -72,7 +72,7 @@ fn pt_mesh(o,p) {
         if load64(m+72)<0 && (load64(m+80)&3) {
             let tri=(hit>>48)&65535;
             let bary=pt_weights(load64(o+32)+tri*64,x+pt_mul(dx,d),y+pt_mul(dy,d),z+pt_mul(dz,d));
-            let seed=gpu_block_x()*64+gpu_thread_x()+gpu_launch_word(3)*17993+load64(o+16)*5719+tri*109;
+            let seed=pt_pixel(gpu_block_x()*64+gpu_thread_x())+gpu_launch_word(3)*17993+load64(o+16)*5719+tri*109;
             keep=mt_keep(m,load64(o+232)+tri*128,bary,seed);
         }
         // A self-hit below the world-space ray bias must not hide a
@@ -93,8 +93,19 @@ fn pt_test(o,p) {
     if kind==4 {return pt_cylinder(o,p);}
     return pt_mesh(o,p);
 }
+// The retained glass material describes one dielectric pane per instance.
+// For a direct light connection approximate the two interfaces at normal
+// incidence, tinting the segment once. Continue looking for opaque blockers.
+// Camera and bounce rays still refract at the actual surfaces.
+fn pt_window(p,w,o) {
+    let m=load64(w+360)+load64(o+8)*96;
+    if !load64(m+32) {return 0;}
+    let pass=4096-pt_dielectric_f0(load64(m+40));
+    let c=film_scale(pt_product(load64(p+56),load64(m)),(pass*pass)>>12);
+    store64(p+56,c);return c;
+}
 // Scene pointer at launch word 2. Store object and primitive in the ray
-// record. A shadow segment can stop at any occluder inside its bound.
+// record. A shadow segment stops at the first opaque occluder in range.
 fn pt_trace(p,best,shadow) {
     let w=gpu_launch_word(2);let q=load64(w+376);let end=q+load64(w+392);
     let target=0;let hit=0;let limit=pt_limit(best);
@@ -106,10 +117,17 @@ fn pt_trace(p,best,shadow) {
             let id=load64(q)>>32;
             if id {
                 let o=load64(w+368)+(id-1)*256;
-                let candidate=pt_test(o,p);let t=candidate&4294967295;
+                let candidate=0;
+                // A retained backdrop can be visible to camera and bounce
+                // rays while leaving direct illumination unobstructed.
+                if !shadow || !(gpu_launch_word(7)&128) || !(load64(o+248)&1) {candidate=pt_test(o,p);}
+                let t=candidate&4294967295;
                 if t>5 && t<best && !(shadow && load64(o)==1 && load64(o+24)) {
-                    if shadow {return 1;}
-                    best=t;target=o;hit=candidate;limit=pt_limit(t);
+                    if shadow {
+                        if !(gpu_launch_word(7)&128) || !pt_window(p,w,o) {return 1;}
+                    }else {
+                        best=t;target=o;hit=candidate;limit=pt_limit(t);
+                    }
                 }
             }
         }else {step=load64(q)&4294967295;}

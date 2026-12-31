@@ -74,36 +74,47 @@ fn path_mesh_drop(m) {
 // Independent of resolution. Buffers grow with the number of submitted
 // objects and are reused on subsequent frames.
 fn path_upload(ctx,w) {
+    let gpu=path_try_upload(ctx,w,0);
+    if !gpu {h_die(hsa_error());}
+    return gpu;
+}
+// A bounded context borrows a slice of a larger allocation. Never free
+// or resize that slice. The caller can recover by selecting another device.
+fn path_try_upload(ctx,w,bounded) {
     let nodes=scene_build(w)/2;let materials=(load64(w+520)+1)*96;let objects=load64(w+512)*256;
     let lights=load64(w+256)*80;let jets=load64(w+488)*72;let prev=0;
     if load64(w+688) {prev=load64(w+512)*80;}
     let bytes=768+nodes+materials+objects+lights+jets+72+prev;
     if bytes>load64(ctx+8) {
-        if load64(ctx) {film_check(hsa_free(load64(ctx)));}
-        store64(ctx,film_memory(bytes*2));store64(ctx+8,bytes*2);
+        if bounded {return 0;}
+        if load64(ctx) && hsa_free(load64(ctx)) {return 0;}
+        store64(ctx,hsa_alloc_gpu(bytes*2));store64(ctx+8,0);
+        if !load64(ctx) {return 0;}
+        store64(ctx+8,bytes*2);
     }
     let gpu=load64(ctx);let mat=gpu+768;let obj=mat+materials;let bvh=obj+objects;let light=bvh+nodes;
     store64(w+360,mat);store64(w+368,obj);store64(w+376,bvh);store64(w+384,light);store64(w+496,light+lights);
     store64(w+120,0);
     if load64(w+600) {
-        store64(w+120,light+lights+jets);film_check(hsa_upload(load64(w+120),w+608,72));
+        store64(w+120,light+lights+jets);if hsa_upload(load64(w+120),w+608,72) {return 0;}
     }
     store64(w+248,gpu+512);store64(w+768,0);
     if prev {
         store64(w+768,light+lights+jets+72);
-        film_check(hsa_upload(load64(w+768),load64(w+680),prev));
+        if hsa_upload(load64(w+768),load64(w+680),prev) {return 0;}
     }
-    film_check(hsa_upload(gpu+512,w+768,256));
-    store64(w+392,nodes);film_check(hsa_upload(gpu,w,512));store64(w+392,nodes*2);
-    film_check(hsa_upload(mat,load64(w+568),materials));
+    if hsa_upload(gpu+512,w+768,256) {return 0;}
+    store64(w+392,nodes);let err=hsa_upload(gpu,w,512);store64(w+392,nodes*2);
+    if err || hsa_upload(mat,load64(w+568),materials) {return 0;}
     if objects {
-        let packed=alloc(nodes);h_assert(packed>0,"packed instances");
+        let packed=alloc(nodes);if packed<=0 {return 0;}
         path_pack_nodes(packed,load64(w+584),nodes/32,0);
-        film_check(hsa_upload(obj,load64(w+560),objects));film_check(hsa_upload(bvh,packed,nodes));
+        err=hsa_upload(obj,load64(w+560),objects) || hsa_upload(bvh,packed,nodes);
         syscall(11,packed,nodes,0,0,0,0);
+        if err {return 0;}
     }
-    if lights {film_check(hsa_upload(light,load64(w+576),lights));}
-    if jets {film_check(hsa_upload(light+lights,w+1024,jets));}
+    if lights && hsa_upload(light,load64(w+576),lights) {return 0;}
+    if jets && hsa_upload(light+lights,w+1024,jets) {return 0;}
     return gpu;
 }
 
@@ -116,7 +127,10 @@ fn path_queue_shade(mod,n,src,args) {
 // copies all eight launch words into a unique slot before returning.
 // Synchronize before wrapping either ring and at each CPU readback.
 fn path_queue(mod,n,src,dst,args,shared) {
+    return film_check(path_try_queue(mod,n,src,dst,args,shared,0));
+}
+fn path_try_queue(mod,n,src,dst,args,shared,finish) {
     let capacity=hsa_kernarg_slots;if hsa_queue_size<capacity {capacity=hsa_queue_size;}
-    let sync=(hsa_kernarg_slot+1)%capacity==0;
-    film_check(hsa_dispatch_3d(mod,(n+63)/64,1,1,64,1,1,shared,src,dst,n,args,sync));return 0;
+    let sync=finish || (hsa_kernarg_slot+1)%capacity==0;
+    return hsa_dispatch_3d(mod,(n+63)/64,1,1,64,1,1,shared,src,dst,n,args,sync);
 }

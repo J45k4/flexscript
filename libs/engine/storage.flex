@@ -17,8 +17,10 @@ fn engine_buffer_free(p,bytes) {en_release(p,bytes);return 0;}
 // 88 resource ops (descriptor*,create), op count, instance capacity
 // 112 post enabled, 120 shadow refresh, 128 active uniform mask
 // Bit 8 selects the common 128-byte light block, bit 9 draws the sky,
-// bit 10 includes the extra 128 bytes of rectangular light axes.
-// 136 last plan serial, 144 visible count, 152 flags, 160 clear float4*,
+// bit 10 includes the extra 128 bytes of rectangular light axes,
+// bit 11 updates the last 32 bytes (world visibility, packet+6336),
+// bit 12 uploads the dirty boxes in the volume at *(packet+6368).
+// 136 visibility serial, 144 visible count, 152 flags, 160 clear float4*,
 // 168 environment descriptor, 176 opaque copy needed, 184 float colour
 // supported, 192 linear HDR enabled, 200 idle frames, 208 reflector enabled,
 // 216 reflection refresh, 224 plane Y, 232 strength, 240 node, 248 local Y.
@@ -30,12 +32,13 @@ fn en_create(w,h,capacity,backend) {
     // one create or retire per asset, and 32 occlusion rectangles. Reserve
     // two extra mesh descriptors per node for generated display proxies.
     let meshes=assets+2*capacity;
-    let bytes=16384+(capacity+1)*en_node_bytes+(meshes+1)*128+(assets+1)*224+
+    let bytes=en_header_bytes+(capacity+1)*en_node_bytes+(meshes+1)*128+(assets+1)*224+
               capacity*328+(meshes+assets)*16;
     let e=en_alloc(bytes);if !e {return 0;}
     store64(e+456,bytes);
     en_vec(e,capacity,w,h);store64(e+32,backend);store64(e+56,1);
-    let root=e+16384;store64(e+64,root);
+    store64(e+17328,w);store64(e+17336,h);
+    let root=e+en_header_bytes;store64(e+64,root);
     let p=root+(capacity+1)*en_node_bytes;store64(e+72,p);p=p+(meshes+1)*128;
     store64(e+80,p);p=p+(assets+1)*96;
     store64(e+88,p);p=p+(assets+1)*128;store64(e+136,assets);
@@ -67,7 +70,7 @@ fn en_create(w,h,capacity,backend) {
     engine_profile(e,ENGINE_ADAPTIVE,16667);
     return e;
 }
-fn en_free_buffers(e) {
+fn en_free_image(e) {
     // A GL readback buffer is independent of the retained framebuffer.
     // Allocating the first one must not evict the image it is about to copy.
     if engine_backend(e)!=ENGINE_GL {store64(e+6888,0);}
@@ -75,11 +78,20 @@ fn en_free_buffers(e) {
     en_release(load64(e+6920),load64(e+6928));store64(e+6920,0);store64(e+6928,0);
     let bytes=load64(e+400);
     en_release(load64(e+368),bytes*4);en_release(load64(e+376),bytes*8);
-    en_release(load64(e+392),bytes*4);en_release(load64(e+384),load64(e+408)*8);
-    en_vec(e+368,0,0,0);en_vec(e+392,0,0,0);return 1;
+    en_release(load64(e+392),bytes*4);
+    store64(e+368,0);store64(e+376,0);store64(e+392,0);store64(e+400,0);return 1;
+}
+fn en_free_buffers(e) {
+    en_free_image(e);
+    en_release(load64(e+384),load64(e+408)*8);
+    store64(e+384,0);store64(e+408,0);return 1;
 }
 fn en_destroy(e) {
     if !e {return 0;}
+    en_release(load64(e+17344),en_fps_bytes);
+    en_release(load64(e+17352),16+48*load64(e));
+    let volume=load64(e+7136);
+    if volume {en_release(volume,load64(volume+32));}
     let table=0;
     while table<2 {
         let i=1;

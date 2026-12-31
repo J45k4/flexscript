@@ -63,8 +63,10 @@ caching. Use a runner with `--default-root` and `--plan-file` support.
 For 3D projects, use [`import "engine";`](render.md#building-a-3d-application)
 with `ENGINE_AUTO` by default. Keep one scene description across targets.
 The WebAssembly overlay selects the portable engine entry point. Ship the
-[canvas adapter](../libs/engine/web.js) and its sibling modules alongside
-the application. [Meridian](../libs/engine/README.md#run-meridian) shows
+[canvas adapter](../libs/engine/web.js) with its siblings `webgl.js`,
+`webgpu.js`, `web-fps.js`, `web-rays.js` and `rays.wgsl` in one directory. The
+[offline example packer](../examples/render/page.flex) embeds these files.
+[Meridian](../libs/engine/README.md#run-meridian) shows
 the native and browser entry points.
 
 ## Targets

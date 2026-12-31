@@ -120,7 +120,15 @@ fn kernel(index,input,output,count) {
     let d=pt_dot(p+80,load64(p+24),load64(p+32),load64(p+40));
     if d>0 {pt_store(p+80,-load64(p+80),-load64(p+88),-load64(p+96));}
     store64(p+104,m);store64(p+112,base);store64(p+120,d);
+    if gpu_launch_word(7)&128 {
+        // In the retained material model emission is scaled textured
+        // albedo and displaces the reflected fraction up to unity.
+        emitted=film_scale(base,load64(m+24));
+    }
     if emitted {store64(p+56,film_sum(load64(p+56),pt_product(load64(p+48),pt_spectrum(p,emitted))));}
+    if (gpu_launch_word(7)&128) && load64(m+24) {
+        store64(p+48,film_scale(load64(p+48),pt_max(0,4096-load64(m+24))));
+    }
     if unlit {store64(p+48,0);}
     return 0;
 }

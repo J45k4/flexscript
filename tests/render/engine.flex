@@ -1,4 +1,6 @@
 import "../../libs/engine.flex";
+import "rays.flex";
+import "fps.flex";
 
 global checks=0;
 global benchmark_gpu=0;
@@ -54,6 +56,114 @@ fn hierarchy() {
     frame(e);
     check_engine(pos(e,g,0,4096,0) && !engine_group(e,0) && engine_remove(e,1) && !engine_count(e),
                  "deep iterative update and removal at exact capacity");
+    engine_close(e);return 1;
+}
+// The floor under the canopy receives only secondary light. No sun
+// shadow map or screen-space depth bias can account for the difference.
+fn canopy(e) {
+    engine_profile(e,ENGINE_FULL,16667);
+    engine_effects(e,ENGINE_SHADOW|ENGINE_POST,128,1000);
+    engine_camera(e,0,1670,4370,0,350,0,3600000,30,20000);
+    engine_sun(e,-1,1,1,520,0);
+    let wood=engine_material(e,0x986247);let grey=engine_material(e,0xc0c0c0);
+    let floor=engine_add(e,0,engine_box(e,6000,100,7000),grey);engine_position(e,floor,0,-50,0);
+    let g=engine_group(e,0);
+    let top=engine_add(e,g,engine_box(e,2200,80,1100),wood);engine_position(e,top,0,800,0);
+    let i=0;
+    while i<4 {
+        let leg=engine_add(e,g,engine_box(e,110,760,110),wood);
+        engine_position(e,leg,(2*(i%2)-1)*940,380,(2*(i/2)-1)*440);
+        i=i+1;
+    }
+    return top;
+}
+fn ceiling_light(e) {
+    engine_sun(e,-1,1,1,0,0);
+    return engine_softbox(e,0,0,2550,0,0,0,0,1750,1440,0,0xffffff,8000,126);
+}
+fn diffuse_shadows(backend) {
+    let e=fixture(160,90,16,backend);let top=canopy(e);
+    frame(e);let shade=load8(pixel(e,80,59));let volume=load64(e+7136);
+    check_engine(volume && (backend!=ENGINE_GL || engine_stat(e,ENGINE_TEXTURE_BYTES)==en_vol_bytes),
+                 "first secondary-light field includes all six levels");
+    frame(e);
+    check_engine(!engine_stat(e,ENGINE_UPLOAD_BYTES) && !engine_stat(e,ENGINE_TRANSFORMS) &&
+                 !engine_stat(e,ENGINE_DRAW_CALLS),"idle secondary shadows are retained");
+    engine_flags(e,top,ENGINE_NO_SHADOW);frame(e);
+    let clear=load8(pixel(e,80,59));let changed=engine_stat(e,ENGINE_TEXTURE_BYTES);
+    check_engine(clear>shade+5 && (backend!=ENGINE_GL || (changed>0 && changed<en_vol_bytes/8)),
+                 "a canopy blocks ambient floor light and updates just its volume bounds");
+    engine_flags(e,top,0);ceiling_light(e);frame(e);
+    shade=load8(pixel(e,80,59));
+    engine_tint(e,top,0x63acbe);frame(e);
+    check_engine(!engine_stat(e,ENGINE_TEXTURE_BYTES) && volume==load64(e+7136),
+                 "colour changes do not rebuild shadows");
+    let other=engine_add(e,0,engine_box(e,2200,80,1100),engine_material(e,0xc0c0c0));
+    engine_position(e,other,0,800,0);frame(e);
+    engine_remove(e,other);frame(e);
+    check_engine(render__abs(load8(pixel(e,80,59))-shade)<=2,"removing a coincident surface preserves the other shadow");
+    engine_flags(e,top,ENGINE_HIDDEN);frame(e);clear=load8(pixel(e,80,59));
+    check_engine(clear>shade+30,"a rectangular lamp casts a soft shadow without a sun");
+    engine_flags(e,top,0);
+    engine_set_material(e,top,engine_surface(e,0x333333,80,0,0,0));frame(e);
+    check_engine(load8(pixel(e,80,59))>=clear-2,"transparent sheets are not solid blockers");
+    let cut=engine_buffer(4);
+    let masked=engine_cutout(e,engine_surface(e,0xffffff,255,engine_texture(e,cut,1,1),0,0),128);
+    engine_buffer_free(cut,4);
+    check_engine(masked && engine_set_material(e,top,masked),"empty cutout");
+    frame(e);check_engine(load8(pixel(e,80,59))>=clear-2,"cutouts leave the light path open");
+    engine_set_material(e,top,engine_material(e,0x986247));frame(e);
+    check_engine(load8(pixel(e,80,59))<clear-30,"opaque material restores the shadow");
+    engine_position(e,engine_parent(e,top),1690,0,0);frame(e);
+    check_engine(load8(pixel(e,80,59))>shade+12 && engine_stat(e,ENGINE_TRANSFORMS)==6 &&
+                 !engine_stat(e,ENGINE_GEOMETRY_BYTES),"a changed subtree moves its shadow without vertex traffic");
+    engine_position(e,engine_parent(e,top),0,0,0);frame(e);
+    check_engine(engine_recover(e),"reopen secondary light device");frame(e);
+    check_engine(render__abs(load8(pixel(e,80,59))-shade)<=2 &&
+                 (backend!=ENGINE_GL || engine_stat(e,ENGINE_TEXTURE_BYTES)>=en_vol_bytes),
+                 "recovery uploads the existing world shadow data");
+    // The top now sets a different upper bound while the old grid still
+    // fits. Rebuilding at a new origin would shift shadows after a toggle.
+    engine_position(e,top,0,855,0);frame(e);
+    let before=engine_buffer(160*90*4);en_copy(before,engine_rgba(e),160*90*4);
+    engine_effects(e,0,0,1000);frame(e);
+    check_engine(!load64(e+7136),"disabling lighting releases the shadow field");
+    engine_effects(e,ENGINE_SHADOW|ENGINE_POST,128,1000);frame(e);
+    check_engine(en_equal(before,engine_rgba(e),160*90*4),"restoring effects after motion preserves every shadow pixel");
+    engine_buffer_free(before,160*90*4);
+    engine_camera(e,0,430,3300,0,0,0,8100000,30,20000);frame(e);
+    check_engine(!engine_stat(e,ENGINE_TEXTURE_BYTES),"a new camera keeps the same shadow field");
+    engine_profile(e,ENGINE_FAST,16667);frame(e);
+    check_engine(!load64(e+7136),"a fast frame releases the high quality field");
+    engine_profile(e,ENGINE_FULL,16667);frame(e);
+    check_engine(load64(e+7136),"returning to full quality restores secondary shadows");
+    volume=load64(e+7136);
+    before=engine_buffer(160*90*4);en_copy(before,engine_rgba(e),160*90*4);
+    engine_profile(e,ENGINE_ADAPTIVE,16667);engine_interacting(e,1);frame(e);
+    check_engine(load64(e+7136)==volume && !engine_stat(e,ENGINE_TEXTURE_BYTES) &&
+                 en_equal(before,engine_rgba(e),160*90*4),"holding a drag keeps the same shadow field and lighting");
+    engine_timing(e,50000);engine_timing(e,50000);engine_timing(e,50000);
+    engine_camera(e,25,430,3300,0,0,0,8100000,30,20000);frame(e);
+    check_engine(engine_quality(e)==ENGINE_FAST && load64(e+7136)==volume &&
+                 load64(engine_packet(e)+112) && !engine_stat(e,ENGINE_TEXTURE_BYTES),
+                 "slow adaptive motion keeps post and secondary lighting enabled");
+    engine_camera(e,0,430,3300,0,0,0,8100000,30,20000);frame(e);
+    check_engine(en_equal(before,engine_rgba(e),160*90*4),"returning to the same pose preserves every pixel");
+    frame(e);check_engine(!engine_stat(e,ENGINE_UPLOAD_BYTES),"a stationary drag sends no extra uniforms");
+    engine_interacting(e,0);frame(e);
+    check_engine(load64(e+7136)==volume && !engine_stat(e,ENGINE_TRANSFORMS) &&
+                 !engine_stat(e,ENGINE_UPLOAD_BYTES) && en_equal(before,engine_rgba(e),160*90*4),
+                 "ending a drag does not relight the scene");
+    engine_buffer_free(before,160*90*4);
+    engine_profile(e,ENGINE_FULL,16667);
+    let node=1;
+    while node<=7 {engine_flags(e,node,ENGINE_NO_SHADOW);node=node+1;}
+    frame(e);frame(e);
+    check_engine(!load64(e+7136) && load64(e+7144)==2 &&
+                 !engine_stat(e,ENGINE_UPLOAD_BYTES),"an empty caster set releases the field and stays idle");
+    engine_flags(e,top,0);frame(e);
+    check_engine(load64(e+7136) && (backend!=ENGINE_GL || engine_stat(e,ENGINE_TEXTURE_BYTES)>=en_vol_bytes),
+                 "restoring a caster recreates the field on demand");
     engine_close(e);return 1;
 }
 fn retained_casters(backend) {
@@ -478,6 +588,36 @@ fn window_scene(backend) {
     let ev=engine_buffer(128);
     en_vec(ev,GUI_CLOSE,w+1,0);
     check_engine(!engine_event(e,ev) && engine_running(e),"a different window cannot close this engine");
+    let f=engine_fps_create(e);let player=engine_group(e,0);
+    check_engine(engine_fps_attach(f,player,1650) && engine_fps_controls(f,1),"enable first-person window input");
+    en_vec(ev,GUI_MOUSE_DOWN,w,0);store64(ev+56,1);gui_event_enqueue(ev);
+    en_vec(ev,GUI_MOUSE_MOVE,w,0);store64(ev+40,40);store64(ev+48,-20);gui_event_enqueue(ev);
+    en_vec(ev,GUI_KEY_DOWN,w,26);gui_event_enqueue(ev);
+    check_engine(engine_fps_update(f) && engine_fps_held(f)==1 && engine_fps_moving(f) &&
+                 engine_fps_yaw(f)==4800 && engine_fps_pitch(f)==2400,
+                 "coalesce native mouse input and pass movement keys to the mounted player");
+    frame(e);check_engine(fps_xyz(engine_fps_eye(f),0,1650,0),"native input respects game-owned motion");
+    en_vec(ev,GUI_FOCUS,w,0);gui_event_enqueue(ev);
+    check_engine(engine_fps_update(f) && !engine_fps_held(f) && !engine_fps_moving(f) &&
+                 !load64(e+216),"blur releases native controls and resumes refinement");
+    // Replay both capture paths with no button held. An unfocused
+    // window and the boundary crossings must not rotate the player.
+    en_vec(ev,GUI_MOUSE_MOVE,w,0);en_vec(ev+24,10,10,40);store64(ev+48,-20);
+    check_engine(engine_event(e,ev) && engine_fps_sample(f) && !engine_fps_moving(f),
+                 "ignore unbuttoned motion while waiting for focus");
+    store64(f+152,3);engine_event(e,ev);
+    en_vec(ev+24,19,15,9);store64(ev+48,5);engine_event(e,ev);
+    en_vec(ev+24,-1,-1,-20);store64(ev+48,-16);engine_event(e,ev);
+    en_vec(ev+24,23,12,24);store64(ev+48,13);engine_event(e,ev);
+    check_engine(engine_fps_sample(f) && engine_fps_yaw(f)==5880 && engine_fps_pitch(f)==1800,
+                 "free look without capture rebases on pointer entry");
+    store64(f+152,2);en_vec(ev+24,23,12,-9);store64(ev+48,-5);
+    check_engine(engine_event(e,ev) && engine_fps_sample(f) && engine_fps_yaw(f)==4800 &&
+                 engine_fps_pitch(f)==2400,"relative motion turns the camera without a button");
+    store64(f+152,1);
+    check_engine(engine_recover(e) && engine_fps_sample(f) && engine_fps_subject(f)==player &&
+                 engine_fps_controls(f,0),"recover a window with first-person controls and the same player");
+    w=engine_window(e);
     en_vec(ev,GUI_KEY_DOWN,w,GUI_KEY_ESCAPE);
     check_engine(gui_event_enqueue(ev) && !engine_update(e) && !engine_running(e),"Escape closes the active scene");
     engine_buffer_free(ev,128);engine_close(e);return 1;
@@ -515,6 +655,20 @@ fn memory_policy() {
     engine_limits(e,0,0,2000000,0);frame(e);
     check_engine(engine_quality(e)==ENGINE_FULL && (engine_stat(e,ENGINE_PASSES)&65)==65,
                  "raising budget restores post and shadows");
+    // The small box is above the full-detail size threshold and below
+    // the memory-limited one. A rejected plan must leave no visible slots.
+    let detail=engine_add(e,0,engine_box(e,40,40,40),engine_material(e,0xcc5500));
+    engine_position(e,detail,280,0,0);engine_limits(e,1000,0,0,0);frame(e);
+    check_engine(engine_visible(e,detail) && engine_stat(e,ENGINE_VISIBLE)==2 &&
+                 engine_quality(e)==ENGINE_FULL,"detail visible at full quality");
+    // Two objects require the world shadow volume. A lone box can
+    // render at full quality under the very same byte limit.
+    engine_limits(e,1000,0,900000,0);frame(e);
+    check_engine(!engine_visible(e,detail) && engine_stat(e,ENGINE_VISIBLE)==1 &&
+                 engine_stat(e,ENGINE_BUDGET_STEPS)==1,"budget retry replaces the visibility list");
+    engine_flags(e,id,ENGINE_HIDDEN);frame(e);
+    check_engine(engine_visible(e,detail) && !engine_visible(e,id) && engine_stat(e,ENGINE_VISIBLE)==1 &&
+                 !engine_stat(e,ENGINE_BUDGET_STEPS),"a smaller working set restores detail in the same frame");
     engine_close(e);
     e=engine_open_with_kernels(0,64,64,4,ENGINE_AUTO,0);check_engine(e,"auto open");
     engine_limits(e,0,0,1,0);frame(e);
@@ -863,8 +1017,12 @@ fn sunlit_air(backend) {
                  load8(pixel(e,64,24))<5 && !engine_stat(e,ENGINE_SHADOW_UPDATES) &&
                  !engine_stat(e,ENGINE_GEOMETRY_BYTES),"only unblocked air scatters the coloured sun");
     engine_haze(e,160,50);frame(e);check_engine(!engine_stat(e,ENGINE_DRAW_CALLS),"idle haze reuses the frame");
-    engine_profile(e,ENGINE_BALANCED,16667);frame(e);
-    check_engine(!load8(pixel(e,64,72)),"interactive quality skips the ray march");
+    let glow=load8(pixel(e,64,72));
+    engine_profile(e,ENGINE_ADAPTIVE,16667);engine_interacting(e,1);frame(e);
+    check_engine(load8(pixel(e,64,72))==glow && !engine_stat(e,ENGINE_SHADOW_UPDATES),
+                 "an adaptive drag retains the haze and shadow map");
+    engine_interacting(e,0);engine_profile(e,ENGINE_BALANCED,16667);frame(e);
+    check_engine(!load8(pixel(e,64,72)),"explicit balanced quality skips the ray march");
     engine_profile(e,ENGINE_FULL,16667);engine_haze(e,0,50);frame(e);
     check_engine(!load8(pixel(e,64,72)),"disabling scattering restores the unlit wall");
     engine_close(e);return 1;
@@ -1048,7 +1206,7 @@ fn texture_filtering(backend) {
     engine_rotation(e,item,90000,0,0);frame(e);
     let budget=engine_stat(e,ENGINE_GPU_BYTES);
     if backend==ENGINE_GL {
-        check_engine(engine_stat(e,ENGINE_TEXTURE_BYTES)==16384 && budget==128*96*8+4*80+9*256+4+21844+6*32 &&
+        check_engine(engine_stat(e,ENGINE_TEXTURE_BYTES)==16384 && budget==128*96*8+4*80+9*256+32+5+21844+6*32 &&
                      !load64(map+56),"GPU mip allocation and base-only transfer");
     }else {
         check_engine(load64(map+56) && load64(map+64)==6*40+21844-16384 && !budget,
@@ -1121,24 +1279,200 @@ fn preview_host() {
     check_engine(!en_rdna_capable(e),"clearcoat uses a supporting backend");
     scene_drop(w);engine_close(e);return 1;
 }
+fn photo_policy(backend) {
+    let e=fixture(64,48,8,backend);let top=canopy(e);let bytes=64*48*4;let out=engine_buffer(bytes);
+    check_engine(out && engine_expose(e,out,8,0,0,8) && engine_photo_method(e)==ENGINE_RASTERIZED &&
+                 engine_photo_reason(e)==ENGINE_PHOTO_PINNED && !engine_photo_bounces(e),
+                 "an explicit viewport device also pins still rendering");
+    check_engine(engine_expose(e,out,ENGINE_AUTO,0,0,8) && engine_photo_method(e)==ENGINE_RASTERIZED &&
+                 engine_stat(e,ENGINE_SAMPLES)==engine_photo_samples(e) && engine_photo_reason(e)==ENGINE_PHOTO_PINNED,
+                 "automatic sampling follows the chosen raster device");
+    render__view_zero(out,bytes);
+    check_engine(engine_photo_sample(e,0,0,2,0,0,8) && engine_position(e,top,0,812,0) &&
+                 !engine_photo_sample(e,out,1,2,0,0,8) && !load8(out+3) && !load64(e+8000),
+                 "an edit cancels a static raster exposure without publishing a partial image");
+    check_engine(engine_photo_sample(e,0,0,2,0,0,8) && !engine_photo_sample(e,out,1,2,0,0,9) &&
+                 engine_photo_sample(e,0,0,2,0,0,8) && !engine_shutter_sample(e,out,1,2,0,0,8),
+                 "an unfinished still cannot change its lens or become a moving exposure");
+    check_engine(engine_photo_sample(e,0,0,2,0,0,8) && engine_photo_sample(e,out,1,2,0,0,8) &&
+                 load8(out+3)==255 && engine_photo_method(e)==ENGINE_RASTERIZED && !load64(e+8112),
+                 "a complete static raster exposure releases its scene revision");
+    check_engine(engine_shutter_sample(e,0,0,2,0,0,0) && engine_shutter_sample(e,out,1,2,0,0,0) &&
+                 engine_photo_method(e)==ENGINE_RASTERIZED && engine_photo_reason(e)==ENGINE_PHOTO_MOTION,
+                 "moving poses keep their shutter semantics");
+    engine_close(e);engine_buffer_free(out,bytes);return 1;
+}
+fn film_layout() {
+    let c=engine_buffer(1536);
+    check_engine(c && en_film_layout(c,1152,720,524288) && load64(c+1232)==2,
+                 "split the sensor into two balanced tiles without a leftover strip");
+    let index=0;
+    while index<72 {
+        let w=1+(index*2297)%4096;let h=1+(index*491)%3000;
+        let limit=4096+(index*7873)%524288;
+        let n=en_film_layout(c,w,h,limit);
+        let dx=load64(c+1264);let dy=load64(c+1272);
+        let ok=n && n<=limit && dx && dy;let x=0;let y=0;
+        while ok && x<w {
+            let span=en_min(w,x+dx+en_film_guard)-en_max(0,x-en_film_guard);
+            ok=span<=load64(c+1104);x=x+dx;
+        }
+        while ok && y<h {
+            let span=en_min(h,y+dy+en_film_guard)-en_max(0,y-en_film_guard);
+            ok=span<=load64(c+1112);y=y+dy;
+        }
+        check_engine(ok && n==load64(c+1104)*load64(c+1112) &&
+                     load64(c+1232)==(x/dx)*(y/dy),"every guarded crop fits its allocation");
+        index=index+1;
+    }
+    check_engine(!en_film_layout(c,1024,512,1),"reject a budget smaller than one guarded tile");
+    engine_buffer_free(c,1536);return 1;
+}
+// Check each embedded code object without opening any graphics device.
+// Comparing the uncompressed bytes avoids depending on a zlib version.
+fn film_bundle(compiler) {
+    let raw=en_film_unpack();check_engine(raw,"unpack film kernels");
+    let p=raw;let end=p+en_film_raw_bytes;let count=0;
+    while p+16<=end {
+        let name=en_film_module_name(load64(p));let n=load64(p+8);p=p+16;
+        check_engine(name && n>0 && n<=end-p,"valid film record");
+        let source=h_cat3("libs/render/path/",name,".flex");
+        let dest=h_cat3("build/render/film-",name,".hsaco");
+        h_ok(h_args(compiler,"--target","rdna-gfx1201",source,"-o",dest));
+        let compiled=h_read(dest);
+        check_engine(h_file_size==n && en_equal(p,compiled,n),h_cat("stale film kernel ",name));
+        p=p+((n+7)& -8);count=count+1;
+    }
+    check_engine(p==end && count==en_film_module_count,"complete film bundle");
+    en_release(raw,en_film_raw_bytes);return 1;
+}
+// Exercise either native tracer. --film additionally requires the HSA
+// glass path. Compare actual tiled dispatches down to each boundary byte.
+fn film_device(glass,rays) {
+    let e=engine_create(160,90,16,ENGINE_AUTO);check_engine(e,"open film scene");
+    let top=canopy(e);ceiling_light(e);
+    check_engine(engine_photo_samples(e)==64 && load64(load64(e+64)+120) &&
+                 !engine_stat(e,ENGINE_TRANSFORMS),"choosing a photo method leaves dirty poses pending");
+    frame(e);
+    check_engine(engine_photo_samples(e)==64,"native AUTO recommends a converged still");
+    let bytes=160*90*4;let a=engine_buffer(bytes);let b=engine_buffer(bytes);
+    let preview=engine_backend(e);let resident=engine_stat(e,ENGINE_RESIDENT_BYTES);
+    let pixels=engine_rgba(e);check_engine(pixels,"preview readback before photography");en_copy(b,pixels,bytes);
+    check_engine(engine_expose(e,a,ENGINE_AUTO,13,4010,5) && engine_photo_method(e)==ENGINE_PATH_TRACED &&
+                 engine_stat(e,ENGINE_SAMPLES)==64 && engine_photo_bounces(e)==5 && !engine_photo_reason(e),
+                 "one automatic exposure selects both path tracing and the quality budget");
+    check_engine(engine_expose(e,a,8,13,4010,5) && engine_photo_method(e)==ENGINE_PATH_TRACED &&
+                 engine_backend(e)==preview && engine_photo_bounces(e)==3 && engine_photo_tiles(e)==1,
+                 "AUTO upgrades stills while retaining the interactive device");
+    if rays {
+        check_engine(h_equal(engine_photo_method_name(e),"Vulkan path tracing") &&
+                     engine_stat(e,ENGINE_DISPATCHES)==8+en_ray_film_passes-1 &&
+                     engine_stat(e,ENGINE_AS_BUILDS)==4,"hardware camera samples followed by one film resolve");
+    }
+    pixels=engine_rgba(e);check_engine(pixels && en_equal(b,pixels,bytes),"the traced still preserves the last preview");
+    let peak=engine_stat(e,ENGINE_GPU_BYTES);
+    check_engine(engine_stat(e,ENGINE_INSTANCES)==6 && engine_stat(e,ENGINE_TRIANGLES)==72 &&
+                 engine_stat(e,ENGINE_RESIDENT_BYTES)==resident && peak>resident &&
+                 engine_stat(e,ENGINE_SAMPLES)==8 && engine_stat(e,ENGINE_UPLOAD_BYTES)==
+                 engine_stat(e,ENGINE_GEOMETRY_BYTES)+engine_stat(e,ENGINE_TEXTURE_BYTES)+
+                 engine_stat(e,ENGINE_INSTANCE_BYTES)+engine_stat(e,ENGINE_UNIFORM_BYTES),
+                 "photo counters distinguish transient memory and instanced geometry");
+    let tiled=resident+2000000;
+    // The compact Vulkan film may fit the whole sensor in under 1 MiB.
+    // Remove a quarter of its working pixels to force the same tile test.
+    if engine_stat(e,ENGINE_DISPATCHES) {tiled=peak-160*90*13;}
+    engine_limits(e,0,0,tiled,60);
+    check_engine(engine_expose(e,b,8,13,4010,5) && engine_photo_tiles(e)>1 &&
+                 engine_stat(e,ENGINE_GPU_BYTES)<=tiled && en_equal(a,b,bytes),
+                 "bounded film tiles preserve full camera sampling and denoising across seams");
+    render__view_zero(b,bytes);let j=0;
+    while j<8 {
+        check_engine(engine_photo_sample(e,b,j,8,13,4010,5) && (j==7 || !load8(b+3)),
+                     "a pending static photo never publishes a partial tile");
+        j=j+1;
+    }
+    check_engine(engine_photo_method(e)==ENGINE_PATH_TRACED && en_equal(a,b,bytes) && !load64(e+8064),
+                 "interruptible stills use the identical tracer and release their working set");
+    check_engine(engine_photo_sample(e,0,0,8,0,0,0) && load64(e+8064),"start film before reducing the budget");
+    engine_limits(e,0,0,resident+100000,60);j=1;
+    while j<8 {
+        check_engine(engine_photo_sample(e,b,j,8,0,0,0),"continue an exposure under the reduced budget");
+        j=j+1;
+    }
+    check_engine(engine_photo_method(e)==ENGINE_RASTERIZED && engine_photo_reason(e)==ENGINE_PHOTO_MEMORY &&
+                 !load64(e+8064) && engine_stat(e,ENGINE_SAMPLES)==8,"restart the whole still after a budget reduction");
+    engine_limits(e,0,0,peak,60);
+    check_engine(engine_photo_sample(e,0,0,8,0,0,0) && load64(e+8064),"start a live film exposure");
+    engine_position(e,top,0,801,0);
+    check_engine(!engine_photo_sample(e,0,1,8,0,0,0) && !load64(e+8064),"edits cancel an unfinished film");
+    check_engine(engine_photo_sample(e,0,0,8,0,0,0),"restart film");frame(e);
+    check_engine(!load64(e+8064) && !load64(e+8000) && engine_backend(e)==preview,
+                 "interactive redraw cancels film without replacing the device");
+    engine_position(e,top,0,800,0);engine_flags(e,top,ENGINE_NO_SHADOW);
+    check_engine(engine_expose(e,b,8,13,4010,5) && engine_photo_method(e)==ENGINE_PATH_TRACED &&
+                 engine_stat(e,ENGINE_TRANSFORMS)==1 && load8(b+(59*160+80)*4)>load8(a+(59*160+80)*4)+60,
+                 "front of panel lights the floor and the top blocks the real shadow rays");
+    engine_flags(e,top,ENGINE_SELECTED);
+    check_engine(engine_photo_samples(e)<64,"selection excludes film from the suggested sample count");
+    check_engine(engine_expose(e,b,8,0,0,0) && engine_photo_method(e)==ENGINE_RASTERIZED &&
+                 engine_photo_reason(e)==ENGINE_PHOTO_FEATURES,"selection overlays stay visible on a supporting device");
+    engine_flags(e,top,0);frame(e);
+    engine_limits(e,0,0,engine_stat(e,ENGINE_RESIDENT_BYTES)+100000,60);
+    check_engine(engine_photo_samples(e)<64,"photo recommendations include preview residency and memory policy");
+    let recommended=engine_photo_samples(e);
+    check_engine(engine_expose(e,b,ENGINE_AUTO,0,0,0) && engine_photo_reason(e)==ENGINE_PHOTO_MEMORY &&
+                 engine_photo_method(e)==ENGINE_RASTERIZED && engine_stat(e,ENGINE_SAMPLES)==recommended,
+                 "when tracing does not fit, AUTO uses the raster sample budget");
+    check_engine(engine_expose(e,b,8,0,0,0) && engine_photo_method(e)==ENGINE_RASTERIZED &&
+                 engine_photo_reason(e)==ENGINE_PHOTO_MEMORY && engine_stat(e,ENGINE_SAMPLES)==8 && !load64(e+8064),
+                 "insufficient film memory falls back without leaking a tile");
+    engine_limits(e,0,0,0,60);
+    check_engine(engine_expose(e,b,8,13,4010,5) && en_equal(a,b,bytes),
+                 "the next photo upgrades again with the same retained scene");
+    if glass {
+        let wood=load64(en_node(e,top)+48);let floor=(59*160+80)*4;
+        check_engine(engine_set_material(e,top,engine_glass(e,0x24ff4c,1520,0,80)) &&
+                     engine_expose(e,b,16,0,0,0) && engine_photo_method(e)==ENGINE_PATH_TRACED &&
+                     load8(b+floor+1)>load8(a+floor+1)+40 && load8(b+floor+1)>load8(b+floor)+40,
+                     "a tinted glass pane passes coloured panel light to the floor");
+        let blocker=engine_add(e,0,engine_box(e,2500,70,2000),wood);engine_position(e,blocker,0,1610,0);
+        check_engine(engine_expose(e,b,16,0,0,0) && load8(b+floor+1)<load8(a+floor+1)+30,
+                     "an opaque object beyond a glass pane still blocks the direct connection");
+        engine_remove(e,blocker);engine_set_material(e,top,wood);
+    }
+    // The background is independent of the ambient intensity. A mirror
+    // uses geometric rays even when the preview has no reflection target.
+    check_engine(engine_studio(e) && engine_sky(e,83000,0,1200) && engine_reflector(e,1,50,960) &&
+                 engine_expose(e,a,8,0,0,0) && engine_photo_method(e)==ENGINE_PATH_TRACED,
+                 "a rotated panorama and a horizontal reflector retain film mode");
+    engine_sky(e,256000,740,1200);
+    check_engine(engine_expose(e,b,8,0,0,0) && engine_photo_method(e)==ENGINE_PATH_TRACED &&
+                 !en_equal(a,b,160*8*4),"the sky follows yaw and blur with zero ambient power");
+    engine_buffer_free(a,bytes);engine_buffer_free(b,bytes);engine_close(e);return 1;
+}
 fn suite(backend) {
-    tracking(backend);motion(backend);retained_casters(backend);
+    first_person(backend);tracking(backend);motion(backend);retained_casters(backend);diffuse_shadows(backend);photo_policy(backend);
     visibility(backend);instancing(backend);articulated(backend);layers(backend);clipping(backend);mapped_surfaces(backend);
     light_changes(backend);display_detail(backend);dense_detail(backend);automatic_lighting(backend);brushed_metal(backend);
     sunlit_air(backend);penumbra(backend);sky(backend);return 1;
 }
 fn main(argc,argv) {
     h_environment(argc,argv);hierarchy();shutter_times();policies();irradiance();preview_host();software_filters();rounded_edges();turned_normals();detail_seams();
-    texture_filtering(ENGINE_SOFTWARE);suite(ENGINE_SOFTWARE);
-    let i=1;let gpu=0;let window=0;
+    fps_walking();ray_bundle();film_layout();texture_filtering(ENGINE_SOFTWARE);suite(ENGINE_SOFTWARE);
+    let i=1;let gpu=0;let window=0;let rays=0;let film=0;
     while i<argc {
         let arg=load64(argv+i*8);
         if h_equal(arg,"--gpu") {gpu=1;}
+        if h_equal(arg,"--check-film") && i+1<argc {i=i+1;film_bundle(load64(argv+i*8));}
+        if h_equal(arg,"--film") {film=1;}
+        if h_equal(arg,"--rays") {rays=1;}
         if h_equal(arg,"--window") {window=1;}
         if h_equal(arg,"--benchmark") {gpu=1;benchmark_gpu=1;}
         i=i+1;
     }
+    if film || rays {film_device(film,rays);}
     if gpu {suite(ENGINE_GL);diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();}
     if window {window_scene(ENGINE_GL);window_scene(ENGINE_SOFTWARE);}
+    if rays {ray_device(window);}
     h_print(1,h_cat3("retained renderer: ",h_int(checks)," checks passed\n"));return 0;
 }

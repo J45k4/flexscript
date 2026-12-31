@@ -1,4 +1,11 @@
 import "../rdna_film/common.flex";
+// Retained stills can render a crop of a larger sensor. Use full sensor
+// coordinates for every random sequence, including denoiser guard pixels.
+fn pt_pixel(index) {
+    if !(gpu_launch_word(7)&128) {return index;}
+    let crop=load64(gpu_launch_word(2)+248)+112;let stride=gpu_launch_word(0);
+    return index%stride+load64(crop+16)+(index/stride+load64(crop+24))*load64(crop);
+}
 // GPU geometry is Q16. Small signed integers convert exactly using the
 // mantissa at 1.5*2^23. Split world coordinates before conversion.
 fn pt_small(x) {return gpu_f32_sub(0x4b400000+x,0x4b400000);}
@@ -84,7 +91,7 @@ fn pt_transmission(p) {return (load64(p+128)>>48)&8191;}
 // Share the lobe draw between photon deposition and scattering. In
 // particular, the photon has to continue through tinted and mapped glass
 // whenever the following scatter pass samples its dielectric branch.
-fn pt_scatter_seed(index) {return pt_hash(index+gpu_launch_word(3)*349673+gpu_launch_word(4)*159733);}
+fn pt_scatter_seed(index) {return pt_hash(pt_pixel(index)+gpu_launch_word(3)*349673+gpu_launch_word(4)*159733);}
 fn pt_glass_event(p,seed) {return film_hash(seed+21)<pt_transmission(p);}
 fn pt_dielectric_f0(ior) {
     if ior==6144 {return 164;}

@@ -1,4 +1,16 @@
 import "vector.flex";
+import "../math/fixed3.flex";
+// Horizontal unit motion in millionths. The low four bits are forward,
+// back, left and right. Zero yaw faces -Z, positive yaw turns right.
+fn game_move_direction(out,yaw,held) {
+    if !out {return 0;}
+    let x=((held>>3)&1)-((held>>2)&1);let z=((held>>1)&1)-(held&1);
+    if !x && !z {return game_vector(out,0,0,0);}
+    let s=fixed3_sin(yaw%360000);let c=fixed3_cos(yaw%360000);
+    game_vector(out,x*c-z*s,0,x*s+z*c);
+    if x && z {fixed3_normalize(out);}
+    return out;
+}
 // Kinematic, Y-up character against static axis-aligned solids. Integers
 // are millimetres and millimetres/tick. This controller is independent of
 // the optional rigid body solver. Positions refer to the centre of the feet.
