@@ -66,6 +66,7 @@ retrieve a point.
 | `cad_minkowski_sum(a,b)` | Set of all sums of points in A and B |
 | `cad_minkowski_difference(a,b)` | Set of translations t such that B + t lies inside A |
 | `cad_clearance(shape,margin_um)` | Dilate with a centred axis-aligned cube for positive values. Erode with the same cube for negative values. |
+| `cad_subdivide(shape,levels)` | Smooth a closed control mesh with [Loop subdivision](characters.md) |
 | `cad_refine(shape,edge_mm)` | Subdivide long edges with shared midpoint vertices |
 | `cad_twist(shape,degrees,chord_um)` | Rotate along Z around the XY centre with adaptive edge splits |
 | `cad_bend(shape,degrees,chord_um)` | Bend X into an arc in the XZ plane with adaptive edge splits |
@@ -227,6 +228,11 @@ fn sample_ball() {
     return cad_isosurface(field,0);
 }
 ```
+
+## Editable surface modifiers
+
+Use `subdivide` or `surface-stack` to apply the [surface operations](characters.md)
+to a preceding body. Stacks store editable steps in v4 project history.
 
 ## Editable surface generators
 

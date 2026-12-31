@@ -1,6 +1,7 @@
 // Shared data-only dispatch for standalone CSG nodes and native v4 history.
 // Dimensions are decimal mm in documents, integer nm inside the kernel.
 import "implicit.flex";
+import "modifiers.flex";
 import "bezier-patch.flex";
 import "perforated-plate.flex";
 
@@ -11,7 +12,8 @@ fn cg_tool_generator(kind) {
 fn cg_tool_unary(kind) {
     return m_eq(kind,"hull") || m_eq(kind,"cleanup") || m_eq(kind,"simplify")
         || m_eq(kind,"refine") || m_eq(kind,"warp") || m_eq(kind,"twist")
-        || m_eq(kind,"bend") || m_eq(kind,"clearance");
+        || m_eq(kind,"bend") || m_eq(kind,"clearance")
+        || m_eq(kind,"subdivide") || m_eq(kind,"surface-stack");
 }
 fn cg_tool_binary(kind) {
     return m_eq(kind,"union") || m_eq(kind,"subtract") || m_eq(kind,"intersect")
@@ -67,6 +69,8 @@ fn cg_tool_create(kind,row) {
 }
 fn cg_tool_modify(kind,shape,row) {
     if !cg_count(shape) || cg_error {return cg_fail("Solid modifier needs an earlier, nonempty body");}
+    if m_eq(kind,"subdivide") {return cad_subdivide(shape,cfm_integer(row,"levels"));}
+    if m_eq(kind,"surface-stack") {return cad_cage_solid(cad_modifiers(cad_cage(shape),j_get(row,"steps")));}
     if m_eq(kind,"hull") {return cg_hull(shape);}
     if m_eq(kind,"cleanup") {return cg_cleanup(shape);}
     if m_eq(kind,"simplify") {return cg_simplify(shape,cg_number(j_get(row,"tolerance")));}
