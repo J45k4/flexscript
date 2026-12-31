@@ -1,7 +1,22 @@
 // Read the local Windows trust snapshot without making a network request.
 import "tls/trust.flex";
 
+// Exercise the actual chain-call boundary without depending on which
+// certificate algorithms the runner has installed.
+global test_set_error=0;
+fn test_chain_failure(engine,error,time,store,params,flags) {
+    ffi_call(test_set_error,error,0,0,0,0,0);
+    return 0;
+}
+
 fn main() {
+    test_set_error=ffi_symbol(ffi_open("kernel32.dll"),"SetLastError");
+    let call=alloc(168);
+    if !test_set_error || call<=0 {return 5;}
+    store64(call,native_callback(test_chain_failure));
+    if __win_server_root(0x80090008,call,0)!=0 {return 6;} // NTE_BAD_ALGID
+    if __win_server_root(8,call,0)!= -1 {return 7;} // ERROR_NOT_ENOUGH_MEMORY
+    syscall(11,call,168,0,0,0,0);
     let t=tls_trust_system();
     let count=tls_trust_count(t);
     if count<1 || count>tt_max_count() {return 1;}

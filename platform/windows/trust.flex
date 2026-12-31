@@ -9,7 +9,12 @@ fn __win_server_root(cert,call,free) {
     // CertGetCertificateChain(NULL, cert, NULL, NULL, params, flags, NULL, out).
     // Only a single, trusted root valid for server authentication qualifies.
     store64(call+16,cert);store64(call+160,0);
-    if !(__win_chain_call(__win_chain_thunk(),call)&0xffffffff) {return -1;}
+    if !(__win_chain_call(__win_chain_thunk(),call)&0xffffffff) {
+        // NTE_BAD_ALGID rejects this certificate. Other chain API errors
+        // still invalidate the whole snapshot.
+        if ffi_call_u32(__win_last_error,0,0,0,0,0,0)==0x80090008 {return 0;}
+        return -1;
+    }
     let chain=load64(call+160);
     if !chain {return -1;}
     let ok=!(load64(chain+4)&0xffffffff) && (load64(chain+12)&0xffffffff)==1;

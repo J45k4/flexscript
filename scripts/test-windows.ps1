@@ -169,11 +169,13 @@ fn main(argc, argv) {
         Invoke-TestProcess $Compiler @('--native-pipeline', $pipeline, $source, '-o', $program)
         Invoke-TestProcess $program @($word, 'Z') 42 $word -Stdin 'AB'
         foreach ($test in 'thread/windows', 'windows/net', 'windows/net-dns', 'windows/net-ssh', 'windows/http') {
+            Write-Output "Running tests/$test.flex ($pipeline)"
             Invoke-TestProcess $Compiler @('--native-pipeline', $pipeline, "tests/$test.flex", '-o', $program)
             Invoke-TestProcess $program @()
         }
     }
     foreach ($test in 'tests/linux-cxx/threads', 'examples/thread/counter', 'examples/thread/parallel-fill', 'tests/windows/trust') {
+        Write-Output "Running $test.flex"
         Invoke-TestProcess $Compiler @("$test.flex", '-o', $program)
         Invoke-TestProcess $program @()
     }
