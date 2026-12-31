@@ -694,7 +694,7 @@ fn en_sw_pixel(e,pass,m,tex,a,b,c,wa,wb,wc,at) {
 }
 // Pick scratch is [x,y,closest depth,ID]. It uses the same clipped triangles
 // as rendering without allocating a second ID framebuffer.
-fn en_sw_triangle(e,v,n,m,a,b,c,pass,pick) {
+fn en_sw_triangle(e,v,n,m,a,b,c,pass,pick,source) {
     let area=en_sw_edge(a,b,load64(c+88),load64(c+96));
     if !area {return 0;}
     if area<0 {let tmp=c;c=b;b=tmp;area= -area;}
@@ -740,6 +740,15 @@ fn en_sw_triangle(e,v,n,m,a,b,c,pass,pick) {
                 }else if pick {
                     if pass==5 || z<=load64(pick+16) {store64(pick+16,z);store64(pick+24,load64(n));}
                 }else if pass==5 || z<=load64(depth+at*8) {
+                    // Unclipped opaque triangles need lighting only once a sample passes depth.
+                    // Use the original vertex order even if winding swapped b and c.
+                    if source {
+                        let j=0;
+                        while j<3 {
+                            en_sw_shade(e,v,n,m,source+j*32,a+j*en_sw_stride,pass);j=j+1;
+                        }
+                        source=0;
+                    }
                     if pass<=2 {store64(depth+at*8,z);}
                     if pass>=2 {en_sw_pixel(e,pass,m,tex,a,b,c,wa,wb,wc,at);}
                 }
@@ -791,18 +800,34 @@ fn en_sw_object(e,n,mesh,pass,pick) {
         while j<3 {
             en_sw_position(e,v,n,mat,load64(mesh)+(i+j)*32,a+j*en_sw_stride,pass,pick);j=j+1;
         }
-        if inside {
+        // Large meshes may intersect the frustum even when individual triangles do not.
+        let local=inside;
+        if !inside && pass==2 && !pick {
+            local=1;let side=0;
+            while local && side<6 {
+                let hits=(en_sw_distance(v,a,side)>=0)+(en_sw_distance(v,a+en_sw_stride,side)>=0)+
+                         (en_sw_distance(v,a+2*en_sw_stride,side)>=0);
+                if !hits {count=0;}
+                if hits<3 {local=0;}
+                side=side+1;
+            }
+        }
+        let source=0;
+        if local && count {
             if !en_sw_screen(v,a) || !en_sw_screen(v,a+en_sw_stride) || !en_sw_screen(v,a+2*en_sw_stride) ||
                !en_sw_covered(a,a+en_sw_stride,a+2*en_sw_stride) {count=0;}
         }
-        if count && !pick && pass>=2 {
+        if count && local && !pick && pass==2 && en_scene_quality(e)==ENGINE_FAST &&
+           !load64(mat+64) && load64(mat+40)>=0 {
+            source=load64(mesh)+i*32;
+        }else if count && !pick && pass>=2 {
             if load64(mat+64) {en_sw_tangent(e,load64(mesh)+i*32);}
             j=0;
             while j<3 {
                 en_sw_shade(e,v,n,mat,load64(mesh)+(i+j)*32,a+j*en_sw_stride,pass);j=j+1;
             }
         }
-        let plane=0;if inside {plane=6;}
+        let plane=0;if local {plane=6;}
         while count>=3 && plane<6 {
             let all=1;let any=0;j=0;
             while j<count {
@@ -814,12 +839,12 @@ fn en_sw_object(e,n,mesh,pass,pick) {
             plane=plane+1;
         }
         j=0;
-        while !inside && j<count {
+        while !local && j<count {
             if !en_sw_screen(v,a+j*en_sw_stride) {count=0;}j=j+1;
         }
         j=2;
         while j<count {
-            en_sw_triangle(e,v,n,mat,a,a+(j-1)*en_sw_stride,a+j*en_sw_stride,pass,pick);j=j+1;
+            en_sw_triangle(e,v,n,mat,a,a+(j-1)*en_sw_stride,a+j*en_sw_stride,pass,pick,source);j=j+1;
         }
         i=i+3;
     }
