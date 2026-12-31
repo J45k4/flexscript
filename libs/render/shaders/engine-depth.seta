@@ -1,11 +1,7 @@
 plugin render.engine_depth v1 {}
+import "frame.flex";
 shader fragment {
-    struct Frame {
-        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
-        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
-        pan: vec4f, forward: vec4f
-    }
-    uniform frame: Frame binding(0)
+    uniform frame: EngineFrame binding(0)
     texture base binding(1)
     input world: vec3f location(0)
     input axis: vec3f location(1)

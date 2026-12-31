@@ -9,6 +9,17 @@ fn engine_buffer(bytes) {
 }
 fn engine_buffer_free(p,bytes) {en_release(p,bytes);return 0;}
 
+// Borrow space for one procedural mesh until the next build. Once the
+// largest tile is created, filling it every frame needs no more allocations.
+fn en_mesh_staging(e,bytes) {
+    if bytes>load64(e+17392) {
+        let p=engine_buffer(bytes);if !p {return 0;}
+        en_release(load64(e+17384),load64(e+17392));
+        store64(e+17384,p);store64(e+17392,bytes);
+    }
+    return load64(e+17384);
+}
+
 // Packet at e+768. Each field is a little-endian word. One host call can
 // consume all the changes and draw ranges, including in WebAssembly.
 // 0 width, height, clear RGB, shadow size, uniform base (256B/pass)
@@ -92,6 +103,15 @@ fn en_destroy(e) {
     en_release(load64(e+17352),16+48*load64(e));
     let volume=load64(e+7136);
     if volume {en_release(volume,load64(volume+32));}
+    let passes=load64(e+17400);
+    if passes {
+        let slot=0;
+        while slot<8 {
+            let b=passes+128+slot*48;
+            en_release(load64(b+8),load64(b+16));slot=slot+1;
+        }
+        en_release(passes,load64(passes+104));
+    }
     let table=0;
     while table<2 {
         let i=1;
@@ -102,5 +122,6 @@ fn en_destroy(e) {
         }
         table=table+1;
     }
+    en_release(load64(e+17384),load64(e+17392));
     en_free_buffers(e);en_release(e,load64(e+456));return 0;
 }

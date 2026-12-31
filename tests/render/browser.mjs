@@ -1,16 +1,19 @@
 // Optional real-API test, local files only. Run after test-render --web.
 // node tests/render/browser.mjs build/render/orrery.wasm /usr/lib/chromium/chromium
 // node tests/render/browser.mjs build/render/kitchen.wasm /usr/lib/chromium/chromium --compact --photo
-// Add --webgl or --software to exercise the kitchen's automatic fallback.
+// node tests/render/browser.mjs build/render/impact.wasm /usr/lib/chromium/chromium
+// Add --webgl or --software to exercise the kitchen or impact fallback.
 // Add --mouse to test pointer lock in Chromium with a real button gesture.
+// Add --programs to run the typed Flexscript fixtures with the bundled bridge.
 // Use --rays for the isolated WebGPU fixtures, --hardware for native Vulkan.
 // FLEXSCRIPT_RAY_CAPTURE supplies an optional prefix for the ray images.
 import {spawn} from "node:child_process"
-import {mkdtempSync, writeFileSync, rmSync} from "node:fs"
-import {resolve} from "node:path"
+import {mkdtempSync, readFileSync, writeFileSync, rmSync} from "node:fs"
+import {dirname, resolve} from "node:path"
 import {pathToFileURL} from "node:url"
-import {page, bridge, wasm, kitchen} from "./page.mjs"
+import {page, bridge, wasm, kitchen, impact} from "./page.mjs"
 import {exerciseRays} from "./web-rays.mjs"
+import {exercisePrograms} from "./web-programs.mjs"
 
 async function exercise(wasm, bridge) {
     const {instance} = await WebAssembly.instantiate(Uint8Array.from(atob(wasm), c => c.charCodeAt(0)))
@@ -422,10 +425,51 @@ async function offline(photograph) {
     return "Offline page, lighting, camera and playback passed on " + status.textContent
 }
 
-const fallback = kitchen && (process.argv.includes("--software") ? "software" :
+async function impactTest(_photo, fallback) {
+    const $ = id => document.getElementById(id)
+    const wait = async condition => {
+        for (let i=0; i<1500 && !condition(); ++i) {
+            if ($("status").textContent) throw Error($("status").textContent)
+            await new Promise(resolve => requestAnimationFrame(resolve))
+        }
+        if (!condition()) throw Error("Impact timeout at " + $("time").textContent)
+    }
+    const check = (ok, message) => { if (!ok) throw Error(message) }
+    const canvas = document.querySelector("canvas")
+    const pixels = () => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data
+    await wait(() => $("time").textContent === "0.00 s" && $("pieces").textContent === "30" &&
+        $("backend").textContent !== "Loading scene…")
+    const backend = $("backend").textContent.toLowerCase()
+    if (fallback) check(backend===fallback,"unexpected fallback to "+backend)
+    const before = pixels()
+    const changed = () => {
+        const after = pixels()
+        let n=0
+        for (let i=0;i<after.length;i+=16) if (Math.abs(after[i]-before[i])>8) n++
+        return n
+    }
+    check($("audio").getAttribute("aria-pressed")==="false", "sound must start muted")
+    $("slow").click()
+    $("action").click()
+    await wait(() => parseFloat($("time").textContent)>.17)
+    $("action").click()
+    check($("action").textContent==="Resume" && changed()>100, "moving debris")
+    $("slow").click()
+    $("action").click()
+    await wait(() => $("action").textContent==="Replay")
+    check($("hits").textContent==="18" && $("rest").textContent==="30" && changed()>300,"physical landings")
+    $("reset").click()
+    await wait(() => $("time").textContent === "0.00 s")
+    check($("hits").textContent==="0" && $("rest").textContent==="0" && changed()<10,"reset restores scene")
+    check(backend === $("backend").textContent.toLowerCase(),"backend changed during deformation")
+    return "Impact detonation, pause, 18 strikes, 30 sleeping bodies and reset passed on " + backend
+}
+
+const fallback = (kitchen || impact) && (process.argv.includes("--software") ? "software" :
     process.argv.includes("--webgl") ? "webgl2" : null)
 const hardware = process.argv.includes("--hardware")
 const rays = process.argv.includes("--rays")
+const programs = process.argv.includes("--programs")
 const tmp = mkdtempSync(resolve("build/render/test-chrome."))
 const browser = spawn(process.argv[3] || "chromium", [
     "--headless=new", "--no-default-browser-check", "--no-first-run", "--disable-extensions",
@@ -558,24 +602,27 @@ try {
         await call("Page.addScriptToEvaluateOnNewDocument", {source})
     }
     // Import the actual bundled modules in an empty, local secure context
-    // for the isolated ray fixtures, without starting an unrelated viewer.
-    if (rays) writeFileSync(tmp + "/fixture.html","<!doctype html><body></body>")
-    const url = pathToFileURL(rays ? tmp + "/fixture.html" : page)
+    // for the isolated fixtures, without starting an unrelated viewer.
+    if (rays || programs) writeFileSync(tmp + "/fixture.html","<!doctype html><body></body>")
+    const url = pathToFileURL(rays || programs ? tmp + "/fixture.html" : page)
     if (process.argv.includes("--compact")) url.searchParams.set("width", "480")
     await call("Page.navigate", {url: url.href})
     await Promise.race([ready, done.then(() => { throw Error("Page did not load") })])
-    if (rays) {
+    if (programs) {
+        const fixture = readFileSync(resolve(dirname(page),"programs.wasm"),"base64")
+        await evaluate("(" + exercisePrograms.toString() + ")(..." + JSON.stringify([fixture,bridge]) + ")")
+    } else if (rays) {
         const args = [wasm, bridge, hardware, kitchen, photograph, !!process.env.FLEXSCRIPT_RAY_CAPTURE,
             process.argv.includes("--compact")]
         await evaluate("(" + exerciseRays.toString() + ")(..." + JSON.stringify(args) + ")")
     } else {
-        await evaluate("(" + (kitchen ? sunroom : offline).toString() + ")(" + photograph + "," + JSON.stringify(fallback) + ")")
+        await evaluate("(" + (impact ? impactTest : kitchen ? sunroom : offline).toString() + ")(" + photograph + "," + JSON.stringify(fallback) + ")")
         if (kitchen && process.argv.includes("--mouse")) await mouseLook()
         if (process.env.FLEXSCRIPT_RENDER_CAPTURE) {
             const {data} = await call("Page.captureScreenshot", {format: "png"})
             writeFileSync(process.env.FLEXSCRIPT_RENDER_CAPTURE, Buffer.from(data, "base64"))
         }
-        if (!kitchen) await evaluate("(" + exercise.toString() + ")(" + JSON.stringify(wasm) + "," + JSON.stringify(bridge) + ")")
+        if (!kitchen && !impact) await evaluate("(" + exercise.toString() + ")(" + JSON.stringify(wasm) + "," + JSON.stringify(bridge) + ")")
     }
 } finally {
     clearTimeout(timer)

@@ -89,6 +89,7 @@ fn sg_builtin_word(id) {
     if id==36 {if shader_target==2 {return "atan2";}return "atan";}
     if id==37 {return "reflect";}if id==38 {return "distance";}if id==39 {return "transpose";}
     if id==43 {return "log";}
+    if id==44 {return "log2";}if id==45 {return "exp2";}
     if id==40 {return "mod";}if id==41 {return "select";}
     s_fail("unknown shader builtin");return "";
 }
@@ -109,15 +110,17 @@ fn sg_emit_sample(id,args,count) {
         else if id==18 {sg_text("textureSampleLevel(");}
         else if id==20 {sg_text("textureSampleCompare(");}
         else if id==42 {sg_text("textureSampleCompareLevel(");}
+        else if id==46 {sg_text("textureLoad(");}
         else {sg_text("textureSampleGrad(");}
     }else {
         if id==25 {sg_text("textureSize(");}
+        else if id==46 {sg_text("texelFetch(");}
         else if id==18 || id==42 {sg_text("textureLod(");}
         else if id==24 {sg_text("textureGrad(");}
         else {sg_text("texture(");}
     }
     sg_emit_expr(tex);
-    if shader_target==2 && id!=25 {sg_text(", ");sg_emit_sampler(tex);}
+    if shader_target==2 && id!=25 && id!=46 {sg_text(", ");sg_emit_sampler(tex);}
     sg_text(", ");
     if shader_target!=2 && (id==20 || id==42) {sg_text("vec3(");}
     sg_emit_args(args+8,count-1);sg_text(")");
@@ -155,7 +158,8 @@ fn sg_emit_expr(n) {
             if sg_arg_type(b,0)>=256 {sg_number(sg_arg_type(b,0)/256);sg_text("u");}
             else if shader_target==2 {sg_text("arrayLength(&");sg_emit_expr(load64(b));sg_text(")");}
             else {sg_text("uint(");sg_emit_expr(load64(b));sg_text(".length())");}
-        }else if a==17 || a==18 || a==20 || a==24 || a==25 || a==42 {sg_emit_sample(a,b,c);}
+        }else if a==17 || a==18 || a==20 || a==24 || a==25 || a==42 || a==46 {sg_emit_sample(a,b,c);}
+        else if a==47 {if shader_target==2 {sg_text("true");}else {sg_text("false");}}
         else {
             if shader_target==2 && (a==26 || a==27) {sg_text("bitcast<");sg_emit_type(ty);sg_text(">");}
             else if shader_target==2 && a==40 {sg_id("sw_mod",ty);}

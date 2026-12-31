@@ -19,6 +19,8 @@ fn game_test_snapshot(compiler) {
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
     h_save(source,"import \"game/fracture-mesh.flex\"; import \"game/spatial.flex\"; import \"game/spatial-audio.flex\"; fn main(){let m=sa_create(24000,8);let p=game_vector(alloc(24),0,0,-3430);let c=sa_clip(alloc(8),4,24000,-1);return !sa_emit(sa_emitter(m,c,p,800,1000,3)) || sa_pending(m)!=1 || !fracture_shapes(fracture_grid(3,2,1),2) || !fracture_mesher() || !game_spatial(game_solids(4),4,1000,4);}");
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
+    h_save(source,"import \"game/destruction.flex\"; fn main(){let d=destruction_create(4);return !destruction_begin_box(d,2000,2000,2000,4,42) || destruction_prepare(d,64)!=1 || destruction_count(d)!=4;}");
+    h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
     h_save(source,h_read("examples/online/chase.flex"));
     h_compile(compiler,source,binary);h_ok(h_args(binary,0,0,0,0,0));
     // Both imports in the example must work from the exported tree.
@@ -76,6 +78,7 @@ fn main(argc,argv) {
     }
     game_test_snapshot(compiler);
     game_test_pair(compiler,"core");
+    game_test_pair(compiler,"destruction");
     game_test_pair(compiler,"spatial-audio");
     game_test_pair(compiler,"ragdoll");
     game_test_seta(compiler);

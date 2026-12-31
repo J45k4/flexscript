@@ -1,5 +1,6 @@
 import "../render.flex";
 import "schedule.flex";
+import "pass-gl.flex";
 
 // A device owns all GL names. This adapter exclusively owns the context
 // and keeps no state outside its engine. Device memory stores a program,
@@ -47,7 +48,8 @@ fn en_gl_open(e,title) {
 }
 fn en_gl_mesh(d,g,a) {
     let vao=render_array(d);let buffer=render_buffer(d);
-    if !vao || !buffer || !render_upload(d,buffer,0x8892,load64(a+8),load64(a),0x88e4) {return 0;}
+    let usage=0x88e4;if load64(a+32)>=3 {usage=0x88e8;}
+    if !vao || !buffer || !render_upload(d,buffer,0x8892,load64(a+8),load64(a),usage) {return 0;}
     store64(a+104,vao);store64(a+112,buffer);
     render_gl(d,"glBindVertexArray",vao,0,0,0,0,0);
     let i=0;
@@ -104,7 +106,7 @@ fn en_gl_volume(e,d,g,p) {
     }
     return 1;
 }
-fn en_gl_sync(e,d,g,p) {
+fn en_gl_assets(d,g,p) {
     let i=0;
     while i<load64(p+96) {
         let op=load64(p+88)+i*16;let a=load64(op);
@@ -113,14 +115,20 @@ fn en_gl_sync(e,d,g,p) {
             else {render_delete(d,4,load64(a+104));}
             store64(a+104,0);store64(a+112,0);
         }else if load64(a+16) {
-            if !en_gl_mesh(d,g,a) {return 0;}
+            if load64(a+112) {
+                render_gl(d,"glNamedBufferSubData",load64(a+112),0,load64(a+8),load64(a),0,0);
+            }else if !en_gl_mesh(d,g,a) {return 0;}
         }else {
             let tex=render_texture_2d(d,load64(a+24),load64(a+32),4,load64(a),load64(a+8),load64(a+40)>1,1,0);
             if !tex {return 0;}store64(a+104,tex);
         }
         i=i+1;
     }
-    i=0;
+    return 1;
+}
+fn en_gl_sync(e,d,g,p) {
+    if !en_gl_assets(d,g,p) {return 0;}
+    let i=0;
     while i<load64(p+64) {
         let r=load64(p+56)+i*16;let offset=load64(r)*80;
         render_gl(d,"glNamedBufferSubData",load64(g+16),offset,load64(r+8)*80,load64(p+40)+offset,0,0);i=i+1;
@@ -241,6 +249,7 @@ fn en_gl_present(e,d,g,p) {
     return render_finish(d,load64(e+48)!=0) && !(render_gl(d,"glGetError",0,0,0,0,0,0)&0xffffffff);
 }
 fn en_gl_draw(e) {
+    if engine_pass_packet(e) {return ep_gl_draw(e,engine_pass_packet(e));}
     let g=e+10240;let d=load64(e+40);let p=engine_packet(e);
     if !render_live(d) || !en_gl_sync(e,d,g,p) {return 0;}
     // Keep retiring cold assets and servicing window exposes. The

@@ -1,22 +1,11 @@
 plugin render.engine_fragment v1 {}
+import "surface.flex";
 shader fragment {
-    struct Frame {
-        camera: mat4f, lightCamera: mat4f, eye: vec4f, sun: vec4f,
-        lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
-        pan: vec4f, forward: vec4f
-    }
-    struct Emitters {
-        p0: vec4f, c0: vec4f, p1: vec4f, c1: vec4f,
-        p2: vec4f, c2: vec4f, p3: vec4f, c3: vec4f,
-        u0: vec4f, v0: vec4f, u1: vec4f, v1: vec4f,
-        u2: vec4f, v2: vec4f, u3: vec4f, v3: vec4f,
-        grid: vec4f, gather: vec4f
-    }
-    uniform frame: Frame binding(0)
-    uniform lights: Emitters binding(15)
+    uniform frame: EngineFrame binding(0)
+    uniform lights: EngineEmitters binding(15)
     texture base binding(1)
-    texture depths binding(3)
-    texture radiance binding(5)
+    texture epShadow binding(3)
+    texture epProbe binding(5)
     texture backdrop binding(7)
     texture mirror binding(9)
     texture normals binding(11)
@@ -30,228 +19,9 @@ shader fragment {
     input shadow: vec3f location(5)
     output pixel: vec4f location(0)
 
-    // Work in shadow texels. The orthographic light volume has equal
-    // extents on all three axes. Extrapolate the receiving triangle to
-    // each texel centre before comparing, even on sloped receivers.
-    fn gap(pos: vec3f, grad: vec2f, offset: vec2f) -> f32 {
-        let centre = floor(pos.xy + offset) + vec2f(0.5)
-        let st = centre / frame.settings.y
-        if st.x < 0.0 or st.y < 0.0 or st.x > 1.0 or st.y > 1.0 { return 0.0 }
-        let enc = sample_level(depths, st, 0.0).xy
-        let depth = (enc.x + enc.y / 255.0) * frame.settings.y
-        return pos.z + dot(grad, centre - pos.xy) - depth
-    }
-    fn spiral(d: vec2f) -> vec2f {
-        return vec2f(-0.73736888 * d.x - 0.67549029 * d.y, 0.67549029 * d.x - 0.73736888 * d.y)
-    }
-    fn visibility(p: vec3f, dx: vec3f, dy: vec3f, slope: f32) -> f32 {
-        if frame.settings.y < 1.0 or slope <= 0.0 or p.z < 0.0 or p.z > 1.0 or
-            p.x <= 0.0 or p.x >= 1.0 or p.y <= 0.0 or p.y >= 1.0 { return 1.0 }
-        let pos = p * frame.settings.y
-        let det = dx.x * dy.y - dx.y * dy.x
-        let grad = vec2f(0.0)
-        let bias = 0.35
-        if abs(det) > 0.000000000001 {
-            grad = vec2f(dx.z * dy.y - dy.z * dx.y, dx.x * dy.z - dy.x * dx.z) / det
-            grad = clamp(grad, vec2f(-10.0), vec2f(10.0))
-        } else { bias = 1.0 / max(slope, 0.08) }
-        // Bilinearly interpolate visibility instead of packed depth.
-        let result = 0.0
-        let frac = fract(pos.xy - vec2f(0.5))
-        for y in 0..2 {
-            for x in 0..2 {
-                let cell = vec2f(f32(x), f32(y))
-                let weight = vec2f(1.0) - abs(cell - frac)
-                if gap(pos,grad,cell - vec2f(0.5)) <= bias { result += weight.x * weight.y }
-            }
-        }
-        if frame.lamp.x <= 0.0 { return result }
-        // A disk light produces a penumbra proportional to the distance
-        // from the blockers. Bias the search toward nearby fine detail.
-        let search = min(36.0, frame.lamp.x * pos.z)
-        let sum = 0.0
-        let blockers = 0.0
-        let d = vec2f(1.0,0.0)
-        for j in 0..12 {
-            let t = f32(j) / 11.0
-            let delta = gap(pos,grad,d * (search * t * t))
-            if delta > bias { sum += delta blockers += 1.0 }
-            d = spiral(d)
-        }
-        if blockers == 0.0 { return result }
-        let radius = min(search, frame.lamp.x * sum / blockers)
-        if radius <= 0.6 { return result }
-        let soft = 0.0
-        for k in 0..24 {
-            let r = sqrt((f32(k) + 0.5) / 24.0)
-            if gap(pos,grad,d * (radius * r)) <= bias { soft += 1.0 }
-            d = spiral(d)
-        }
-        return mix(result,soft / 24.0,clamp(radius - 0.6,0.0,1.0))
-    }
+    fn epFrame() -> EngineFrame { return frame }
+    fn epEmitters() -> EngineEmitters { return lights }
 
-    fn unit(v: vec3f) -> vec3f {
-        return v * inversesqrt(max(0.0000000001, dot(v,v)))
-    }
-    fn wrapCoord(u: f32, mode: f32) -> f32 {
-        if mode > 1.5 { return 1.0 - abs(fract(u * 0.5) * 2.0 - 1.0) }
-        if mode > 0.5 { return fract(u) }
-        return clamp(u, 0.0, 1.0)
-    }
-
-    // Derive the tangent frame from position and UV gradients. The signed
-    // determinant handles mirrored islands and either framebuffer origin.
-    fn perturb(n: vec3f, px: vec3f, py: vec3f, tx: vec2f, ty: vec2f, map: vec3f) -> vec3f {
-        let det = tx.x * ty.y - tx.y * ty.x
-        if abs(det) < 0.000000000001 { return n }
-        let t = (px * ty.y - py * tx.y) / det
-        let b = (py * tx.x - px * ty.x) / det
-        t = unit(t - n * dot(t, n))
-        let side = cross(n, t)
-        if dot(side, b) < 0.0 { side = -side }
-        return unit(t * map.x + side * map.y + n * max(0.001, map.z))
-    }
-    // Major roughness direction and the aspect of the GGX ellipse.
-    // Degenerate UVs retain the isotropic response.
-    fn grain(n: vec3f, px: vec3f, py: vec3f, tx: vec2f, ty: vec2f, code: f32) -> vec4f {
-        let plain = vec4f(0.0,0.0,0.0,1.0)
-        if code <= 0.0 or abs(tx.x * ty.y - tx.y * ty.x) < 0.000000000001 { return plain }
-        let tangent = px * ty.y - py * tx.y
-        let strength = code
-        if code > 1000.0 {
-            tangent = py * tx.x - px * ty.x
-            strength = code - 1000.0
-        }
-        tangent = tangent - n * dot(tangent,n)
-        if dot(tangent,tangent) < 0.000000000000000001 { return plain }
-        return vec4f(normalize(tangent), sqrt(1.0 - 0.0009 * strength))
-    }
-    fn atlas(uv0: vec2f, level: f32) -> vec3f {
-        let w = 512.0
-        if level == 1.0 { w = 256.0 }
-        if level == 2.0 { w = 128.0 }
-        if level >= 3.0 { w = 64.0 }
-        let origin = vec2f(max(0.0,level - 3.0) * 64.0, 512.0 - w)
-        let coords = origin + vec2f(0.5) + uv0 * vec2f(w - 1.0, w * 0.5 - 1.0)
-        let v = sample_level(radiance, coords / 512.0, 0.0).xyz
-        return v * v * 32.0
-    }
-
-    fn latlong(direction: vec3f) -> vec2f {
-        return vec2f(fract(0.5 + atan2(direction.z, direction.x + 0.0000001) * 0.15915494 + frame.lamp.y),
-                     acos(clamp(direction.y, -1.0, 1.0)) * 0.31830989)
-    }
-    fn irradiance(direction: vec3f) -> vec3f {
-        if mod(frame.settings.w, 2.0) < 0.5 {
-            return mix(vec3f(0.045, 0.033, 0.022), vec3f(0.43, 0.56, 0.76), direction.y * 0.5 + 0.5)
-        }
-        let st = (vec2f(256.5) + latlong(direction) * vec2f(63.0,31.0)) / 512.0
-        let light = sample_level(radiance, st, 0.0).xyz
-        return light * light * 32.0
-    }
-    fn environment(direction: vec3f, roughness: f32) -> vec3f {
-        if mod(frame.settings.w, 2.0) < 0.5 { return irradiance(direction) }
-        let uv0 = latlong(direction)
-        let lod = clamp(roughness * 7.0, 0.0, 7.0)
-        return mix(atlas(uv0, floor(lod)), atlas(uv0, min(floor(lod) + 1.0, 7.0)), fract(lod))
-    }
-    // Approximate an elliptical footprint by three overlapping reflection
-    // lobes along the wide axis. The weights sum to one on a flat probe.
-    fn glossy(n: vec3f, eye: vec3f, r: vec3f, rough: f32, brush: vec4f) -> vec3f {
-        if brush.w >= 1.0 { return environment(r,rough) }
-        let width = rough * rough * (1.0 / brush.w - brush.w)
-        let narrow = rough * sqrt(brush.w)
-        let delta = brush.xyz * min(0.85, width)
-        let a = reflect(-eye, normalize(n + delta))
-        let b = reflect(-eye, normalize(n - delta))
-        return environment(r,narrow) * 0.5 + (environment(a,narrow) + environment(b,narrow)) * 0.25
-    }
-
-    fn schlick(f0: vec3f, v: f32) -> vec3f {
-        let x = 1.0 - clamp(v, 0.0, 1.0)
-        return f0 + (vec3f(1.0) - f0) * (x * x * x * x * x)
-    }
-
-    // GGX normal distribution and height-correlated Smith masking.
-    // The light intensities include the same pi factor as Lambert diffuse.
-    fn direct(n: vec3f, eye: vec3f, l: vec3f, f0: vec3f, diffuse: vec3f, rough: f32, brush: vec4f) -> vec3f {
-        let nl = clamp(dot(n, l), 0.0, 1.0)
-        let nv = clamp(dot(n, eye), 0.001, 1.0)
-        let h = unit(eye + l)
-        let nh = clamp(dot(n, h), 0.0, 1.0)
-        let a2 = rough * rough * rough * rough
-        let d = nh * nh * (a2 - 1.0) + 1.0
-        let v = nl * sqrt(nv * nv * (1.0 - a2) + a2)
-        let g = nv * sqrt(nl * nl * (1.0 - a2) + a2)
-        let distribution = a2 / max(0.000000001, d * d)
-        if brush.w < 1.0 {
-            let t = brush.xyz
-            let b = cross(n,t)
-            let ax = rough * rough / brush.w
-            let ay = rough * rough * brush.w
-            let h0 = vec3f(dot(h,t) / ax, dot(h,b) / ay, nh)
-            let len = dot(h0,h0)
-            distribution = 1.0 / max(0.000000001, ax * ay * len * len)
-            v = nl * length(vec3f(ax * dot(eye,t), ay * dot(eye,b), nv))
-            g = nv * length(vec3f(ax * dot(l,t), ay * dot(l,b), nl))
-        }
-        let brdf = distribution * (0.5 / max(0.00001, v + g))
-        let f = schlick(f0, dot(eye,h))
-        return (diffuse * (vec3f(1.0) - f) + f * brdf) * nl
-    }
-
-    // The projected solid angle of a polygon is half the signed sum of
-    // its oriented edge arcs on the unit sphere. atan2 stays accurate
-    // when the emitter subtends only a small angle at a distant point.
-    fn arc(n: vec3f, a: vec3f, b: vec3f) -> f32 {
-        let axis = cross(a, b)
-        let s = max(length(axis), 0.0000001)
-        return dot(n, axis) * (atan2(s, dot(a, b)) / s)
-    }
-    fn projected(n: vec3f, a: vec3f, b: vec3f, c: vec3f, d: vec3f) -> f32 {
-        let sum = arc(n,a,b) + arc(n,b,c) + arc(n,c,d) + arc(n,d,a)
-        return clamp(0.5 * sum, 0.0, 3.141593)
-    }
-    // GGX in half-vector space becomes a cosine density on stretching
-    // the tangent axes by the inverse slope widths. Approximate the
-    // projected panel by its four warped corners. This preserves long
-    // strip reflections, even at grazing angles and with brushed metals.
-    fn stretch(h: vec3f, n: vec3f, alpha: f32, brush: vec4f) -> vec3f {
-        let z = n * dot(h,n)
-        let xy = h - z
-        if brush.w < 1.0 {
-            let x = brush.xyz * dot(xy,brush.xyz)
-            xy = x * brush.w + (xy - x) / brush.w
-        }
-        return unit(xy + z * alpha)
-    }
-    fn panel(l: vec3f, d2: f32, u: vec4f, v: vec4f, n: vec3f, eye: vec3f, f0: vec3f, diffuse: vec3f, rough: f32, brush: vec4f) -> vec3f {
-        if dot(cross(u.xyz,v.xyz), l) <= 0.0 { return vec3f(0.0) }
-        let x = u.xyz * u.w
-        let y = v.xyz * v.w
-        let a = unit(l - x - y)
-        let b = unit(l + x - y)
-        let c = unit(l + x + y)
-        let d = unit(l - x + y)
-        let light = unit(l)
-        let h = unit(eye + light)
-        let nv = clamp(dot(n,eye),0.001,1.0)
-        let nl = clamp(dot(n,light),0.0,1.0)
-        let nh = clamp(dot(n,h),0.001,1.0)
-        let vh = clamp(dot(eye,h),0.0,1.0)
-        let alpha = rough * rough
-        let a2 = alpha * alpha
-        let g = nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)
-        let fresnel = schlick(f0,vh)
-        let matte = projected(n,a,b,c,d)
-        let gloss = projected(n, stretch(eye+a,n,alpha,brush), stretch(eye+b,n,alpha,brush),
-                                stretch(eye+c,n,alpha,brush), stretch(eye+d,n,alpha,brush))
-        let gain = 2.0 * nl * vh / max(nh * g, 0.00001)
-        // The input represents total power. At long range this tends to
-        // the response of the corresponding point source times foreshortening.
-        return (diffuse * (vec3f(1.0) - fresnel) * matte + fresnel * (gloss * gain)) *
-               (d2 / max(0.000001, 4.0 * u.w * v.w))
-    }
     // Both gathers operate in world cells. Outside the lattice the sky
     // is open. The normal bias scales with the filter footprint, keeping
     // the receiving plane out of its own trilinear samples.
@@ -266,7 +36,7 @@ shader fragment {
         let q = (world - lights.grid.xyz) / lights.grid.w
         let a = vec3f(0.0,0.0,1.0)
         if abs(n.z) > 0.95 { a = vec3f(1.0,0.0,0.0) }
-        let u = unit(cross(n,a))
+        let u = epUnit(cross(n,a))
         let v = cross(n,u)
         let vis = 1.0
         let width = 1.0
@@ -287,12 +57,12 @@ shader fragment {
     }
     // Widen the footprint toward the emitter. Stop short of the emitting
     // plane itself, so a wall behind a window cannot darken the room.
-    fn lampVisibility(n: vec3f, l: vec3f, radius: f32) -> f32 {
+    fn epLampVisibility(point: vec3f, n: vec3f, l: vec3f, radius: f32) -> f32 {
         if lights.grid.w <= 0.0 { return 1.0 }
-        let ray = unit(l)
+        let ray = epUnit(l)
         let d = length(l)
         let end = d / lights.grid.w
-        let q = (world - lights.grid.xyz) / lights.grid.w
+        let q = (point - lights.grid.xyz) / lights.grid.w
         let spread = clamp(0.95 * radius / max(d,0.0001),0.17,0.55)
         let nl = max(0.0,dot(n,ray))
         let t = 1.15
@@ -308,52 +78,9 @@ shader fragment {
         }
         return 0.10 + 0.90 * vis
     }
-    // A finite emitter broadens the GGX lobe by its apparent radius.
-    // The squared range window and its derivative vanish at the cutoff.
-    fn bulb(p: vec4f, c: vec4f, u: vec4f, v: vec4f, n: vec3f, eye: vec3f, f0: vec3f, diffuse: vec3f, rough: f32, brush: vec4f) -> vec3f {
-        if p.w <= 0.0 { return vec3f(0.0) }
-        let l = p.xyz - world
-        let d2 = dot(l,l)
-        if d2 >= p.w * p.w { return vec3f(0.0) }
-        let t = d2 / (p.w * p.w)
-        let attenuation = (1.0 - t) * (1.0 - t) / (0.06 + t)
-        if c.w < 0.0 and dot(cross(u.xyz,v.xyz), l) <= 0.0 { return vec3f(0.0) }
-        let receiver = unit(axis)
-        if dot(receiver,n) < 0.0 { receiver = -receiver }
-        attenuation *= lampVisibility(receiver,l,abs(c.w))
-        if c.w < 0.0 {
-            if d2 <= 4096.0 * u.w * v.w {
-                return panel(l,d2,u,v,n,eye,f0,diffuse,rough,brush) * c.xyz * attenuation
-            }
-            attenuation *= max(0.0,dot(cross(u.xyz,v.xyz),unit(l)))
-        }
-        let r = min(1.0, abs(c.w) * inversesqrt(max(d2, 0.0000001)))
-        let spread = min(1.0, rough * rough + 0.44 * r)
-        return direct(n,eye,unit(l),f0,diffuse,sqrt(spread),brush) * c.xyz * attenuation
-    }
-    fn localLight(n: vec3f, eye: vec3f, f0: vec3f, diffuse: vec3f, rough: f32, brush: vec4f) -> vec3f {
-        // Keep one copy of the solid-angle integral in the loop body.
-        // These choices depend only on the light index, never on a pixel.
-        let local = vec3f(0.0)
-        for i in 0..4 {
-            let p = lights.p0
-            let c = lights.c0
-            let u = lights.u0
-            let v = lights.v0
-            if i == 1 { p = lights.p1 c = lights.c1 u = lights.u1 v = lights.v1 }
-            if i == 2 { p = lights.p2 c = lights.c2 u = lights.u2 v = lights.v2 }
-            if i == 3 { p = lights.p3 c = lights.c3 u = lights.u3 v = lights.v3 }
-            local += bulb(p,c,u,v,n,eye,f0,diffuse,rough,brush)
-        }
-        return local
-    }
-
     fn display(linear: vec3f) -> vec3f {
         if frame.settings.w > 1.5 { return clamp(linear, vec3f(0.0), vec3f(512.0)) }
-        let x = max(vec3f(0.0), linear * frame.settings.z)
-        let top = x * (2.51 * x + vec3f(0.03))
-        let bottom = x * (2.43 * x + vec3f(0.59)) + vec3f(0.14)
-        return pow(clamp(top / bottom, vec3f(0.0), vec3f(1.0)), vec3f(0.45454545))
+        return epTone(linear, frame.settings.z)
     }
 
     // March the segment from the camera to the visible surface in the
@@ -373,7 +100,7 @@ shader fragment {
         for i in 0..48 {
             let at = start + ray * ((f32(i) + shift) / 48.0)
             if at.x > 0.0 and at.x < 1.0 and at.y > 0.0 and at.y < 1.0 and at.z > 0.0 and at.z < 1.0 {
-                let enc = sample_level(depths, at.xy, 0.0).xy
+                let enc = sample_level(epShadow, at.xy, 0.0).xy
                 if at.z < enc.x + enc.y / 255.0 { lit += weight }
             }
             weight *= stepT
@@ -404,7 +131,7 @@ shader fragment {
         through += sample_level(backdrop, st + blur, 0.0).xyz * 0.25
         through += sample_level(backdrop, st - blur, 0.0).xyz * 0.25
         let f = (1.0 - eta) / (1.0 + eta)
-        let fresnel = schlick(vec3f(f * f), nv).x
+        let fresnel = epSchlick(vec3f(f * f), nv).x
         let absorb = pow(max(tint, vec3f(0.001)), vec3f(material.z * 0.55))
         return mix(through * absorb, display(reflection), fresnel)
     }
@@ -412,7 +139,7 @@ shader fragment {
     fn main() -> void {
         let pass = frame.settings.x
         // Derivatives must be evaluated before any nonuniform control flow.
-        let smoothN = unit(axis)
+        let smoothN = epUnit(axis)
         let dx = dpdx(smoothN)
         let dy = dpdy(smoothN)
         let px = dpdx(world)
@@ -425,7 +152,7 @@ shader fragment {
         let flags = floor(material.y * 0.5 + 0.125)
         let code = max(0.0, floor(material.w * 0.5 + 0.125))
         let wrap = floor(flags * 0.125)
-        let st0 = vec2f(wrapCoord(uv.x, mod(wrap, 4.0)), wrapCoord(uv.y, floor(wrap * 0.25)))
+        let st0 = vec2f(epWrap(uv.x, mod(wrap, 4.0)), epWrap(uv.y, floor(wrap * 0.25)))
         let variance = min(0.18, 0.25 * (dot(dx,dx) + dot(dy,dy)))
         // Gradients precede the wrap operation, so a repeating UV
         // seam cannot spuriously select the coarsest texture level.
@@ -439,7 +166,7 @@ shader fragment {
             if world.y <= frame.forward.w { discard }
             camera.y = 2.0 * frame.forward.w - camera.y
         }
-        let eye = unit(camera - world)
+        let eye = epUnit(camera - world)
         if frame.screen.z > 0.0 { eye = -frame.forward.xyz }
         let n = smoothN
         let fresnel = 1.0 - clamp(abs(dot(n, eye)), 0.0, 1.0)
@@ -456,7 +183,7 @@ shader fragment {
             let map = sample_grad(normals, st0, tx, ty).xyz * 2.0 - vec3f(1.0)
             // Lost length encodes normal variation inside the footprint.
             variance += clamp(1.0 - length(map), 0.0, 0.25)
-            n = perturb(n, px, py, tx, ty, map)
+            n = epPerturb(n, px, py, tx, ty, map)
         }
         let factors = vec3f(1.0)
         if mod(flags, 4.0) >= 2.0 { factors = sample_grad(surfaceMap, st0, tx, ty).xyz }
@@ -469,59 +196,29 @@ shader fragment {
         let thin = max(0.0, -material.x)
         let ndl = max(solar, -thin * solar)
         let nv = clamp(dot(n, eye), 0.0, 1.0)
-        let key = frame.power.xyz * (visibility(shadow, sx, sy, ndl) * frame.power.w)
+        let key = frame.power.xyz * (epVisibility(shadow, sx, sy, ndl) * frame.power.w)
         let r0 = clamp(material.y - 2.0 * flags,0.0,1.0) * factors.y
         let rough = clamp(sqrt(r0 * r0 + variance), 0.09, 1.0)
         let keyRough = sqrt(min(1.0, rough * rough + 0.44 * frame.lamp.x))
         let r = reflect(-eye,n)
-        let brush = grain(n,px,py,tx,ty,code)
-        let env = glossy(n,eye,r,rough,brush)
+        let brush = epGrain(n,px,py,tx,ty,code)
+        let env = epGlossy(n,eye,r,rough,brush)
         let receiver = smoothN
         if dot(receiver,n) < 0.0 { receiver = -receiver }
         let ambient = frame.sun.w * skyVisibility(receiver)
         let plain = vec4f(0.0,0.0,0.0,1.0)
         if material.w < 0.0 {
-            let shine = direct(n, eye, frame.sun.xyz, vec3f(1.0), vec3f(0.0), keyRough,plain)
-            let reflected = env + key * shine + localLight(n,eye,vec3f(1.0),vec3f(0.0),rough,plain)
+            let shine = epDirect(n, eye, frame.sun.xyz, vec3f(1.0), vec3f(0.0), keyRough,plain)
+            let reflected = env + key * shine + epLocalLight(world,receiver,n,eye,vec3f(1.0),vec3f(0.0),rough,plain)
             pixel = vec4f(transmit(n,eye,albedo,reflected,rough), 1.0)
             return
         }
         let metal = material.z
         if metal < 0.0 { metal = -1.0 - metal }
         metal *= factors.z
-        let f0 = mix(vec3f(0.04), albedo, metal)
-        let diffuse = albedo * (1.0 - metal)
-        let f = schlick(f0, nv)
-        // Split-sum fit for the integrated GGX specular factor.
-        let t = vec4f(-1.0, -0.0275, -0.572, 0.022) * rough + vec4f(1.0, 0.0425, 1.04, -0.04)
-        let a = min(t.x * t.x, exp(-6.43 * nv)) * t.x + t.y
-        let dfg = vec2f(-1.04, 1.04) * a + t.zw
-        let specular = f0 * dfg.x + vec3f(dfg.y)
-        let surface = direct(n,eye,frame.sun.xyz,f0,diffuse,keyRough,brush) * key
-        let sky = irradiance(n)
-        // Return the lost single-scatter energy of a rough conductor to
-        // the wider indirect lobe. Favg is the cosine-weighted Fresnel mean.
-        let lost = clamp(1.0 - dfg.x - dfg.y, 0.0, 0.999)
-        let avg = f0 + (vec3f(1.0) - f0) * 0.047619
-        let multi = specular * (avg * lost) / (vec3f(1.0) - avg * lost)
-        surface += (diffuse * (vec3f(1.0) - f) + multi) * sky * ambient * factors.x
-        surface += env * specular * (ambient * 1.95 * factors.x)
-        surface += localLight(n,eye,f0,diffuse,rough,brush)
-        if thin > 0.0 {
-            let back = key * max(0.0,-solar) + irradiance(-n) * (ambient * factors.x)
-            surface = mix(surface, diffuse * back, thin)
-        } else {
-            surface = surface * max(0.0, 1.0 - material.x) + albedo * material.x
-        }
         let coat = clamp(material.w - code * 2.0,0.0,1.0)
-        if coat > 0.0 {
-            let fc = schlick(vec3f(0.04),nv).x
-            let varnish = environment(r,sqrt(0.018 + variance)) * fc * ambient * 1.6
-            let coatRough = sqrt(0.0169 + 0.44 * frame.lamp.x)
-            varnish += direct(n,eye,frame.sun.xyz,vec3f(0.04),vec3f(0.0),coatRough,plain) * key
-            varnish += localLight(n,eye,vec3f(0.04),vec3f(0.0),sqrt(0.0169 + variance),plain)
-            surface = surface * (1.0 - coat * fc) + varnish * coat
-        }
+        let surface = epSurface(world,receiver,n,eye,albedo,metal,rough,brush,key,ambient,factors.x,env,
+                                vec3f(material.x,coat,variance))
         if material.z < 0.0 and pass == 2.0 and frame.pan.w < 0.0 and
            abs(world.y - frame.forward.w) < 0.0015 and smoothN.y > 0.999 {
             let clip0 = frame.camera * vec4f(world - frame.pan.xyz, 1.0)
@@ -539,6 +236,7 @@ shader fragment {
                 }
             }
             light = light / weight
+            let f = epSchlick(mix(vec3f(0.04),albedo,metal),nv)
             let amount = -frame.pan.w * (0.23 + 0.77 * f.x)
             surface = surface * (1.0 - amount * light.w) + light.xyz * amount
         }

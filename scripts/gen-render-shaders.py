@@ -65,7 +65,7 @@ def main():
     wgsl = [compile_shader(n, "wgsl") for n in NAMES]
 
     out = [
-        "// Generated from libs/render/shaders/*.seta by scripts/gen-render-shaders.py.",
+        "// Generated from libs/render/shaders/ by scripts/gen-render-shaders.py.",
         "// IDs: 0..1 studio, 2..3 ui-quad, 4..5 atlas-quad, 6..7 sketch, 8..14 retained engine.",
         emit_lookup("render_shader_glsl", glsl),
         emit_lookup("render_shader_gles", gles),

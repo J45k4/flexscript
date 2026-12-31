@@ -3,6 +3,7 @@
 import { webGLDevice } from "./webgl.js"
 import { webGPUDevice } from "./webgpu.js"
 import { firstPersonControls } from "./web-fps.js"
+import { programmableGL, programmableGPU, submitPasses } from "./passes.js"
 
 const SOFTWARE = 1, WEBGL2 = 3, WEBGPU = 4, UPLOAD_BYTES = 10n
 const decoder = new TextDecoder()
@@ -106,6 +107,7 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
     const e = BigInt(handle)
     if (!e || !api.engine_running(e)) throw Error("A live Flexscript engine is required")
     const packet = Number(api.engine_packet(e))
+    const passes = Number(api.engine_pass_packet?.(e) ?? 0)
     const request = Number(api.engine_requested_backend(e))
     const capacity = new DataView(api.memory.buffer).getUint32(packet + 104, true)
     const output = canvas.getContext("2d", { alpha: false })
@@ -168,12 +170,14 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
         ++switches
         options.onFallback?.(error)
         if (previous === WEBGPU) return selectGL()
+        if (passes) throw error
         attach(SOFTWARE, null)
     }
     function selectGL() {
         try {
             const target = surface(canvas, width, height)
-            attach(WEBGL2, webGLDevice(target, id => shader(api, WEBGL2, id), capacity))
+            attach(WEBGL2, passes ? programmableGL(target, api, passes, capacity) :
+                webGLDevice(target, id => shader(api, WEBGL2, id), capacity))
         } catch (error) { fallback(error, WEBGL2) }
     }
     async function select() {
@@ -183,8 +187,9 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
         if (request === WEBGL2) return selectGL()
         try {
             const target = surface(canvas, width, height)
-            const gpu = await webGPUDevice(target, id => shader(api, WEBGPU, id), capacity,
-                request ? {...options, rayTracing: false} : options)
+            const source = id => shader(api, WEBGPU, id)
+            const gpu = passes ? await programmableGPU(target, api, passes, capacity, source, options) :
+                await webGPUDevice(target, source, capacity, request ? {...options, rayTracing:false} : options)
             attach(WEBGPU, gpu)
         } catch (error) { fallback(error, WEBGPU) }
     }
@@ -209,9 +214,11 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
             // A cache-only redraw also interrupts an outstanding exposure.
             device?.rays?.endFilm()
             const start = performance.now()
+            let recovered = false
             for (;;) {
                 const before = performance.now()
                 try {
+                    if (device?.error) throw device.error
                     if (device?.lost) throw Error("Graphics device lost")
                     resize(true)
                     if (!api.engine_browser_plan(e)) {
@@ -230,6 +237,8 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
                         const rays = device.rays && api.engine_browser_rays(e)
                         if (rays) {
                             if (!reused) device.rays.submit(api, rays, {publish: true})
+                        } else if (passes) {
+                            if (!reused) submitPasses(api, packet, passes, device)
                         } else {
                             device.rays?.reset()
                             submit(api, packet, device, 0, 0, reused)
@@ -264,6 +273,13 @@ export async function connectEngine(canvas, instance, handle, options = {}) {
                     return true
                 } catch (error) {
                     if (!device || error instanceof WebAssembly.RuntimeError) throw error
+                    if (passes && backend === WEBGL2 && device.lost && !recovered) {
+                        // Keep the public input surface and scene across context loss.
+                        recovered = true
+                        ++switches
+                        selectGL()
+                        continue
+                    }
                     if (device.rays && !device.lost && api.engine_browser_rays(e)) {
                         device.rays.reset()
                         api.engine_browser_tracer(e, -1n)

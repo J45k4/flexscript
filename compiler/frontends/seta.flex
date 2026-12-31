@@ -345,14 +345,17 @@ fn s_import_path() {
 }
 // Parse the entry plugin header (imported files have none) and leading imports.
 // Returns the import count; resolution belongs to the bundled compiler host.
+fn s_plugin_header() {
+    if !s_is("plugin") {s_fail("expected plugin header");}s_next();s_name();s_next();
+    while s_token==46 {s_next();s_name();s_next();}
+    if !s_is("v1") {s_fail("expected plugin version v1");}s_next();s_expect(123);
+    if s_token!=125 {s_fail("plugin configuration is not supported by this frontend yet");}
+    s_next();return 0;
+}
 fn seta_scan(index) {
     let f=s_file(index);s_pos=0;s_next();
-    if index==0 {
-        if !s_is("plugin") {s_fail("expected plugin header");}s_next();s_name();s_next();
-        while s_token==46 {s_next();s_name();s_next();}
-        if !s_is("v1") {s_fail("expected plugin version v1");}s_next();s_expect(123);
-        if s_token!=125 {s_fail("plugin configuration is not supported by this frontend yet");}s_next();
-    }else if s_is("plugin") {s_fail("imported SetaScript files cannot declare a plugin header");}
+    if index==0 {s_plugin_header();}
+    else if s_is("plugin") {s_fail("imported SetaScript files cannot declare a plugin header");}
     let list=0;let count=0;
     while s_token==256 && s_is("import") {
         if !list {list=alloc(256*16);if list<0 {s_fail("frontend allocation failed");}}
@@ -459,12 +462,17 @@ fn s_no_recursion() {
     }
     if used!=s_count {s_fail("SetaScript recursion is not allowed");}return 0;
 }
+fn seta_files(text,size,path) {
+    s_files=alloc(256*48);s_order=alloc(256*8);s_file_count=0;s_order_count=0;
+    if s_files<0 || s_order<0 {s_fail("frontend allocation failed");}
+    return seta_add_file(text,size,path);
+}
 fn seta_begin(text,size,version,path) {
     ir_init(text,size,path,version);s_shader_mode=0;s_pos=0;s_count=0;s_nesting=0;s_state_count=0;
     s_functions=alloc(ir_function_capacity*64);s_function_names=alloc(32768*8);s_locals=alloc(4096*32);s_types=alloc(4096*8);s_readonly=alloc(4096*8);
-    s_state_fields=alloc(2048*40);s_files=alloc(256*48);s_order=alloc(256*8);s_file_count=0;s_order_count=0;
-    if s_functions<0 || s_function_names<0 || s_locals<0 || s_types<0 || s_readonly<0 || s_state_fields<0 || s_files<0 || s_order<0 {s_fail("frontend allocation failed");}
-    sa_begin();seta_add_file(text,size,path);return 0;
+    s_state_fields=alloc(2048*40);
+    if s_functions<0 || s_function_names<0 || s_locals<0 || s_types<0 || s_readonly<0 || s_state_fields<0 {s_fail("frontend allocation failed");}
+    sa_begin();return seta_files(text,size,path);
 }
 // Files are compiled in include order: each import's files precede the importer.
 fn seta_finish() {

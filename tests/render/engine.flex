@@ -1,6 +1,8 @@
 import "../../libs/engine.flex";
 import "rays.flex";
 import "fps.flex";
+import "destruction.flex";
+import "programs-native.flex";
 
 global checks=0;
 global benchmark_gpu=0;
@@ -1559,20 +1561,22 @@ fn suite(backend) {
 }
 fn main(argc,argv) {
     h_environment(argc,argv);hierarchy();shutter_times();policies();irradiance();preview_host();software_filters();rounded_edges();turned_normals();detail_seams();
-    fps_walking();ray_bundle();film_layout();texture_filtering(ENGINE_SOFTWARE);suite(ENGINE_SOFTWARE);
-    let i=1;let gpu=0;let window=0;let rays=0;let film=0;
+    fps_walking();ray_bundle();film_layout();texture_filtering(ENGINE_SOFTWARE);suite(ENGINE_SOFTWARE);check_destructible_scene(ENGINE_SOFTWARE);
+    let i=1;let gpu=0;let window=0;let rays=0;let film=0;let rdna=0;
     while i<argc {
         let arg=load64(argv+i*8);
         if h_equal(arg,"--gpu") {gpu=1;}
         if h_equal(arg,"--check-film") && i+1<argc {i=i+1;film_bundle(load64(argv+i*8));}
         if h_equal(arg,"--film") {film=1;}
         if h_equal(arg,"--rays") {rays=1;}
+        if h_equal(arg,"--rdna") {rdna=1;}
         if h_equal(arg,"--window") {window=1;}
         if h_equal(arg,"--benchmark") {gpu=1;benchmark_gpu=1;}
         i=i+1;
     }
     if film || rays {film_device(film,rays);}
-    if gpu {suite(ENGINE_GL);diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();adaptive_mirror();}
+    if gpu {suite(ENGINE_GL);check_destructible_scene(ENGINE_GL);check_programs();check_program_lighting();diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();adaptive_mirror();}
+    if rdna {check_destructible_scene(ENGINE_RDNA);}
     if window {window_scene(ENGINE_GL);window_scene(ENGINE_SOFTWARE);}
     if rays {ray_device(window);}
     h_print(1,h_cat3("retained renderer: ",h_int(checks)," checks passed\n"));return 0;

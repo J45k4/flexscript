@@ -12,10 +12,36 @@ build/stage2 --target glsl-es examples/seta/shaders/triangle-vertex.seta -o buil
 build/stage2 --target wgsl examples/seta/shaders/triangle-vertex.seta -o build/triangle.wgsl
 ```
 
-`.seta` selects SetaScript automatically; `--language seta` also works. Each file
-contains an empty `plugin ... v1 {}` header and one shader module. Compile each
+`.seta` selects SetaScript automatically. `--language seta` also works. Each entry
+file contains an empty `plugin ... v1 {}` header and one shader module. Compile each
 stage separately. These targets accept shader modules, not ordinary CPU
 programs, and cannot be combined with `--word-io buffered` or another target.
+
+## Shared shader functions
+
+The bundled compiler accepts local imports between the plugin header
+and the shader. An imported file may contain imports, structs and typed
+helper functions. Keep the shader stage, resources and `main` in the entry
+file. For example, put the following in `paint.flex`.
+
+```flex
+fn tint(c: vec3f) -> vec3f { return c * vec3f(1.0,0.7,0.4); }
+```
+
+```seta
+plugin visuals.paint v1 {}
+import "paint.flex";
+shader fragment {
+    output pixel: vec4f location(0)
+    fn main() -> void { pixel = vec4f(tint(vec3f(0.8)),1.0) }
+}
+```
+
+Relative imports resolve from the importing file. Repeated dependencies
+are loaded once. The same helper source can be imported by a typed
+Flexscript pipeline. For example, the standard engine fragment shader
+and [programmable materials](flex-pipelines.md#shading-a-material) share
+[surface.flex](../libs/render/shaders/surface.flex).
 
 ## A fragment shader
 
@@ -97,7 +123,7 @@ fn tint(value: vec3f, amount: f32) -> vec3f {
   the entry function, including conditionally assigned outputs.
 
 Math builtins include `sin`, `cos`, `acos`, `atan`, `atan2(y, x)`, `abs`, `sign`,
-`sqrt`, `inversesqrt`, `exp`, `log` (natural logarithm), `floor`, `ceil`, `round`, `fract`, `mod`, `normalize`,
+`sqrt`, `inversesqrt`, `exp`, `log` (natural logarithm), `exp2`, `log2`, `floor`, `ceil`, `round`, `fract`, `mod`, `normalize`,
 `length`, `distance`, `dot`, `cross`, `reflect`, `transpose`, `min`, `max`, `clamp`,
 `mix`, `step`, `smoothstep`, and `pow`. Floating-point `mod(x, y)` uses
 `x - y * floor(x / y)`. Integer remainder uses `%`.
@@ -108,6 +134,10 @@ as indexing an array with a potentially negative instance ID.
 
 ## Textures and derivatives
 
+- `texture_load(image, coords, level)` reads an unfiltered texel as `vec4f`.
+  Use `vec2i` for 2D and `vec3i` for 3D images, an `i32` mip level and
+  in-bounds coordinates. `origin_top_left()` returns true for the WGSL target
+  and false for the GL targets.
 - `sample(image, uv)` uses implicit LOD in fragment shaders.
   `sample_level(image, uv, lod)` takes an explicit f32 level in any stage.
   `sample_grad(image, uv, dx, dy)` takes explicit gradients. Use `vec2f`
@@ -291,9 +321,8 @@ the water. Appearance lives in the material configuration and SetaScript shader.
 
 This is a general shader compiler target with an initial typed subset. It does
 not yet provide a material DSL or automatically replace Setaworld's handwritten
-shaders. Shader files currently cannot import CPU modules or other shader
-files; the CPU frontend's [SetaScript imports](frontend-extensions.md#setascript-imports)
-are future work for shader targets. Atomics, barriers, dynamic loop
+shaders. Shader imports cannot load CPU programs or remote URLs.
+Atomics, barriers, dynamic loop
 bounds, multi-component swizzle writes and conditional `?:` expressions are
 not implemented. Use `if`/`else` for lazy conditional evaluation. Return a
 struct to carry multiple results from a helper.

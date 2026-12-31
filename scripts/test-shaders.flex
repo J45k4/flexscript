@@ -34,8 +34,28 @@ fn sh_reject(source,message) {
 fn sh_bad(body,message) {
     return sh_reject(h_cat3("plugin test v1 {}\nshader fragment {\noutput pixel: vec4f location(0)\nfn main() -> void {\n",body,"\n}\n}\n"),message);
 }
+fn sh_imports() {
+    // Both imported helpers and their callers may use named structs. A
+    // shared dependency is included once, even through two import paths.
+    let record=h_join(t_work,"frame.flex");let surface=h_join(t_work,"surface.flex");
+    h_save(record,"struct Camera { eye: vec4f }\n");
+    h_save(surface,"import \"frame.flex\";\nfn lit(c: Camera) -> vec4f { return c.eye; }\n");
+    let code="plugin test v1 {}\nimport \"surface.flex\";\nimport \"./frame.flex\";\nshader fragment {\noutput pixel: vec4f location(0)\nfn main() -> void { pixel = lit(Camera(vec4f(0.5))); }\n}\n";
+    h_save(t_fixture,code);sh_positive(t_fixture,"frag");
+    let before=h_sha(record);
+    h_check(sh_compile(t_fixture,"wgsl",record),1,0);
+    t_assert(h_equal(h_sha(record),before),"overwrote imported shader source");
+    h_save(surface,"import \"frame.flex\";\nfn lit(c: Camera) -> vec4f { return c.unknown; }\n");
+    let p=h_check(sh_compile(t_fixture,"wgsl",t_binary),1,0);
+    t_assert(h_has(h_err(p),"surface.flex:2:"),h_err(p));
+    h_save(surface,"fn main() -> void {}\n");sh_reject(code,"imports cannot define main");
+    h_save(surface,"texture bad binding(3)\n");sh_reject(code,"may only declare structs and functions");
+    sh_reject("plugin test v1 {}\nimport \"https://example.invalid/surface.flex\";\nshader fragment {}","imports must be local");
+    return 0;
+}
 fn suite(compiler) {
     t_init(compiler);t_fixture=h_join(t_work,"test.seta");
+    sh_imports();
     sh_positive("examples/seta/shaders/triangle-vertex.seta","vert");
     sh_positive("examples/seta/shaders/triangle-fragment.seta","frag");
     sh_positive("examples/seta/shaders/textured-vertex.seta","vert");

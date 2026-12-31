@@ -14,6 +14,18 @@ fn main(argc,argv) {
     h_add(sources,"game/scene.flex");h_add(sources,"game/spatial.flex");h_add(sources,"game/fracture.flex");
     h_add(sources,"game/fracture-volume.flex");h_add(sources,"game/fracture-mesh.flex");
     h_add(sources,"game/physics.flex");
+    h_add(sources,"game/destruction.flex");
+    h_add(sources,"game/destruction/body.flex");
+    h_add(sources,"game/destruction/contact.flex");
+    h_add(sources,"game/destruction/fracture.flex");
+    h_add(sources,"game/destruction/ground.flex");
+    h_add(sources,"game/destruction/simulation.flex");
+    h_add(sources,"game/destruction/soil.flex");
+    h_add(sources,"game/destruction/solid.flex");
+    h_add(sources,"game/destruction/solve.flex");
+    h_add(sources,"game/destruction/steps.flex");
+    h_add(sources,"game/destruction/support.flex");
+    h_add(sources,"game/destruction/world.flex");
     h_add(sources,"physics/articulation.flex");h_add(sources,"physics/api.flex");h_add(sources,"physics/solver.flex");
     h_add(sources,"physics/color.flex");h_add(sources,"physics/collision.flex");h_add(sources,"physics/convex.flex");
     h_add(sources,"physics/epa.flex");h_add(sources,"physics/precise.flex");h_add(sources,"physics/layout.flex");

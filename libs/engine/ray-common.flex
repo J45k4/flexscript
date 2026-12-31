@@ -17,10 +17,12 @@ fn en_ray_compatible(e) {
 }
 // Recommendations can be queried before the first world update.
 fn en_ray_surfaces(e) {
+    if engine_pass_packet(e) {return 0;}
     let root=load64(e+64);let n=load64(root+16);let any=0;
     while n {
         let active=!(load64(n+56)&ENGINE_HIDDEN);
         if active && load64(n+40) {
+            if load64(en_mesh(e,load64(n+40))+32)>=3 {return 0;}
             if (load64(n+56)&(ENGINE_OVERLAY|ENGINE_SELECTED)) || en_alpha(en_mat(e,load64(n+48))) {return 0;}
             any=1;
         }
