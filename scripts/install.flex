@@ -20,6 +20,8 @@ fn main(argc,argv) {
     install_copy("libs",h_join(share,"libs"));install_copy("lib",h_join(share,"lib"));
     install_copy("platform/wasm",h_join(share,"platform/wasm"));
     install_copy("platform/windows",h_join(share,"platform/windows"));
+    h_mkdir(h_join(share,"tests/windows"));
+    install_copy("tests/windows/rays.flex",h_join(share,"tests/windows/rays.flex"));
     install_copy("platform/macos",h_join(share,"platform/macos"));
     // The FlexDB schema and query extensions import this standalone hook.
     h_mkdir(h_join(share,"compiler"));
@@ -64,6 +66,8 @@ fn main(argc,argv) {
     install_copy("docs/networking.md",h_join(share,"docs/networking.md"));
     install_copy("docs/web-services.md",h_join(share,"docs/web-services.md"));
     install_copy("docs/render.md",h_join(share,"docs/render.md"));
+    install_copy("docs/platforms.md",h_join(share,"docs/platforms.md"));
+    install_copy("docs/windows.md",h_join(share,"docs/windows.md"));
     install_copy("docs/wasm.md",h_join(share,"docs/wasm.md"));
     install_copy("docs/game-multiplayer.md",h_join(share,"docs/game-multiplayer.md"));
     install_copy("docs/game.md",h_join(share,"docs/game.md"));

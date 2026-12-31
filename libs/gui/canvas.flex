@@ -1,8 +1,9 @@
 import "window.flex";
 fn gui_canvas_open(window,software) {
     let p=gui__record(window);if !p {return 0;}
-    if gui__native{return gn_canvas(p);}
     if load64(p+648) {return gui__fail("Canvas operations require a non-OpenGL window");}
+    if gui__gl_current && !gui_gl_release_current() {return 0;}
+    if gui__native{return gn_canvas(p);}
     if load64(p+8) {return 1;}
     let flags=0;if software {flags=1;}
     let renderer=gui__call("SDL_CreateRenderer",load64(p),-1,flags,0,0,0);
@@ -47,6 +48,7 @@ fn gui_pixels(window,pixels,width,height,pitch,bytes) {
 fn gui_pixels_repeat(window,width,height) {
     let p=gui__record(window);
     if !p || !load64(p+8) || !load64(p+16) || load64(p+88)!=width || load64(p+96)!=height {return 0;}
+    if !gui_canvas_open(window,0) {return 0;}
     return gui__draw_pixels(p);
 }
 fn gui__draw_pixels(p) {
@@ -62,7 +64,21 @@ fn gui_present(window) {
 // Read before present: SDL does not promise to retain the backbuffer afterwards.
 fn gui_read_pixels(window,pixels,pitch,bytes) {
     let p=gui__canvas(window);if !p || !gui__dimensions(p) {return 0;}
-    if !gui__buffer(pixels,load64(p+72),load64(p+80),pitch,bytes) {return 0;}
-    if gui__native{return gr_read(load64(p+8),pixels,pitch,bytes);}
-    if gui__int("SDL_RenderReadPixels",load64(p+8),0,0x16762004,pixels,pitch,0)<0 {return gui__sdl_error();}return 1;
+    let renderer=load64(p+8);
+    if gui__native {
+        if !gui__buffer(pixels,load64(renderer+144),load64(renderer+152),pitch,bytes) {return 0;}
+        return gr_read(renderer,pixels,pitch,bytes);
+    }
+    let width=load64(p+72);let height=load64(p+80);
+    let layer=gui__call("SDL_GetRenderTarget",renderer,0,0,0,0,0);
+    if layer {
+        if gui__int("SDL_QueryTexture",layer,0,0,gui__scratch,gui__scratch+4,0)<0 {return gui__sdl_error();}
+        width=gui__u32(gui__scratch);height=gui__u32(gui__scratch+4);
+    }
+    if !gui__buffer(pixels,width,height,pitch,bytes) {return 0;}
+    // SDL compatibility layers can interpret a null rectangle as the window
+    // extent even while a smaller texture is bound. Read only the checked area.
+    store64(gui__scratch,0);gui__put32(gui__scratch+8,width);gui__put32(gui__scratch+12,height);
+    if gui__int("SDL_RenderReadPixels",renderer,gui__scratch,0x16762004,pixels,pitch,0)<0 {return gui__sdl_error();}
+    return 1;
 }

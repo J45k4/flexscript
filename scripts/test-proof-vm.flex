@@ -1116,8 +1116,9 @@ fn vp_vm_call_link_checks(main,module,emit64) {
 fn vp_bytecode_header_checks() {
     let timeout=h_timeout;h_timeout=120000;
     let main=h_read("compiler/main.flex");
+    let x86=h_read("compiler/backends/x86-code.flex");
     t_assert(h_has(main,"let frame=vm_emit_function_header(entry);") && h_has(main,"vm_patch_function_slots(frame,slots);"),"compiler omitted checked VM header writes");
-    t_assert(h_has(main,"return vm_emit_jump(opcode);") && h_has(main,"return vm_patch_jump(at,output_size);") && h_has(main,"return vm_patch_jump(at,at+4+value);"),"compiler omitted checked VM branch emission");
+    t_assert(h_has(x86,"return vm_emit_jump(opcode);") && h_has(x86,"return vm_patch_jump(at,output_size);") && h_has(main,"return vm_patch_jump(at,at+4+value);"),"compiler omitted checked VM branch emission");
     let module=h_read("compiler/vm-emission.flex");
     module=h_replace(module,"\"x86-emission.flex\"",h_cat3("\"",h_real("compiler/x86-emission.flex"),"\""));
     let source=vp_bytecode_header_proof(module);
@@ -5870,13 +5871,8 @@ fn vp_x86_jit_ordered_branch_checks(jit,writer) {
     return 0;
 }
 
-fn vp_x86_division_relocation() {
-    let compiler=h_read("compiler/main.flex");
-    let at=h_find(compiler,"fn patch32(at, value)");
-    t_assert(at>=0,"missing production native relocation writer");
-    let end=h_find(compiler+at,"\nfn jump(");
-    t_assert(end>0,"missing native relocation writer boundary");
-    let writer=h_slice(compiler+at,end);
+fn vp_x86_division_relocation(compiler) {
+    let writer=vp_x86_guard_function(compiler,"fn patch32(at, value)");
     let loop="while i < 4 { store8(output + at + i, value >> (i * 8)); i = i + 1; }";
     t_assert(h_has(writer,loop) && h_has(writer,"return vm_patch_jump(at,at+4+value);") &&
         h_has(writer,"return native_branch_patch(at,at+4+value);"),"patch32 no longer matches its native projection");
@@ -5887,11 +5883,11 @@ fn vp_x86_division_relocation() {
     let jit=h_read("vm/jit.flex");
     let error_loop=vp_x86_guard_function(jit,"fn vm_jit_patch_errors(");
     let start="    while i<vm_jit_error_count {\n";
-    at=h_find(error_loop,start);
+    let at=h_find(error_loop,start);
     t_assert(at>=0,"missing production x86 error relocation loop");
     at=at+h_len(start);
     let patch="patch32(at,target-at-4);i=i+1;";
-    end=h_find(error_loop+at,"        if at<2 || at<patch_end");
+    let end=h_find(error_loop+at,"        if at<2 || at<patch_end");
     t_assert(end>0,"missing production x86 error range and overlap guard");
     let select=h_slice(error_loop+at,end);
     let globals="global output=0;\nglobal vm_mode=0;\nglobal vm_jit_errors=0;\n\n";
@@ -5965,18 +5961,19 @@ fn suite(compiler) {
     vp_x86_compare_model();
     vp_x86_multiply_model();
     vp_x86_division_model();
-    vp_x86_division_relocation();
-    vp_x86_jit_branch_transfer_checks(h_read("compiler/main.flex"),h_read("vm/jit.flex"));
+    let emission=h_cat(h_read("compiler/main.flex"),h_read("compiler/backends/x86-code.flex"));
+    vp_x86_division_relocation(emission);
+    vp_x86_jit_branch_transfer_checks(emission,h_read("vm/jit.flex"));
     vp_x86_jit_publication_checks();
     let staging_source=h_read("vm/jit.flex");
     let scratch=vp_x86_jit_scratch_checks(staging_source);
-    vp_x86_jit_staging_checks(h_read("compiler/main.flex"),staging_source,scratch);
+    vp_x86_jit_staging_checks(emission,staging_source,scratch);
     vp_x86_jit_map_prefix_checks(h_read("vm/jit.flex"));
     vp_x86_jit_record_capacity_checks(h_read("vm/jit.flex"));
     vp_x86_jit_leaf_admission_checks(staging_source);
-    vp_x86_jit_map_emission_checks(h_read("compiler/main.flex"),h_read("vm/jit.flex"));
+    vp_x86_jit_map_emission_checks(emission,h_read("vm/jit.flex"));
     vp_x86_jit_branch_row_checks(h_read("vm/jit.flex"));
-    vp_x86_immediate_encoding_checks(h_read("compiler/main.flex"));
+    vp_x86_immediate_encoding_checks(emission);
     vp_x86_jit_entry_deadline_checks();
     vp_x86_jit_cached_entry_checks();
     vp_x86_jit_writeback_checks();

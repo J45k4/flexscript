@@ -61,20 +61,3 @@ fn nx_ref(symbol) {
     emit32(0);
     return 0;
 }
-fn nx_finish() {
-    let code_end=output_size;
-    let size=nx_file_size(code_end,nx_used,ffi_dynamic,output_limit);
-    if !size {fail("native ELF exceeds output limit");}
-    let base=nx_data_base(code_end,ffi_dynamic);
-    if !nx_patch_records(output+4096,code_end-4096,base,size,ffi_dynamic,nx_refs,nx_count) {
-        fail("invalid native data relocation");
-    }
-    // Replay can leave dead instructions in the output arena. Never expose
-    // them as linker padding or initialized data in the executable.
-    while output_size<base {emit(0);}
-    net_copy(output+base,nx_data,nx_used);
-    if ffi_dynamic {ffi_metadata(base-4096);}
-    nx_headers(output,nx_entry,code_end,size,ffi_dynamic);
-    output_size=size;
-    return 0;
-}

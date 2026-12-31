@@ -71,8 +71,7 @@ fn lowering_lookup(name,size,gpu) {
     let i=0;while i<lowering_count {let r=lowering_entries+i*32;let target=load64(r+24);
         if (target==0 || (gpu && target==2) || (!gpu && target==1) || (!gpu && target==3 && cpu_cxx_target)) && equal(name,size,load64(r),load64(r+8)) {
             let op=load64(r+16);
-            if win_target && (op==128 || op==129) {return 0;} // Linux clone
-            if (op==138 || op==139) && !win_target {return 0;}
+            if !program_lowering(op) {return 0;}
             if gpu && op>=100 {return 0;}if cpu_cxx_target && op>=128 && op<=137 {return 0;}if !cpu_cxx_target && op>=112 && op<=114 {return 0;}return op;
         }i=i+1;
     }return 0;
@@ -80,17 +79,9 @@ fn lowering_lookup(name,size,gpu) {
 // Arguments are already evaluated once, left to right, on the word stack.
 // SSE2 is baseline x86-64. No fast math, fusion, FTZ or DAZ.
 fn lowering_native(op) {
-    if op==139 {bm_hex("48 8D 05");emit32(nx_disp(output_size,win_words_address));return 0;}
+    if op==139 {return x64_abi_words();}
     if op>=128 && op<=138 {return nt_emit(op);}
-    if op==127 {
-        if win_target {
-            // Pop the argument into RCX and provide 32 bytes of home space.
-            bm_hex("59 58 55 48 89 E5 48 83 E4 F0 48 83 EC 20 FF D0 C9");return 0;
-        }
-        // Caller spills volatile locals before entering this operation. The
-        // machine function follows System V, including preserving RBP.
-        lowering_bytes("5f58554889e54883e4f0ffd04889ec5d");return 0;
-    }
+    if op==127 {return x64_abi_call1();}
     if op==126 {
         // pop rax; prefetcht0 [rax]; xor eax,eax
         lowering_bytes("580f180831c0");return 0;

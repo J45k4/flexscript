@@ -16,6 +16,10 @@ export async function webRayDevice(device, ctx, canvas, configure) {
     const compile = (entryPoint, constants = {}) =>
         device.createComputePipelineAsync({layout, compute: {module, entryPoint, constants}})
     const trace = await compile("trace")
+    // Let the driver remove the extra traversals for scenes containing
+    // only opaque materials and cutouts. Both variants share the buffers.
+    const opaqueTrace = await compile("trace", {blendLayers: false})
+    const opaqueReconstruct = await compile("denoise", {stepSize: 8, blendLayers: false})
     const filters = []
     for (const stepSize of [1, 2, 4, 8]) filters.push(await compile("denoise", {stepSize}))
     const resolve = await compile("resolve")
@@ -101,14 +105,15 @@ export async function webRayDevice(device, ctx, canvas, configure) {
                 pass.setPipeline(pipeline)
                 pass.dispatchWorkgroups(x, y)
             }
-            dispatch(trace)
+            const blend = p(568)
+            dispatch(blend ? trace : opaqueTrace)
             if (!isFilm || finish) {
                 for (let i=0; i<3; ++i) dispatch(filters[i])
                 if (!isFilm) {
                     // Reconstruct jittered samples into the full history
                     // before resolving the canvas. No resize or readback.
                     x = Math.ceil(state.w/8); y = Math.ceil(state.h/8)
-                    dispatch(filters[3])
+                    dispatch(blend ? filters[3] : opaqueReconstruct)
                 }
                 dispatch(resolve)
             }

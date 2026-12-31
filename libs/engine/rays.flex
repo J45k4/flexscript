@@ -57,7 +57,7 @@ fn en_ray_open_device() {
     // A Vulkan ICD can probe EGL while enumerating physical devices.
     // Restore the caller's current context even when no device qualifies.
     let current=gui__gl_current;
-    if current && !gui_gl_release_current() {return ENGINE_RAY_FAILED;}
+    if !gui_gl_release_current() {return ENGINE_RAY_FAILED;}
     let device=vk_ray_auto();
     if current && !gui_gl_current(current) {return ENGINE_RAY_FAILED;}
     if !device {return ENGINE_RAY_NO_DEVICE;}
@@ -125,7 +125,8 @@ fn en_ray_draw(e,c,t) {
     }
     en_stat(e,ENGINE_PLAN_US,en_clock(e)-t);
     if work {
-        if vk_execute(load64(c+456),load64(c+440),load64(c+448)) {return ENGINE_RAY_FAILED;}
+        let cmd=load64(c+288);if load64(c+568) {cmd=load64(c+448);}
+        if vk_execute(load64(c+456),load64(c+440),cmd) {return ENGINE_RAY_FAILED;}
         store64(c+504,load64(e+144));store64(c+512,load64(e+17176));store64(e+17200,samples);
         en_stat(e,ENGINE_DISPATCHES,en_ray_passes);en_stat(e,ENGINE_TRIANGLES,load64(c+544));
     }

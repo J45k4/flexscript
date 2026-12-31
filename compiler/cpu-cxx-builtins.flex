@@ -2,14 +2,14 @@
 // Tag bits: low/high FP32 1/2; FP64 4; negative low/high NaN 8/16;
 // signed high-lane extraction 64. Every observable word is normalized.
 fn cc_builtins(){
-    if host_cxx_target==2 {p_text("// Flexscript for macOS, C++17, -iquote . -O2 -fno-fast-math -ffp-contract=off\n");}
-    else if host_cxx_target {p_text("// Flexscript for Linux x86-64, C++17, -O3 -fno-fast-math -ffp-contract=off -fno-math-errno -ldl\n");}
+    if program_os==PLATFORM_MACOS {p_text("// Flexscript for macOS, C++17, -iquote . -O2 -fno-fast-math -ffp-contract=off\n");}
+    else if program_cxx() {p_text("// Flexscript for Linux x86-64, C++17, -O3 -fno-fast-math -ffp-contract=off -fno-math-errno -ldl\n");}
     else {p_text("// Flexscript CPU kernel ABI1; C++17, -O3 -fno-fast-math -ffp-contract=off\n");}
     p_text("// Generated intermediate; the application remains Flexscript.\n");
     p_text("#include <stdint.h>\n");
     p_text("#include <string.h>\n");
     p_text("#include <math.h>\n");
-    if host_cxx_target!=2 {
+    if program_os!=PLATFORM_MACOS {
         p_text("#include <xmmintrin.h>\n");
         p_text("#if !defined(__x86_64__)\n");
         p_text("#error CPU kernels currently require x86-64\n");

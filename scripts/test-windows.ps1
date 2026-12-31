@@ -1,5 +1,5 @@
 # Run from a Windows checkout with a native compiler. No external PE reader required.
-param([string]$Compiler, [switch]$Graphics, [switch]$OpenGL)
+param([string]$Compiler, [switch]$Graphics, [switch]$OpenGL, [switch]$Rays)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -10,7 +10,8 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 
 function Invoke-TestProcess {
     param([string]$Program, [string[]]$Arguments, [int]$Status = 0,
-          [string]$Expected = '', [string]$Diagnostic = '', [string]$Stdin = '')
+          [string]$Expected = '', [string]$Diagnostic = '', [string]$Stdin = '',
+          [int]$TimeoutMs = 30000, [string]$ExpectedPattern = '')
     $process = [Diagnostics.Process]::new()
     try {
         $start = $process.StartInfo
@@ -32,14 +33,21 @@ function Invoke-TestProcess {
             $process.StandardInput.BaseStream.Write($inputBytes, 0, $inputBytes.Length)
         }
         $process.StandardInput.Close()
-        if (!$process.WaitForExit(30000)) {
+        if (!$process.WaitForExit($TimeoutMs)) {
             $process.Kill()
             $process.WaitForExit()
             throw "Timed out running $Program $Arguments"
         }
-        if ($process.ExitCode -ne $Status -or $stdout.Result -cne $Expected) {
+        $matchesOutput = $stdout.Result -ceq $Expected
+        if ($ExpectedPattern) {
+            # The renderer reports per-frame timings and a final check count.
+            $matchesOutput = $stdout.Result -cmatch $ExpectedPattern
+            $Expected = $ExpectedPattern
+        }
+        if ($process.ExitCode -ne $Status -or !$matchesOutput) {
             throw "$Program $Arguments exited $($process.ExitCode), expected $Status. Output '$($stdout.Result)' expected '$Expected'. $($stderr.Result)"
         }
+        if ($ExpectedPattern) { Write-Output $Matches[0].TrimEnd() }
         if ($Diagnostic -and !$stderr.Result.Contains($Diagnostic)) {
             throw "Expected '$Diagnostic' for $Arguments, got '$($stderr.Result)'"
         }
@@ -88,6 +96,15 @@ try {
     Invoke-TestProcess $Compiler ($target + @('examples/hello.flex', '-o', $hello))
     Assert-WindowsImage $hello
     Invoke-TestProcess $hello @() 0 "Hello from native Flexscript!`n"
+
+    # Host path syntax still applies when the output targets Linux.
+    $linux = Join-Path $temp 'linux.exe'
+    Invoke-TestProcess $Compiler @('--target', 'linux-x86_64', 'examples\imports\main.flex', '-o', $linux)
+    $elf = [IO.File]::ReadAllBytes($linux)
+    if ([BitConverter]::ToString($elf,0,7) -ne '7F-45-4C-46-02-01-01' -or
+        [BitConverter]::ToUInt16($elf,18) -ne 62) {
+        throw 'Expected an x86-64 ELF from the Windows host'
+    }
 
     $imports = Join-Path $temp 'imports.exe'
     Invoke-TestProcess $Compiler @('examples\imports\main.flex', '-o', $imports)
@@ -162,6 +179,14 @@ fn main(argc, argv) {
     }
     Write-Output 'Passed thread, TCP, UDP, DNS, HTTP and certificate store tests.'
 
+    # This offscreen test also runs on headless CI before copying any SDL DLLs.
+    $rayArgs = @()
+    if ($Rays) { $rayArgs += '--rays' }
+    Invoke-TestProcess $Compiler @('tests/windows/rays.flex', '-o', $program)
+    Invoke-TestProcess $program $rayArgs 0 "Windows automatic rendering passed`n" -TimeoutMs 120000
+    if ($Rays) { Write-Output 'Passed Vulkan ray queries and path tracing.' }
+    else { Write-Output 'Passed automatic preview and photo selection.' }
+
     $sdl = Join-Path $root 'build\SDL2.dll'
     $ttf = Join-Path $root 'build\SDL2_ttf.dll'
     if ($Graphics -or $OpenGL -or ((Test-Path -LiteralPath $sdl) -and (Test-Path -LiteralPath $ttf))) {
@@ -185,6 +210,15 @@ fn main(argc, argv) {
         Write-Output 'Passed SDL window, input, fonts, canvas and 3D rendering tests.'
     } else {
         Write-Output 'Skipping graphics. Run scripts\install-windows-graphics.ps1 to enable SDL tests.'
+    }
+
+    if ($Rays -or $OpenGL) {
+        # Test presentation and ray queries independently or together.
+        $rendererArgs = @()
+        if ($Rays) { $rendererArgs += '--rays' }
+        if ($OpenGL) { $rendererArgs += @('--gpu', '--window') }
+        Invoke-TestProcess $Compiler @('tests/render/engine.flex', '-o', $program)
+        Invoke-TestProcess $program $rendererArgs -TimeoutMs 180000 -ExpectedPattern 'retained renderer: [1-9][0-9]* checks passed\r?\n\z'
     }
 
     $shadow = Join-Path $temp 'shadow.flex'

@@ -41,8 +41,9 @@ The triangle example needs desktop OpenGL 3.3. On Windows,
 `gui_gl_open_headless` creates a hidden SDL window with a WGL context,
 so it also requires a working video driver. For a 3D application, use the
 [retained engine](render.md#building-a-3d-application) with `ENGINE_AUTO`.
-It tries OpenGL 4.5 and falls back to software. Offscreen software rendering
-works without either DLL. The RDNA kernel backend is unavailable on Windows.
+It can present [Vulkan ray tracing](windows.md#vulkan-ray-tracing) through
+OpenGL 4.5 or the software canvas. Offscreen rendering works without either
+SDL DLL. The HSA kernel backend is unavailable on Windows.
 
 On Windows the normal event loop keeps running while the user holds the
 title bar, moves the window or drags a resize border. Keep using
@@ -251,9 +252,16 @@ sizes. Upload completes before return; the library retains only the SDL texture.
 Call `gui_present` afterwards. The texture is reused until dimensions change or
 SDL reports a renderer reset.
 
-`gui_read_pixels(window,pixels,pitch,bytes)` captures the current drawable as
-RGBA bytes. Query drawable dimensions and allocate enough storage first. Read
-**before** present: SDL does not promise to retain a presented backbuffer.
+`gui_read_pixels(window,pixels,pitch,bytes)` captures the current target as
+RGBA bytes. Allocate for the bound texture's dimensions or the window's
+drawable dimensions when no texture is bound. Read **before** present
+because SDL may discard the backbuffer afterwards.
+
+An offscreen engine and a canvas can share the GUI thread. For a scene
+with a 2D overlay, call `engine_render`, pass `engine_rgba` to `gui_pixels`,
+draw the overlay and then present. The SDK switches contexts between
+the renderer and the canvas. [Laituri 09](https://github.com/J45k4/gameslop/blob/master/laituri09/main.flex)
+also reads back the composed frame before presenting a capture.
 
 ## OpenGL windows
 

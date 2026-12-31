@@ -41,7 +41,5 @@ fn ni_literal_reference(arg) {
         if nm_checked {address=nm_literal(address,load64(entry+8));}
         store64(entry+16,address);
     }
-    if nm_checked {return immediate(load64(entry+16));}
-    emit(72);emit(141);emit(5);
-    return nx_ref(load64(entry+16));
+    return x64_literal(load64(entry+16));
 }

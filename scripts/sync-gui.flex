@@ -19,7 +19,7 @@ fn gui_sources() {
         h_add(names,h_cat3("gui/backends/wayland/",h_at(wayland,i),".flex"));i=i+1;
     }
     h_add(names,"bytes.flex");h_add(names,"ffi.flex");h_add(names,"ffi-words.flex");h_add(names,"ffi-words-call.flex");h_add(names,"native.flex");
-    h_add(names,"platform/host.flex");
+    h_add(names,"platform/host.flex");h_add(names,"platform/desktop.flex");
     return names;
 }
 fn main(argc,argv) {

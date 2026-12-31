@@ -1,4 +1,4 @@
-import "../../lib/platform/host.flex";
+import "../../lib/platform/desktop.flex";
 // WebGPU FFI adapter (libwebgpu.so). Provides the same render_* surface
 // as OpenGL 4.5 / WebGL2 for browser or native WebGPU hosts.
 global render__wgpu_lib=0;
@@ -6,20 +6,16 @@ global render__wgpu_checked=0;
 global render__wgpu_cache=0;
 
 fn render__wgpu_env_gl() {
-    let libc=ffi_open("libc.so.6");if !libc {return 0;}
-    let sym=ffi_symbol(libc,"getenv");if !sym {ffi_close(libc);return 0;}
-    let val=ffi_call(sym,"FLEX_RENDER_BACKEND",0,0,0,0,0);
-    let is_gl=0;
-    if val && load8(val)==103 && load8(val+1)==108 && load8(val+2)==0 {is_gl=1;}
-    ffi_close(libc);return is_gl;
+    let val=platform_desktop_getenv(platform_os(),"FLEX_RENDER_BACKEND");
+    return val && load8(val)==103 && load8(val+1)==108 && !load8(val+2);
 }
 
 fn render__wgpu_available() {
-    if platform_windows() {return 0;}
     if !render__wgpu_checked {
         render__wgpu_checked=1;
-        if !render__wgpu_env_gl() {
-            render__wgpu_lib=ffi_open("libwebgpu.so");
+        let loader=platform_webgpu_loader(platform_os());
+        if loader && !render__wgpu_env_gl() {
+            render__wgpu_lib=ffi_open(loader);
             if render__wgpu_lib {render__wgpu_cache=gui__zero(alloc(4096),4096);}
         }
     }

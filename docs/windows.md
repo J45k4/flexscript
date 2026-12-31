@@ -12,7 +12,7 @@ PowerShell without WSL, Node.js, a C compiler or a separate linker.
 The example prints `Hello from native Flexscript!`. Windows is the default
 on a Windows host. You can also select `--target windows-x86_64` explicitly
 on Linux or Windows. Select `--target linux-x86_64` to build a Linux ELF.
-The host and target option determine the format, independently of the filename.
+The [target profile](platforms.md) determines the format independently of the filename.
 
 ## Building the compiler
 
@@ -25,8 +25,8 @@ Windows support. The default seed is `build\flexscript.exe`.
 .\scripts\build-windows.ps1 -Compiler C:\tools\flexscript.exe
 ```
 
-For the first build from the published 0.3.0 compiler, use its
-[verified Linux x86-64 binary](upgrade.md#installing-030) in WSL. Supply
+For the first build from the published 0.4.0 compiler, use its
+[verified Linux x86-64 binary](upgrade.md#installing-040) in WSL. Supply
 its Linux path, for example if installed at `/usr/local/bin/flexscript`.
 
 ```powershell
@@ -40,7 +40,7 @@ and runs [the Windows tests](../scripts/test-windows.ps1) before replacing
 `build\flexscript.exe`. To rerun the tests use `.\scripts\test-windows.ps1`.
 
 To cross-compile from a Linux checkout without PowerShell, run these
-commands with the verified 0.3.0 compiler on your PATH.
+commands with the verified 0.4.0 compiler on your PATH.
 
 ```sh
 mkdir -p build
@@ -73,8 +73,9 @@ press Escape to quit. When distributing the program, keep `SDL2.dll`
 beside the executable and include `SDL2_ttf.dll` if it uses text.
 [The GUI guide](gui.md#windows-x64) covers input, the canvas and OpenGL.
 For 3D, use [the retained engine](render.md#building-a-3d-application)
-with `ENGINE_AUTO`. It selects OpenGL 4.5 when available and falls back
-to software. Offscreen software rendering needs no SDL installation.
+with `ENGINE_AUTO`. The window can present through OpenGL 4.5 or the
+software canvas while Vulkan renders the scene. Offscreen rendering
+can run without SDL.
 The older `gfx_open` API supports device 0 through a hidden SDL window.
 
 Build the Meridian orrery example and run it interactively or capture a PNG.
@@ -84,6 +85,34 @@ Build the Meridian orrery example and run it interactively or capture a PNG.
 .\build\orrery.exe --live
 .\build\orrery.exe --capture build\meridian.png
 ```
+
+### Vulkan ray tracing
+
+Install the GPU vendor's current Windows driver. The engine loads
+`vulkan-1.dll` at runtime and ships its SPIR-V programs. No Vulkan SDK,
+shader compiler or vendor-specific kernel bundle is needed to run them.
+The [device requirements](../libs/engine/README.md#interactive-ray-tracing)
+include Vulkan 1.2, hardware ray queries and acceleration structures.
+
+Use `ENGINE_AUTO`, a perspective camera and both `ENGINE_SHADOW` and
+`ENGINE_POST`. After `engine_render(e)`, check `engine_preview_method(e)`
+for `ENGINE_RAY_TRACED`. Use `engine_preview_reason_name(e)` to diagnose
+a raster fallback. After `engine_photo` or `engine_expose` with
+`ENGINE_AUTO` samples, check `engine_photo_method(e)` for
+`ENGINE_PATH_TRACED`. The Vulkan path supports scalar and texture alpha
+and [refractive glass](../libs/engine/README.md#refractive-glass). The
+[glass study](../examples/render/glass.flex) saves a photo and a refined
+preview and reports the method used for each.
+
+```powershell
+.\build\flexscript.exe examples\render\glass.flex -o build\glass.exe
+.\build\glass.exe glass.png preview.png
+```
+
+`engine_backend(e)` reports the presentation device. Requesting
+`ENGINE_GL` or `ENGINE_SOFTWARE` explicitly pins the rasterizer. The
+Windows ray tracer uses Vulkan. Direct3D 12 / DXR would require another
+renderer adapter.
 
 ## Networking
 
@@ -128,11 +157,25 @@ returns zero after verifying a total of 20,000.
 
 ## Tests
 
-Run `.\scripts\test-windows.ps1` for the compiler, thread and loopback
-tests. It includes graphics when both SDL DLLs are in `build`.
-Use `-Graphics` to require them or `-OpenGL` to require GPU rendering too.
-Set `SDL_VIDEODRIVER=dummy` in a headless test environment to exercise
-the canvas and software fallback.
+Run `.\scripts\test-windows.ps1` for compiler, thread, loopback and
+offscreen rendering tests. The [offscreen test](../tests/windows/rays.flex)
+checks the preview and photo, including fallback on machines without a
+compatible tracer. Use `-Rays` to require both Vulkan methods and run the
+[shared renderer suite](../tests/render/engine.flex), including alpha
+blending, glass optics, coloured shadows, incremental scene updates and
+recovery. This works without SDL.
+Use `-OpenGL` on a desktop to check WGL, canvas composition and PNG
+readback. The flags can be used separately or together.
+
+```powershell
+.\scripts\test-windows.ps1 -Rays
+.\scripts\test-windows.ps1 -Rays -OpenGL
+```
+
+SDL tests run when both DLLs are in `build`. Use `-Graphics` to require
+them or `-OpenGL` to require WGL too. Set `SDL_VIDEODRIVER=dummy` in a
+headless test environment to exercise the canvas without WGL. This setting
+does not disable Vulkan.
 
 ## Calling Windows DLLs
 

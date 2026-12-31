@@ -18,7 +18,7 @@ fn nt_writer(source,patching) {
     let body=0;
     let buf=h_buffer();
     if patching {
-        body=nt_slice(source,"fn patch32(at, value)","fn jump(opcode)");
+        body=h_cat(nt_slice(source,"fn patch32(at, value)","\n}\n"),"\n}\n");
         // Exclude the recursive replay path. The patch32 contract requires
         // the nonnegative site of the near jump and forbids this effect.
         let replay="return native_branch_patch(at,at+4+value);";
@@ -45,6 +45,7 @@ fn nt_operand_source() {
     nt_include(buf,"compiler/native-branches.flex");
     nt_include(buf,"compiler/proofs/native-semantics/memory.flex");
     let source=h_read("compiler/main.flex");
+    let x86=h_read("compiler/backends/x86-code.flex");
     let ops=h_read("compiler/native-operands.flex");
     let profile=h_read("compiler/proofs/native-semantics/operands.flex");
     profile=h_replace(profile,"fn emit32(value) {return ns_outside();}",nt_writer(source,0));
@@ -61,11 +62,11 @@ fn nt_operand_source() {
     t_assert(start>0,"missing x86 emission globals");
     h_text(buf,emitter+start);
     h_text(buf,nt_slice(h_read("compiler/native-layout.flex"),"fn nx_slot(","fn nx_frame_bytes("));
-    h_text(buf,nt_slice(source,"fn native_rbp(","fn native_reg_pushes("));
+    h_text(buf,nt_slice(x86,"fn native_rbp(","fn native_reg_pushes("));
     h_text(buf,nt_slice(ops,"fn no_rex(","fn no_arguments("));
-    h_text(buf,nt_slice(source,"fn jump(opcode)","fn patch_jump("));
-    h_text(buf,nt_slice(source,"fn test_rax()","fn immediate("));
-    h_text(buf,nt_slice(source,"fn condition_jump(truth,discard)","fn binary(op)"));
+    h_text(buf,nt_slice(x86,"fn jump(opcode)","fn patch_jump("));
+    h_text(buf,nt_slice(x86,"fn test_rax()","fn immediate("));
+    h_text(buf,nt_slice(x86,"fn condition_jump(truth,discard)","fn binary(op)"));
     h_text(buf,profile+functions);
     return h_data(buf);
 }

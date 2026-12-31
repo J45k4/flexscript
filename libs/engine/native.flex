@@ -1,3 +1,4 @@
+import "../../lib/platform/desktop.flex";
 import "gl.flex";
 import "rdna.flex";
 import "film.flex";
@@ -33,13 +34,13 @@ fn en_shutdown(e) {
     store64(e+24,0);store64(engine_packet(e)+184,0);store64(e+7528,0);return 1;
 }
 fn en_boot(e,request,dir,allow_gl) {
-    let title=load64(e+488);
-    if engine_pass_packet(e) {return allow_gl && !platform_macos() && en_gl_open(e,title);}
-    if !platform_windows() && !platform_macos() && (request==ENGINE_AUTO || request==ENGINE_RDNA) && en_rdna_open(e,dir) {
+    let title=load64(e+488);let os=platform_os();
+    if engine_pass_packet(e) {return allow_gl && platform_gl_driver(os,!title) && en_gl_open(e,title);}
+    if (request==ENGINE_AUTO || request==ENGINE_RDNA) && platform_hsa(os) && en_rdna_open(e,dir) {
         if en_canvas(e,title) {return 1;}
         en_shutdown(e);
     }
-    if allow_gl && !platform_macos() && (request==ENGINE_AUTO || request==ENGINE_GL) && en_gl_open(e,title) {return 1;}
+    if allow_gl && (request==ENGINE_AUTO || request==ENGINE_GL) && platform_gl_driver(os,!title) && en_gl_open(e,title) {return 1;}
     if request==ENGINE_AUTO || request==ENGINE_SOFTWARE {
         if !en_canvas(e,title) {return 0;}
         store64(e+24,ENGINE_SOFTWARE);return 1;
@@ -53,16 +54,11 @@ fn engine_open_with_kernels(title,w,h,capacity,backend,dir) {
     return e;
 }
 fn engine_open(title,w,h,capacity,backend) {
-    let lib=0;let dir=0;
-    if !platform_windows() && !platform_macos() && (backend==ENGINE_AUTO || backend==ENGINE_RDNA) {
-        lib=ffi_open("libc.so.6");
-        if lib {
-            let env=ffi_symbol(lib,"getenv");
-            if env {dir=ffi_call(env,"FLEXSCRIPT_RDNA_KERNELS",0,0,0,0,0);}
-        }
+    let os=platform_os();let dir=0;
+    if (backend==ENGINE_AUTO || backend==ENGINE_RDNA) && platform_hsa(os) {
+        dir=platform_desktop_getenv(os,"FLEXSCRIPT_RDNA_KERNELS");
     }
-    let e=engine_open_with_kernels(title,w,h,capacity,backend,dir);
-    if lib {ffi_close(lib);}return e;
+    return engine_open_with_kernels(title,w,h,capacity,backend,dir);
 }
 fn engine_create(w,h,capacity,backend) {return engine_open(0,w,h,capacity,backend);}
 // Select a programmable device for AUTO. The fixed-function software and

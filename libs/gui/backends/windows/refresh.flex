@@ -104,7 +104,12 @@ fn gw_detach(p) {
     // A program may close its window during a drag. Unwind DefWindowProc
     // before SDL frees the window or the GUI thread releases its pump.
     if gw_suspended==hwnd {
-        ffi_call(ffi_symbol(gw_user,"PostMessageW"),hwnd,0x1f,0,0,0,0); // WM_CANCELMODE
+        let post=ffi_symbol(gw_user,"PostMessageW");
+        ffi_call(post,hwnd,0x1f,0,0,0,0); // WM_CANCELMODE
+        gw_resume(0);
+        // Wine can release capture but keep the modal loop waiting for
+        // button-up. Only signal this closing window if it yielded again.
+        if gw_suspended==hwnd {ffi_call(post,hwnd,0x202,0,0,0,0);} // WM_LBUTTONUP
         while gw_suspended==hwnd {gw_resume(0);}
     }
     if gw_expose==load64(p+32) {gw_expose=0;}

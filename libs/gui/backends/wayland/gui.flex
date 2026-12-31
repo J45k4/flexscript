@@ -4,31 +4,60 @@ import "../../text/atlas.flex";
 import "../../text/shaping.flex";
 import "../../text/carets.flex";
 import "input.flex";
-global gui__native=0;
-global gui__backend_selected=0;
 global gn_fonts=0;
 global gn_shapes=0;
 global gn_wait_event=0;
 global gn_text_enabled=0;
-fn gui_backend_select(name){
-    if gui__initialized{return gui__fail("Select the GUI backend before initialization");}
-    if platform_windows() && wl_equal(name,"wayland"){return gui__fail("Wayland is unavailable on Windows. Select sdl2 instead.");}
-    if wl_equal(name,"wayland"){gui__native=1;gui__backend_selected=1;return 1;}if wl_equal(name,"sdl2"){gui__native=0;gui__backend_selected=1;return 1;}return gui__fail("Unknown GUI backend");
+// The canvas owns its GL objects. An offscreen engine on the same thread
+// can temporarily take over EGL without changing the canvas state.
+global gn_current=0;
+fn gn_release_current(){
+    let g=gn_current;if !g{return 1;}
+    if !gr_release_current(g){return gui__fail(gr_error);}
+    gn_current=0;return 1;
 }
-fn gn_configure(){
-    let library=ffi_open("libc.so.6");if !library{return 1;}let name=ffi_call(ffi_symbol(library,"getenv"),"FLEX_GUI_BACKEND",0,0,0,0,0);let ok=1;if name && load8(name){ok=gui_backend_select(name);}ffi_close(library);return ok;
+fn gn_bind(g){
+    if !g || gn_current==g{return 1;}
+    if gui__gl_current && !gui_gl_release_current(){return 0;}
+    if !gr_make_current(g){return gui__fail(gr_error);}
+    gn_current=g;return 1;
 }
-fn gn_dimensions(p){let client=load64(p);let w=load64(client+72);let h=load64(client+80);store64(p+56,w);store64(p+64,h);store64(p+72,ws_width(client));store64(p+80,ws_height(client));if load64(p+8){return gr_resize(load64(p+8));}return 1;}
+fn gn_dimensions(p){
+    let client=load64(p);let g=load64(p+8);
+    store64(p+56,load64(client+72));store64(p+64,load64(client+80));
+    store64(p+72,ws_width(client));store64(p+80,ws_height(client));
+    return !g || (gn_bind(g) && gr_resize(g));
+}
 fn gn_create(title,width,height,flags,gl){
     if gl{return gui__fail("The native canvas backend does not expose SDL GL contexts");}
+    if load64(gui__records){return gui__fail("The native canvas supports one Wayland window");}
     let client=wi_client_open_flags(title,width,height,flags);if !client{return gui__fail(wl_error);}let p=gui__records;let generation=load64(p+48)+1;gui__zero(p,704);store64(p,client);store64(p+48,generation);store64(p+32,1);gn_dimensions(p);let life=load64(client+456);store64(life+112,load64(life+24));let handle=gui__handle(p);let input=load64(client+192);store64(input+8,handle);store64(p+640,load64(input+64));return handle;
 }
 fn gn_signal(p,kind){if !gn_wait_event{gn_wait_event=gui_event();}let event=gn_wait_event;gui__zero(event,128);store64(event,kind);store64(event+8,gui__handle(p));if kind==GUI_RESIZE{store64(event+24,load64(p+56));store64(event+32,load64(p+64));}return gui_event_enqueue(event);}
 fn gn_resize(p,width,height){let c=load64(p);let oldw=load64(c+72);let oldh=load64(c+80);if !wt_resize(c,width,height){return gui__fail(wl_error);}if !gn_dimensions(p){return 0;}if oldw!=load64(c+72) || oldh!=load64(c+80){gn_signal(p,GUI_RESIZE);}return 1;}
-fn gn_show(p,visible){let c=load64(p);let life=load64(c+456);let was=load64(life);if was && !visible && load64(p+8){if !gr_suspend(load64(p+8)){return gui__fail(gr_error);}}if !wt_show(c,visible){return gui__fail(wl_error);}if was && !visible{let w=load64(c+192);wi_buttons_release(w);wi_blur(w);store64(w+56,0);let cursor=load64(w+248);store64(cursor+96,0);wn_stop(c,cursor);wm_cancel(c,load64(w+256),w);}return 1;}
+fn gn_show(p,visible){
+    let c=load64(p);let life=load64(c+456);let was=load64(life);let g=load64(p+8);
+    if was && !visible && g {
+        if !gn_bind(g){return 0;}
+        if !gr_suspend(g){return gui__fail(gr_error);}
+    }
+    if !wt_show(c,visible){return gui__fail(wl_error);}
+    if was && !visible{
+        let w=load64(c+192);wi_buttons_release(w);wi_blur(w);store64(w+56,0);
+        let cursor=load64(w+248);store64(cursor+96,0);wn_stop(c,cursor);wm_cancel(c,load64(w+256),w);
+    }
+    return 1;
+}
 fn gn_restore(p){let c=load64(p);let life=load64(c+456);if load64(life+104){store64(life+88,0);store64(life+96,0);if !gn_show(p,0){return 0;}return gn_show(p,1);}return wt_restore(c);}
 fn gn_canvas(p){
-    if load64(p+8){return 1;}let renderer=gr_open(load64(p));if !renderer{return gui__fail(gr_error);}store64(p+8,renderer);let atlas=ta_context(renderer);if !atlas{gr_close(renderer);store64(p+8,0);return gui__fail(tf_error);}store64(p+680,atlas);return gn_dimensions(p);
+    if load64(p+8){return gn_bind(load64(p+8));}
+    let renderer=gr_open(load64(p));if !renderer{return gui__fail(gr_error);}
+    let atlas=ta_context(renderer);if !atlas{gr_close(renderer);return gui__fail(tf_error);}
+    gn_current=renderer;store64(p+8,renderer);store64(p+680,atlas);return gn_dimensions(p);
+}
+fn gn_texture_close(texture){
+    if !gn_bind(load64(texture+56)){return 0;}
+    return gr_texture_free(texture);
 }
 fn gn_font_context(){
     if !gn_fonts{gn_fonts=tf_context();if !gn_fonts{return gui__fail(tf_error);}}if !gn_shapes{gn_shapes=ts_context();if !gn_shapes{return gui__fail(tf_error);}}return gn_fonts;
@@ -37,7 +66,11 @@ fn gn_text(p,font,text,color,x,y){
     return gn_text_direction(p,font,text,color,x,y,0);
 }
 fn gn_text_direction(p,font,text,color,x,y,direction){let s=ts_run_direction(gn_shapes,font,text,direction);if !s{return gui__fail(tf_error);}let ok=ta_draw(load64(p+680),font,s,x,y+load64(font+56),color);if !ok{return gui__fail(tf_error);}return 1;}
-fn gn_close(p){ta_context_free(load64(p+680));if load64(p+8){gr_close(load64(p+8));}wi_close(load64(p));wl_client_close(load64(p));store64(p,0);store64(p+8,0);store64(p+680,0);return 1;}
+fn gn_close(p){
+    if !gn_bind(load64(p+8)){return 0;}
+    ta_context_free(load64(p+680));if load64(p+8){gr_close(load64(p+8));gn_current=0;}
+    wi_close(load64(p));wl_client_close(load64(p));store64(p,0);store64(p+8,0);store64(p+680,0);return 1;
+}
 fn gn_quit(){ts_context_free(gn_shapes);tf_context_free(gn_fonts);gn_shapes=0;gn_fonts=0;if gn_wait_event{syscall(11,gn_wait_event,128,0,0,0,0);gn_wait_event=0;}return 0;}
 fn gn_wait(ms){return gn_pump(ms);}
 fn gn_poll(event,wait){gn_pump(wait);gui__zero(event,128);return gui__event_pop(event);}

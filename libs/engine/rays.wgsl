@@ -25,6 +25,7 @@ struct Instance {
 @group(0) @binding(5) var<storage,read_write> cells: array<vec4u>;
 @group(0) @binding(6) var outputImage: texture_storage_2d<rgba8unorm,write>;
 override stepSize: u32 = 1u;
+override blendLayers: bool = true;
 const TAU = 6.28318530718;
 fn unit(v: vec3f) -> vec3f { return v * inverseSqrt(max(dot(v,v),1e-24)); }
 fn direction(pixel: vec2f) -> vec3f {
@@ -47,12 +48,19 @@ fn factor(packed: u32) -> vec3f {
     let a=unpack4x8unorm(packed).rgb;
     return a*a;
 }
-fn encodeLight(key: vec3f, visible: f32, fill: vec3f) -> vec4u {
-    return vec4u(pack2x16float(key.rg),pack2x16float(vec2f(key.b,visible)),
-                 pack2x16float(fill.rg),pack2x16float(vec2f(fill.b,0)));
+// Six half-float lighting channels and 30 bits of square-root encoded
+// sun visibility, including the tint used for adaptive reconstruction.
+fn encodeLight(key: vec3f, visible: vec3f, fill: vec3f) -> vec4u {
+    let v=vec3u(sqrt(saturate(visible))*1023.+.5);
+    return vec4u(pack2x16float(key.rg),pack2x16float(vec2f(key.b,fill.b)),
+                 pack2x16float(fill.rg),v.x|(v.y<<10)|(v.z<<20));
 }
-fn readFill(v: vec4u) -> vec4f {
-    return vec4f(unpack2x16float(v.z),unpack2x16float(v.w).x,unpack2x16float(v.y).y);
+fn readVisibility(v: vec4u) -> vec3f {
+    let w=vec3f(vec3u(v.w,v.w>>10,v.w>>20)&vec3u(1023u))*(1./1023.);
+    return w*w;
+}
+fn readFill(v: vec4u) -> vec3f {
+    return vec3f(unpack2x16float(v.z),unpack2x16float(v.y).y);
 }
 fn readKey(v: vec4u) -> vec3f { return vec3f(unpack2x16float(v.x),unpack2x16float(v.y).x); }
 fn hash(seed: u32) -> u32 {
@@ -117,7 +125,12 @@ fn background(d: vec3f) -> vec3f {
     if u.environment.z>0. { return sky(d,round(u.environment.y),false)*u.environment.z; }
     return u.clear.rgb;
 }
-struct Intersection { t: f32, id: u32, vertex: u32, bary: vec3f }
+// Skip a shared triangle edge without moving the ray origin or changing
+// the far clip. Hit distances are positive, so bit order is numeric order.
+fn past(t: f32) -> f32 { return bitcast<f32>(bitcast<u32>(t)+4u); }
+const maxLayers=64u;
+const minThrough=1./65536.;
+struct Intersection { t: f32, id: u32, vertex: u32, bary: vec3f, alpha: f32 }
 fn reciprocal(d: vec3f) -> vec3f {
     return select(vec3f(-1),vec3f(1),d>=vec3f(0))/max(abs(d),vec3f(1e-25));
 }
@@ -129,8 +142,8 @@ fn overlaps(box: Node, o: vec3f, inv: vec3f, lo: f32, hi: f32) -> bool {
 // Threaded BVHs. Transform each ray once per intersected instance. Keep
 // its parameter in world metres by leaving the local direction unnormalised.
 // The three visibility bits select camera, secondary and shadow geometry.
-fn intersect(o: vec3f, d: vec3f, lo: f32, hi: f32, mask: u32) -> Intersection {
-    var hit=Intersection(hi,0u,0u,vec3f(0));
+fn intersect(o: vec3f, d: vec3f, lo: f32, hi: f32, mask: u32, solidOnly: bool) -> Intersection {
+    var hit=Intersection(hi,0u,0u,vec3f(0),0.);
     let inv=reciprocal(d);
     let end=top[0].escape;
     var i=0u;
@@ -164,12 +177,16 @@ fn intersect(o: vec3f, d: vec3f, lo: f32, hi: f32, mask: u32) -> Intersection {
                 let t=dot(ac,q)/det;
                 if t<lo || t>=hit.t { continue; }
                 let w=vec3f(1.-bx-by,bx,by);
-                let cut=objects[id].surface.w;
-                if cut!=0u && texel(objects[id].maps.x,uvAt(v,w),objects[id].surface.z).a*255.+.001<f32(cut) {
-                    continue;
+                let material=objects[id].surface;
+                var alpha=select(1.,f32(material.y>>24)/255.,blendLayers);
+                if material.w!=0u {
+                    let a=texel(objects[id].maps.x,uvAt(v,w),material.z).a;
+                    if blendLayers && material.w==0xffffffffu { alpha*=a; }
+                    else if a*255.+.001<f32(material.w) { continue; }
                 }
-                hit=Intersection(t,id,v,w);
-                if mask==4u { return hit; }
+                if alpha<=0. || (solidOnly && alpha<1.) { continue; }
+                hit=Intersection(t,id,v,w,alpha);
+                if mask==4u && alpha>=1. { return hit; }
             }
         }
     }
@@ -177,7 +194,7 @@ fn intersect(o: vec3f, d: vec3f, lo: f32, hi: f32, mask: u32) -> Intersection {
 }
 struct Hit {
     p: vec3f, ng: vec3f, n: vec3f, base: vec3f, grain: vec3f,
-    rough: f32, metal: f32, coat: f32, emission: f32, thin: f32, ao: f32, aspect: f32, mirror: f32,
+    rough: f32, metal: f32, coat: f32, emission: f32, thin: f32, ao: f32, aspect: f32, mirror: f32, inside: bool,
 }
 fn surface(o: vec3f, d: vec3f, ray: Intersection) -> Hit {
     let obj=objects[ray.id]; let p=ray.vertex; let w=ray.bary;
@@ -186,7 +203,8 @@ fn surface(o: vec3f, d: vec3f, ray: Intersection) -> Hit {
     h.p=o+ray.t*d;
     let x=transform*(triple(p+8)-triple(p)); let y=transform*(triple(p+16)-triple(p));
     h.ng=unit(cross(x,y));
-    if dot(h.ng,d)>0. { h.ng=-h.ng; }
+    h.inside=dot(h.ng,d)>0.;
+    if h.inside { h.ng=-h.ng; }
     var n=unit(transform*(triple(p+3)*w.x+triple(p+11)*w.y+triple(p+19)*w.z));
     if dot(n,n)<.5 { n=h.ng; }
     if dot(n,d)>0. { n=-n; }
@@ -224,8 +242,73 @@ fn surface(o: vec3f, d: vec3f, ray: Intersection) -> Hit {
     return h;
 }
 
-fn clearRay(o: vec3f, d: vec3f, far: f32) -> bool {
-    return intersect(o,d,.00008,far,4u).id==0u;
+fn peak(v: vec3f) -> f32 { return max(max(v.x,v.y),v.z); }
+// Linear tint is transmission per 100 mm. Solids scale actual distances
+// by the ratio of optical thickness to physical thickness.
+fn absorption(id: u32, depth: f32) -> vec3f {
+    let tint=unpack4x8unorm(objects[id].surface.y).bgr;
+    return pow(max(tint,vec3f(.001)),vec3f(22.*max(0.,depth)));
+}
+fn indexOf(id: u32) -> f32 {
+    if id==0u { return 1.; }
+    return objects[id].mirror.z;
+}
+fn segment(id: u32, distance: f32) -> vec3f { return absorption(id,distance*objects[id].mirror.x); }
+// Innermost medium first. Retain the enclosing IOR across reflections.
+fn crossMedium(m: vec4u, id: u32, inside: bool) -> vec4u {
+    if !inside { return vec4u(id,m.xyz); }
+    if m.x==id { return vec4u(m.yzw,0u); }
+    if m.y==id { return vec4u(m.xzw,0u); }
+    if m.z==id { return vec4u(m.xyw,0u); }
+    return vec4u(m.xyz,0u);
+}
+// Exact unpolarized Fresnel and Snell's transmitted cosine. The negative
+// discriminant case is total internal reflection.
+fn dielectric(ci: f32, eta: f32) -> vec2f {
+    if eta==1. { return vec2f(0.,ci); }
+    let k=1.-eta*eta*(1.-ci*ci);
+    if k<=0. { return vec2f(1.,0.); }
+    let ct=sqrt(k);
+    let s=(eta*ci-ct)/(eta*ci+ct); let p=(ci-eta*ct)/(ci+eta*ct);
+    return vec2f(.5*(s*s+p*p),ct);
+}
+// Sum the incoherent internal reflections of a parallel-sided pane.
+fn slab(atten: vec3f, f: f32) -> vec3f {
+    return atten*(1.-f)*(1.-f)/max(vec3f(1e-7),1.-atten*atten*f*f);
+}
+// Direct light connects a fixed pair of points. Keep the segment straight
+// and integrate interface losses and absorption without focusing caustics.
+fn visibility(o: vec3f, d: vec3f, far: f32) -> vec3f {
+    var through=vec3f(1); var lo=.00008; var previous=0.;
+    var media=vec4u(0);
+    for (var i=0u;i<=maxLayers && lo<far;i++) {
+        let hit=intersect(o,d,lo,far,4u,blendLayers && i==maxLayers);
+        if hit.alpha>=1. { return vec3f(0); }
+        if !blendLayers || i==maxLayers { break; }
+        let id=hit.id;
+        let glass=id!=0u && indexOf(id)>0.;
+        let solid=glass && objects[id].mirror.x>0.;
+        var cosine=0.;
+        if glass {
+            let obj=objects[id]; let v=hit.vertex;
+            let ab=triple(v+8)-triple(v); let ac=triple(v+16)-triple(v);
+            let n=transpose(mat3x3f(obj.x.xyz,obj.y.xyz,obj.z.xyz))*cross(ab,ac);
+            cosine=clamp(dot(unit(n),d),-1.,1.);
+            if solid && cosine>0. && media.x==0u { media.x=id; }
+        }
+        if media.x!=0u { through*=segment(media.x,hit.t-previous); }
+        if id==0u { break; }
+        if glass {
+            let beyond=select(media,crossMedium(media,id,cosine>0.),solid);
+            let a=indexOf(media.x); let b=indexOf(select(id,beyond.x,solid));
+            let f=dielectric(abs(cosine),min(a,b)/max(a,b));
+            if solid { through*=1.-f.x; media=beyond; }
+            else { through*=slab(absorption(id,objects[id].mirror.w/max(.0001,f.y)),f.x); }
+        } else { through*=1.-hit.alpha; }
+        if peak(through)<minThrough { return vec3f(0); }
+        previous=hit.t; lo=past(hit.t);
+    }
+    return through;
 }
 fn origin(h: Hit, l: vec3f) -> vec3f {
     let bias=max(.00016,max(max(abs(h.p.x),abs(h.p.y)),abs(h.p.z))*1e-6);
@@ -287,9 +370,9 @@ fn localLights(h: Hit, v: vec3f, pixel: u32, preview: bool) -> vec3f {
                 selected=value/importance;
                 path=vec4f(l,end);
             }
-        } else if clearRay(origin(h,l),l,end) { sum+=value; }
+        } else { sum+=value*visibility(origin(h,l),l,end); }
     }
-    if path.w>0. && clearRay(origin(h,path.xyz),path.xyz,path.w) { sum=selected*total; }
+    if path.w>0. { sum=selected*total*visibility(origin(h,path.xyz),path.xyz,path.w); }
     return sum;
 }
 struct Scatter { d: vec3f, weight: vec3f }
@@ -321,11 +404,11 @@ fn scatter(h: Hit, v: vec3f, pixel: u32) -> Scatter {
 }
 fn air(d: vec3f, t: f32, l: vec3f, pixel: u32) -> vec3f {
     let s=sample2(pixel,12u).x;
-    if !clearRay(u.eye.xyz+d*(s*t),l,1e6) { return vec3f(0); }
+    let lit=visibility(u.eye.xyz+d*(s*t),l,1e6);
     let g=u.fog.y;
     let v=max(.001,1.+g*g-2.*g*dot(d,l));
     let phase=(1.-g*g)/max(.001,4.*v*sqrt(v));
-    return u.power.rgb*(phase*u.fog.x*t*exp(-s*u.fog.x*t));
+    return u.power.rgb*(lit*phase*u.fog.x*t*exp(-s*u.fog.x*t));
 }
 fn brightness(rgb: vec3f) -> f32 { return dot(rgb,vec3f(.2126,.7152,.0722)); }
 fn integrate(i: u32, n: u32, light: vec3f, guide: vec4u) {
@@ -345,9 +428,198 @@ fn integrate(i: u32, n: u32, light: vec3f, guide: vec4u) {
     cells[i]=bitcast<vec4u>(sum);
 }
 
-// A single path loop keeps the two estimators on the same BRDF, light
-// visibility, texture and intersection code. In preview split out the
-// primary sun to denoise shadow coverage separately from bounced light.
+// A dielectric spends a layer when transmitting or totally reflecting.
+// Other reflections enter the same reservoir as diffuse and glossy bounces.
+// This keeps a single bounded path while retaining deterministic refraction.
+fn choose(total: f32, mass: f32, seed: u32, j: u32) -> bool {
+    return mass>0. && (total==mass || f32(hash((seed^0x7f4a7c15u)+hash(u.frame.z*maxLayers+j)))*(1./4294967296.)*total<mass);
+}
+struct Lighting { guide: vec4u, key: vec3f, visible: vec3f, fill: vec3f }
+fn pathLight(start: vec3f, dir: vec3f, len: f32, pixel: u32, film: bool, limit: u32) -> Lighting {
+    var result=Lighting(vec4u(0u,0u,0xffffffffu,0u),vec3f(0),vec3f(1),vec3f(0));
+    var o=start; var d=dir;
+    var secondary=vec3f(0); var weight=vec3f(1); var media=vec4u(0);
+    var frost=0.;
+    for (var k=0u;k<limit;k++) {
+        let first=k==0u; var camera=first;
+        let seed=select(hash(pixel+hash(k+u.frame.z*13u)),pixel,first);
+        let l=cone(u.sun.xyz,u.sun.w,sample2(seed,1u));
+        var lo=select(.00008,u.right.w*len,first);
+        var hi=select(1e6,u.up.w*len,first);
+        var through=vec3f(1); var total=0.; var previous=0.;
+        var next: Scatter; var nextOrigin: vec3f; var nextMedia=vec4u(0);
+        // Beyond the budget, find solid geometry through any remaining
+        // alpha layers. Never leak sky through a trapped internal ray.
+        for (var j=0u;j<=maxLayers;j++) {
+            if j==maxLayers && media.x!=0u { break; }
+            let ray=intersect(o,d,lo,hi,select(2u,1u,camera),blendLayers && j==maxLayers);
+            if ray.id==0u {
+                if first { result.key+=through*background(d); }
+                else { secondary+=weight*through*sky(d,0.,false)*u.power.w; }
+                break;
+            }
+            let h=surface(o,d,ray);
+            if first {
+                if j==0u {
+                    result.guide.x=bitcast<u32>(ray.t/len);
+                    result.guide.y=guideNormal(h.n)|(ray.id<<16);
+                    result.guide.w=guideNormal(h.ng);
+                }
+                if frost==0. && (j!=0u || ray.alpha<1.) {
+                    // Beyond a frosted interface the sampled object itself varies.
+                    let tag=hash((result.guide.w>>16)*7919u+(ray.id<<8)+u32(ray.alpha*255.+.5));
+                    result.guide.w=(result.guide.w&65535u)|(max(1u,tag>>16)<<16);
+                }
+            }
+            let optics=objects[ray.id].mirror;
+            let glass=blendLayers && optics.z>0.;
+            let solid=glass && optics.x>0.;
+            if solid && h.inside && media.x==0u { media.x=ray.id; }
+            if media.x!=0u { through*=segment(media.x,ray.t-previous); }
+            if glass {
+                if camera && u.fog.x>0. {
+                    result.fill+=through*air(d,ray.t,l,seed);
+                    through*=exp(-ray.t*u.fog.x);
+                }
+                let beyond=select(media,crossMedium(media,ray.id,h.inside),solid);
+                let eta=indexOf(media.x)/indexOf(select(ray.id,beyond.x,solid));
+                let r=objects[ray.id].finish.y; let rough=r*r;
+                if first && frost==0. && peak(result.key)==0. {
+                    // Only filter transmitted detail once the angular
+                    // spread spans several pixels on the sensor.
+                    let pixels=.5*f32(u.frame.y)*u.eye.w*(1.-min(eta,1./eta))*rough;
+                    frost=smoothstep(2.,6.,pixels);
+                    if j==0u || frost>0. { result.guide.z=pack4x8unorm(vec4f(1,1,1,r)); }
+                }
+                // No change of direction or extra bias at matched indices.
+                if eta==1. && !(camera && u.fog.x>0.) {
+                    if !solid { through*=absorption(ray.id,optics.w/max(.0001,-dot(h.ng,d))); }
+                    media=beyond; previous=ray.t; lo=past(ray.t);
+                    continue;
+                }
+                var n=h.n;
+                if rough>0. { n=cone(n,rough,sample2(seed,23u+j*2u)); }
+                // Clamp normals that would send a ray below the wrong face.
+                if dot(n,d)>=0. || dot(reflect(d,n),h.ng)<=0. { n=h.ng; }
+                var ci=clamp(-dot(d,n),0.,1.);
+                var f=dielectric(ci,eta);
+                var bent=eta*d+(eta*ci-f.y)*n;
+                if f.x<1. && dot(bent,h.ng)>=0. {
+                    n=h.ng; ci=clamp(-dot(d,n),0.,1.);
+                    f=dielectric(ci,eta); bent=eta*d+(eta*ci-f.y)*n;
+                }
+                let reflected=reflect(d,n);
+                if f.x>=1. {
+                    // Total internal reflection leaves the medium unchanged.
+                    d=unit(reflected); o=h.p;
+                } else {
+                    var reflection=vec3f(f.x); var transmission=vec3f(1.-f.x);
+                    var shift=vec3f(0);
+                    if !solid {
+                        let depth=optics.w/max(.0001,f.y);
+                        let atten=absorption(ray.id,depth);
+                        transmission=slab(atten,f.x);
+                        reflection*=1.+transmission*atten;
+                        // Reproject the parallel exit ray onto the front
+                        // plane, so adjacent panes are never skipped.
+                        if eta!=1. {
+                            let delta=depth*bent;
+                            shift=delta+d*(dot(h.ng,delta)/max(.0001,-dot(h.ng,d)));
+                        }
+                        bent=d;
+                        if rough>0. && eta!=1. {
+                            let blur=cone(d,abs(1.-eta)*rough,sample2(seed,24u+j*2u));
+                            if dot(blur,h.ng)<0. { bent=blur; }
+                        }
+                    }
+                    let energy=through*reflection;
+                    let mass=peak(energy);
+                    if k+1u==limit {
+                        secondary+=weight*energy*sky(reflected,0.,false)*u.power.w;
+                    } else {
+                        total+=mass;
+                        if choose(total,mass,seed,j) {
+                            next=Scatter(reflected,energy/mass);
+                            nextOrigin=h.p; nextMedia=media;
+                        }
+                    }
+                    through*=transmission;
+                    if peak(through)<minThrough { break; }
+                    media=beyond;
+                    d=unit(bent); o=h.p+shift;
+                }
+                // Use tMin to avoid shortening the path inside thin solids.
+                lo=max(2e-6,max(ray.t,peak(abs(o)))*5e-7)/max(.02,abs(dot(h.ng,d)));
+                camera=false; previous=0.; hi=1e6;
+                continue;
+            }
+            var a=through*ray.alpha;
+            let layer=max(0.,1.-h.emission);
+            let direct=layer*(1.-h.mirror);
+            var sun=vec3f(0); var lit=vec3f(0); var local=vec3f(0);
+            if direct>0. {
+                sun=u.power.rgb*brdf(h,-d,l,u.sun.w)*direct;
+                if any(sun>vec3f(0)) { lit=visibility(origin(h,l),l,1e6); }
+                if u.options.z!=0u { local=direct*localLights(h,-d,seed,!film); }
+            }
+            if first {
+                if camera && u.fog.x>0. {
+                    result.fill+=a*air(d,ray.t,l,seed);
+                    a*=exp(-ray.t*u.fog.x);
+                }
+                if j==0u && ray.alpha==1. {
+                    let spread=select(mix(h.rough,0.,h.mirror),h.rough,film);
+                    result.guide.z=pack4x8unorm(vec4f(sqrt(max(h.base,vec3f(.025))),spread));
+                    result.key=a*sun;
+                    result.visible=lit;
+                    result.fill+=a*(local+h.base*h.emission);
+                } else {
+                    result.key+=a*(sun*lit+h.base*h.emission);
+                    result.fill+=a*local;
+                    // At first widen the indirect filter for a diffuse
+                    // receiver behind glass. Leave unlit targets sharp.
+                    if !film && frost==0. {
+                        let spread=h.rough*(1.-h.mirror)*layer*(1.-smoothstep(2.,16.,f32(u.frame.w)));
+                        result.guide.z=max(result.guide.z,pack4x8unorm(vec4f(1,1,1,spread)));
+                    }
+                }
+            } else {
+                if !film && k==1u && u.fog.z>0. {
+                    let nearField=max(0.,1.-ray.t/u.fog.z);
+                    a*=max(.05,1.-nearField*nearField*max(0.,u.environment.w-1.));
+                    a*=1.+nearField*u.fog.w;
+                }
+                secondary+=weight*a*(h.base*h.emission+sun*lit+local);
+            }
+            if k+1u==limit {
+                secondary+=weight*a*layer*sky(h.n,0.,true)*u.power.w*h.base*h.ao*(1.-h.metal);
+            } else if layer>0. {
+                // A dark receiver behind clear glass should rarely
+                // displace a reflection in the continuation reservoir.
+                let candidate=scatter(h,-d,seed);
+                let energy=a*layer*candidate.weight;
+                let mass=peak(energy);
+                total+=mass;
+                if choose(total,mass,seed,j) {
+                    next=Scatter(candidate.d,energy/mass);
+                    nextOrigin=origin(h,next.d); nextMedia=media;
+                }
+            }
+            through*=1.-ray.alpha;
+            if !blendLayers || peak(through)<minThrough { break; }
+            previous=ray.t; lo=past(ray.t);
+        }
+        weight*=total*next.weight;
+        if peak(weight)<.00025 { break; }
+        o=nextOrigin; d=next.d; media=nextMedia;
+    }
+    if !film {
+        result.fill+=result.key*frost;
+        result.key*=1.-frost;
+    }
+    result.fill+=select(min(secondary,vec3f(8)),secondary,film);
+    return result;
+}
 @compute @workgroup_size(8,8)
 fn trace(@builtin(global_invocation_id) gid: vec3u) {
     if any(gid.xy>=u.tile.zw) { return; }
@@ -364,65 +636,14 @@ fn trace(@builtin(global_invocation_id) gid: vec3u) {
         o+=shift; view-=shift/u.lens.w;
     }
     let len=length(view);
-    var d=view/len;
-    var guide=vec4u(0u,0u,0xffffffffu,0u);
-    var key=vec3f(0); var fill=vec3f(0); var secondary=vec3f(0);
-    var visible=1.; var weight=vec3f(1);
-    // Keep the environment approximation at the same path depth in
-    // motion and at rest. In a room even the last bounce affects colour.
-    let limit=select(5u,u.options.y,film);
-    for (var k=0u;k<limit;k++) {
-        let first=k==0u;
-        let ray=intersect(o,d,select(.00008,u.right.w*len,first),select(1e6,u.up.w*len,first),select(2u,1u,first));
-        if ray.id==0u {
-            if first { key=background(d); }
-            else { secondary+=weight*sky(d,0.,false)*u.power.w; }
-            break;
-        }
-        let h=surface(o,d,ray);
-        let seed=select(hash(pixel+hash(k+u.frame.z*13u)),pixel,first);
-        let l=cone(u.sun.xyz,u.sun.w,sample2(seed,1u));
-        let layer=max(0.,1.-h.emission);
-        let direct=layer*(1.-h.mirror);
-        var sun=vec3f(0); var lit=0.; var local=vec3f(0);
-        if direct>0. {
-            sun=u.power.rgb*brdf(h,-d,l,u.sun.w)*direct;
-            if any(sun>vec3f(0)) && clearRay(origin(h,l),l,1e6) { lit=1.; }
-            if u.options.z!=0u { local=direct*localLights(h,-d,seed,!film); }
-        }
-        if first {
-            let spread=select(mix(h.rough,0.,h.mirror),h.rough,film);
-            let material=pack4x8unorm(vec4f(sqrt(max(h.base,vec3f(.025))),spread));
-            guide=vec4u(bitcast<u32>(ray.t/len),guideNormal(h.n)|(ray.id<<16),material,guideNormal(h.ng));
-            if u.fog.x>0. {
-                fill+=air(d,ray.t,l,seed);
-                weight*=exp(-ray.t*u.fog.x);
-            }
-            key=weight*sun; visible=lit; fill+=weight*(local+h.base*h.emission);
-        } else {
-            if !film && k==1u && u.fog.z>0. {
-                let nearField=max(0.,1.-ray.t/u.fog.z);
-                weight*=max(.05,1.-nearField*nearField*max(0.,u.environment.w-1.));
-                weight*=1.+nearField*u.fog.w;
-            }
-            secondary+=weight*(h.base*h.emission+sun*lit+local);
-        }
-        if k+1u==limit {
-            secondary+=weight*layer*sky(h.n,0.,true)*u.power.w*h.base*h.ao*(1.-h.metal);
-            break;
-        }
-        let next=scatter(h,-d,seed);
-        weight*=layer*next.weight;
-        if max(max(weight.x,weight.y),weight.z)<.00025 { break; }
-        o=origin(h,next.d); d=next.d;
-    }
+    let light=pathLight(o,view/len,len,pixel,film,select(5u,u.options.y,film));
     if film {
-        integrate(i,n,min(key*visible+fill+secondary,vec3f(64)),guide);
+        integrate(i,n,min(light.key*light.visible+light.fill,vec3f(64)),light.guide);
     } else {
         let dst=(u.frame.z&1u)*n;
-        fill=(fill+min(secondary,vec3f(8)))/factor(guide.z);
-        cells[2*n+i]=guide;
-        cells[dst+i]=encodeLight(min(key,vec3f(64)),visible,min(fill,vec3f(512)));
+        let fill=light.fill/factor(light.guide.z);
+        cells[2*n+i]=light.guide;
+        cells[dst+i]=encodeLight(min(light.key,vec3f(64)),light.visible,min(fill,vec3f(512)));
     }
 }
 
@@ -485,12 +706,19 @@ fn reconstruct(xy: vec2u, dst: u32, n: u32) {
     let len=length(ray); let d=ray/len;
     // Resolve geometry and the material at the display pixel. Only
     // lighting is shared, so the receiver keeps its texture and normal.
-    let r=intersect(u.eye.xyz,d,u.right.w*len,u.up.w*len,1u);
+    let r=intersect(u.eye.xyz,d,u.right.w*len,u.up.w*len,1u,false);
     let i=xy.y*u.frame.x+xy.x;
     if r.id==0u {
         let c=background(d);
         cells[dst+i]=vec4u(0,0,pack2x16float(c.rg),pack2x16float(vec2f(c.b,1)));
         return;
+    }
+    // Keep direct light and coverage at display resolution and reuse
+    // indirect paths only from grid samples with the same stack.
+    var stack: Lighting; var tag=0u;
+    if r.alpha<1. {
+        stack=pathLight(u.eye.xyz,d,len,i,false,1u);
+        tag=stack.guide.w>>16;
     }
     let h=surface(u.eye.xyz,d,r);
     let depth=r.t/len;
@@ -498,7 +726,7 @@ fn reconstruct(xy: vec2u, dst: u32, n: u32) {
     let pixel=2.*depth/(u.eye.w*f32(size.y));
     let incidence=dot(h.ng,ray);
     let slope=2.*pitch/(f32(u.frame.y)*u.eye.w)*vec2f(dot(h.ng,u.right.xyz),-dot(h.ng,u.up.xyz));
-    var total=0.; var light=vec4f(0);
+    var total=0.; var light=vec3f(0); var shadow=vec3f(0);
     let near=vec2i(floor(uv+.5));
     // Estimate silhouette coverage from the four surrounding samples.
     // The wider illumination kernel rejects other objects and planes.
@@ -511,12 +739,12 @@ fn reconstruct(xy: vec2u, dst: u32, n: u32) {
             let j=u32(q.y)*size.x+u32(q.x);
             let other=cells[2*n+j];
             let raw=cells[3*n+j];
-            let radiance=readFill(raw);
+            let radiance=readFill(raw); let vis=readVisibility(raw);
             let delta=vec2f(q)-uv;
             let tent=max(vec2f(0),1.-abs(delta));
             let amount=tent.x*tent.y;
             let albedo=factor(other.z);
-            rgb+=amount*(readKey(raw)*radiance.w+radiance.rgb*albedo);
+            rgb+=amount*(readKey(raw)*vis+radiance*albedo);
             colour+=albedo*amount;
             totalWeight+=amount;
             // A recessed surface can fit between all four primary rays.
@@ -527,13 +755,20 @@ fn reconstruct(xy: vec2u, dst: u32, n: u32) {
             let dist2=dot(delta,delta)*pixel*pixel+(dz-depth)*(dz-depth);
             let falloff=max(0.,1.-dist2/(16.*pixel*pixel));
             cavity+=amount*falloff*clamp(rise*inverseSqrt(dist2+.04*pixel*pixel),0.,1.);
-            if (other.y>>16)!=r.id { continue; }
+            if (other.y>>16)!=r.id || (other.w>>16)!=tag { continue; }
             let gap=abs(rise);
             let similarity=clamp(1.-gap/(pixel+.00025),0.,1.)*clamp((dot(h.n,unpackNormal(other.y))-.7)*3.333,0.,1.);
             let weight=similarity*similarity*exp(-2.*dot(delta,delta));
-            light+=radiance*weight;
+            light+=radiance*weight; shadow+=vis*weight;
             total+=weight;
         }
+    }
+    if tag!=0u {
+        var fill=stack.fill;
+        if total>.001 { fill=light/total; }
+        let c=stack.key+fill;
+        cells[dst+i]=vec4u(0,0,pack2x16float(c.rg),pack2x16float(vec2f(c.b,1)));
+        return;
     }
     let l=cone(u.sun.xyz,u.sun.w,sample2(i,1u));
     let trans=exp(-r.t*u.fog.x);
@@ -545,8 +780,7 @@ fn reconstruct(xy: vec2u, dst: u32, n: u32) {
     let ratio=clamp(max(h.base,vec3f(.025))/max(colour*inv,vec3f(.025)),vec3f(.125),vec3f(8.));
     rgb*=inv*mix(vec3f(1.),ratio,.7)*(1.-.7*cavity*inv);
     if total>.001 {
-        light/=total;
-        let shading=direct*light.w+light.rgb*max(h.base,vec3f(.025));
+        let shading=(direct*shadow+light*max(h.base,vec3f(.025)))/total;
         rgb=mix(rgb,shading,smoothstep(.04,.48,total));
     }
     // Small emissive details can fall between lighting samples.
@@ -582,11 +816,11 @@ fn denoise(@builtin(global_invocation_id) gid: vec3u) {
     let src=select(b,a,odd); let outBase=select(a,b,odd);
     let raw=cells[src+i]; let g=cells[2*n+i];
     let albedo=factor(g.z);
-    var fill=readFill(raw); var variance=0.;
+    var fill=readFill(raw); var variance=0.; var vis=readVisibility(raw);
     if film {
         let color=filmPixel(src+i);
         if g.x==0u { cells[outBase+i]=bitcast<vec4u>(color); return; }
-        fill=vec4f(color.rgb/albedo,0.);
+        fill=color.rgb/albedo;
         variance=color.w;
     }
     if g.x!=0u {
@@ -599,7 +833,7 @@ fn denoise(@builtin(global_invocation_id) gid: vec3u) {
         let slope=step*pitch*vec2f(dot(plane,u.right.xyz),-dot(plane,u.up.xyz));
         let limit=select(depth*scale*.72+.00025,depth*scale+.0001,film);
         let energy=brightness(fill.rgb*albedo); let mean=brightness(fill.rgb);
-        var sum=fill*4.; var total=4.; var noise=variance*16.;
+        var sum=fill*4.; var shadow=vis*4.; var total=4.; var noise=variance*16.;
         for (var y=-1;y<=1;y++) {
             for (var x=-1;x<=1;x++) {
                 if x==0 && y==0 { continue; }
@@ -607,7 +841,7 @@ fn denoise(@builtin(global_invocation_id) gid: vec3u) {
                 if any(p<vec2i(0)) || any(p>=vec2i(size)) { continue; }
                 let j=u32(p.y)*size.x+u32(p.x);
                 let other=cells[2*n+j];
-                if (other.y>>16)!=(g.y>>16) { continue; }
+                if (other.y>>16)!=(g.y>>16) || (other.w>>16)!=(g.w>>16) { continue; }
                 let z=bitcast<f32>(other.x);
                 let gap=abs((z-depth)*incidence+z*dot(slope,vec2f(f32(x),f32(y))));
                 let angle=dot(normal,unpackNormal(other.y));
@@ -619,8 +853,11 @@ fn denoise(@builtin(global_invocation_id) gid: vec3u) {
                     let sigma=2.8*sqrt(variance+tap.w)+.002+.025*energy;
                     let delta=abs(brightness(value)-mean)*max(.025,brightness(albedo));
                     w*=exp(-delta*delta/(sigma*sigma));
-                    sum+=w*vec4f(value,0.); noise+=w*w*tap.w;
-                } else { sum+=readFill(cells[src+j])*w; }
+                    sum+=w*value; noise+=w*w*tap.w;
+                } else {
+                    sum+=readFill(cells[src+j])*w;
+                    if stepSize<=2u { shadow+=readVisibility(cells[src+j])*w; }
+                }
                 total+=w;
             }
         }
@@ -633,15 +870,18 @@ fn denoise(@builtin(global_invocation_id) gid: vec3u) {
         if stepSize==8u { amount*=1.-smoothstep(2.,24.,f32(u.frame.w)); }
         if stepSize==4u { amount*=1.-.7*smoothstep(12.,60.,f32(u.frame.w)); }
         fill=mix(fill,sum/total,amount);
+        if stepSize==1u { vis=mix(vis,shadow/total,.68); }
+        if stepSize==2u && u.sun.w>0. { vis=mix(vis,shadow/total,.8*(1.-smoothstep(1.,12.,f32(u.frame.w)))); }
     }
-    var vis=unpack2x16float(raw.y).y;
     if stepSize<8u {
-        if stepSize==1u { vis=mix(vis,fill.w,.68); }
         cells[outBase+i]=encodeLight(readKey(raw),vis,fill.rgb);
     } else {
         let rgb=readKey(raw)*vis+fill.rgb*albedo;
-        let value=history(direction(vec2f(gid.xy)+.5),i,n-dst,g,rgb);
-        cells[dst+i]=vec4u(g.xy,pack2x16float(value.rg),pack2x16float(value.ba));
+        // A composite has several depths. Never reproject it as one
+        // surface, but keep the stationary running average.
+        let record=select(g,vec4u(0),(g.w>>16)!=0u);
+        let value=history(direction(vec2f(gid.xy)+.5),i,n-dst,record,rgb);
+        cells[dst+i]=vec4u(record.xy,pack2x16float(value.rg),pack2x16float(value.ba));
     }
 }
 fn tone(linear: vec3f) -> vec3f {

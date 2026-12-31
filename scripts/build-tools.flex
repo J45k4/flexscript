@@ -63,6 +63,7 @@ fn main(argc,argv) {
     h_add(names,"test-lowering");
     h_add(names,"test-native-size");
     h_add(names,"test-native-elf");
+    h_add(names,"test-platforms");
     h_add(names,"test-native-guard");
     h_add(names,"test-native-safety");
     h_add(names,"test-arm64");

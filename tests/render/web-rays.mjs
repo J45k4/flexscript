@@ -33,6 +33,16 @@ export async function exerciseRays(wasm, bridge, hardware, kitchen, photograph, 
     // floor visible. Four legs share one mesh and one acceleration tree.
     async function fixtures() {
         const pixel = (x,y) => ctx.getImageData(x,y,1,1).data
+        const colour = (r,g,b) => {
+            const p=pixel(Math.floor(canvas.width/2),Math.floor(canvas.height/2))
+            check([r,g,b].every((v,c)=>Math.abs(v-p[c])<=2) && p[3]===255,
+                  "expected blend "+[r,g,b]+", got "+p)
+        }
+        function sheet(mesh,material,x,y,z) {
+            const id=a.engine_add(e,0n,mesh,material)
+            check(id && a.engine_rotation(e,id,90000n,0n,0n) && a.engine_position(e,id,x,y,z),"place a sheet")
+            return id
+        }
         a.engine_profile(e,2n,16667n)
         a.engine_effects(e,12n,128n,1000n)
         a.engine_camera(e,0n,1670n,4370n,0n,350n,0n,3600000n,30n,20000n)
@@ -182,6 +192,13 @@ export async function exerciseRays(wasm, bridge, hardware, kitchen, photograph, 
         const blue=pixel(48,32)
         check(blue[2]>180 && blue[0]<40 && !stat(33) && stat(16)===64,"offscreen tint")
         check(await host.expose({samples:8}) && pixel(48,32)[2]>180 && a.engine_photo_method(e)===2n,"film reflection")
+        const halfRed=a.engine_surface(e,0xff0000n,128n,0n,1000n,0n)
+        const reflected=sheet(a.engine_plane(e,900n,900n,1n,1n),halfRed,0n,1350n,-2700n)
+        await frame()
+        const purple=pixel(48,32)
+        check(!a.engine_visible(e,reflected) && purple[0]>185 && purple[1]<15 &&
+              Math.abs(purple[0]-purple[2])<12,"blend in offscreen reflection")
+        a.engine_remove(e,reflected)
         a.engine_flags(e,lamp,1n)
         await frame()
         check(pixel(48,32)[2]<50,"hidden emitter")
@@ -218,7 +235,200 @@ export async function exerciseRays(wasm, bridge, hardware, kitchen, photograph, 
               a.game_x(a.engine_fps_eye(fps))===30n,"mouse look leaves the player and scene in place")
         a.engine_interacting(e,0n)
         check(await host.expose({samples:8}) && a.engine_fps_subject(fps)===player,"mounted exposure")
-        return "WebGPU ray shadows, history, materials, film, recovery, reflection and first-person camera passed"
+        a.engine_fps_attach(fps,0n,0n)
+        for (const id of [player,floor,next]) a.engine_remove(e,id)
+        a.engine_light(e,0n,0n,0n,0n,0n)
+        a.engine_resize(e,97n,65n)
+        a.engine_camera(e,0n,0n,5000n,0n,0n,0n,2000000n,10n,20000n)
+        const plane=a.engine_plane(e,4000n,4000n,1n,1n)
+        const front=sheet(plane,halfRed,0n,0n,1000n)
+        const back=sheet(plane,a.engine_surface(e,0x0000ffn,255n,0n,1000n,0n),0n,0n,0n)
+        const middle=sheet(plane,a.engine_surface(e,0x00ff00n,128n,0n,1000n,0n),0n,0n,500n)
+        // The linear RGB before tone mapping is a, (1-a)*a, (1-a)^2.
+        await frame()
+        colour(205,163,163)
+        check(a.engine_pick(e,48n,32n)===front,"pick the front sheet")
+        check(await host.expose({samples:8}) && a.engine_photo_method(e)===2n,"blended WebGPU film")
+        colour(205,163,163)
+        a.engine_position(e,middle,0n,0n,1500n)
+        await frame()
+        colour(163,205,163)
+        check(stat(33)===1 && stat(0)===1 && !stat(17) && a.engine_preview_samples(e)===1n,"reorder sheets")
+        a.engine_flags(e,middle,1n)
+        const rgba=a.engine_buffer(4n)
+        new DataView(a.memory.buffer).setUint32(Number(rgba),0x80ffffff,true)
+        const half=a.engine_texture(e,rgba,1n,1n)
+        a.engine_buffer_free(rgba,4n)
+        const tint=a.engine_surface(e,0xff0000n,128n,half,1000n,0n)
+        a.engine_set_material(e,front,tint)
+        await frame()
+        colour(205,0,204)
+        a.engine_set_material(e,front,a.engine_cutout(e,tint,-1n))
+        await frame()
+        colour(164,0,222)
+        check(!stat(33) && stat(16)===64 && !stat(23),"enable texture coverage without rebuilding")
+        a.engine_set_material(e,front,a.engine_cutout(e,a.engine_surface(e,0xff0000n,255n,map,1000n,0n),-1n))
+        await frame()
+        colour(0,0,231)
+        check(a.engine_pick(e,48n,32n)===back,"pick through a zero texel")
+        a.engine_set_material(e,front,halfRed)
+        a.engine_flags(e,middle,0n)
+        a.engine_profile(e,-1n,16667n)
+        a.engine_interacting(e,1n)
+        check(a.engine_fit(e,800n,450n),"fit a moving ray preview")
+        await frame()
+        check(stat(35)<800 && stat(36)<450,"reduced lighting grid")
+        colour(163,205,163)
+        a.engine_interacting(e,0n)
+        a.engine_profile(e,2n,16667n)
+        a.engine_resize(e,97n,65n)
+        // Move both sheets off the camera ray and into the path of a
+        // diagonal sun. Only texture coverage changes the receiver.
+        const shadeMap=a.engine_cutout(e,a.engine_surface(e,0n,255n,half,1000n,0n),-1n)
+        a.engine_set_material(e,back,a.engine_surface(e,0xffffffn,255n,0n,0n,0n))
+        for (const [id,z] of [[front,1000n],[middle,1600n]]) {
+            check(a.engine_set_material(e,id,shadeMap) && a.engine_scale(e,id,300n) &&
+                  a.engine_position(e,id,-z,0n,z),"place texture shadow")
+        }
+        a.engine_sun(e,-1n,0n,1n,0n,1000n)
+        a.engine_sun_colour(e,0xffffffn)
+        a.engine_sun_radius(e,0n)
+        await frame()
+        const quarter=pixel(48,32)[0]
+        a.engine_flags(e,middle,8n)
+        await frame()
+        const partial=pixel(48,32)[0]
+        a.engine_flags(e,front,8n)
+        await frame()
+        const unshadowed=pixel(48,32)[0]
+        check(quarter>125 && quarter<150 && partial>175 && partial<190 && unshadowed>210 && unshadowed<225,
+              "texture shadows and non-casters "+[quarter,partial,unshadowed])
+        // The same coloured shadow must survive the reduced lighting grid.
+        const green=a.engine_glass(e,0x40ff80n,1500n,0n,100n)
+        for (const id of [front,middle]) {
+            check(a.engine_flags(e,id,0n) && a.engine_set_material(e,id,green),"two glass shadow casters")
+        }
+        await frame()
+        const tint2=pixel(48,32)
+        check(tint2[0]<20 && tint2[1]>190 && tint2[2]<65,"two coloured shadows "+tint2)
+        a.engine_flags(e,middle,8n)
+        await frame()
+        const tint1=pixel(48,32)
+        check(tint1[0]<60 && tint1[1]>200 && tint1[2]>tint2[2]+45,"one coloured shadow "+tint1)
+        a.engine_profile(e,-1n,16667n)
+        a.engine_interacting(e,1n)
+        check(a.engine_fit(e,800n,450n),"fit a moving glass preview")
+        await frame()
+        const moving=pixel(400,225)
+        check(stat(35)<800 && stat(36)<450 && moving[0]<60 && moving[1]>200 && moving[2]>100,
+              "adaptive glass shadows "+moving)
+        save("shadows")
+        a.engine_interacting(e,0n)
+        a.engine_profile(e,2n,16667n)
+        a.engine_resize(e,97n,65n)
+        // The scaled solid absorbs along the diagonal shadow segment.
+        check(a.engine_rotation(e,front,0n,0n,0n) && a.engine_set_mesh(e,front,a.engine_box(e,4000n,4000n,600n)),"solid caster")
+        await frame()
+        const solidTint=pixel(48,32)
+        check(solidTint[0]<30 && solidTint[1]>200 && solidTint[2]>60 && solidTint[2]<95,
+              "diagonal shadow in solid glass "+solidTint)
+        check(a.engine_set_mesh(e,front,plane) && a.engine_rotation(e,front,90000n,0n,0n),"restore sheet caster")
+        a.engine_sun(e,1n,1n,1n,0n,0n)
+        const pane=a.engine_glass(e,0x80ffc0n,1000n,0n,100n)
+        for (const [id,z] of [[front,2000n],[middle,1000n]]) {
+            check(a.engine_set_material(e,id,pane) && a.engine_scale(e,id,1000n) &&
+                  a.engine_position(e,id,0n,0n,z) && a.engine_flags(e,id,0n),"index-matched panes")
+        }
+        a.engine_set_material(e,back,a.engine_surface(e,0xffffffn,255n,0n,1000n,0n))
+        await frame()
+        colour(60,231,172)
+        check(await host.expose({samples:8}) && a.engine_photo_method(e)===2n,"glass WebGPU film")
+        colour(60,231,172)
+        a.engine_flags(e,middle,1n)
+        await frame()
+        colour(154,231,208)
+        const thin=a.engine_box(e,5000n,5000n,1n)
+        check(a.engine_rotation(e,front,0n,0n,0n) && a.engine_set_mesh(e,front,thin) &&
+              a.engine_set_material(e,front,a.engine_glass(e,0x80ffc0n,1500n,0n,100n)),"thin solid")
+        await frame()
+        colour(148,229,204)
+        const ball=a.engine_sphere(e,1000n,96n)
+        check(a.engine_set_mesh(e,front,ball) && a.engine_position(e,front,0n,0n,1500n) &&
+              a.engine_set_material(e,front,pane),"solid sphere")
+        await frame()
+        colour(154,231,208)
+        check(pixel(64,32)[0]>185,"shorter chord absorbs less")
+        check(a.engine_rotation(e,front,90000n,0n,0n) && a.engine_set_mesh(e,front,plane) &&
+              a.engine_position(e,front,0n,0n,2000n),"restore sheet")
+        const bluePaint=a.engine_surface(e,0x0000ffn,255n,0n,1000n,0n)
+        const redPaint=a.engine_surface(e,0xff0000n,255n,0n,1000n,0n)
+        const large=a.engine_plane(e,12000n,12000n,1n,1n)
+        const behind=sheet(a.engine_plane(e,4000n,4000n,1n,1n),redPaint,0n,0n,11500n)
+        a.engine_set_material(e,front,a.engine_glass(e,0xffffffn,1500n,0n,10n))
+        a.engine_set_material(e,back,bluePaint)
+        await frame()
+        check(!a.engine_visible(e,behind),"only the reflected path can see red")
+        colour(84,0,229)
+        a.engine_set_material(e,front,a.engine_glass(e,0xffffffn,1500n,750n,10n))
+        await frame()
+        check(await host.expose({samples:8}) && a.engine_photo_method(e)===2n,"rough glass film")
+        const frosted=pixel(48,32)
+        check(frosted[0]<55 && frosted[2]>210,"rough glass spreads a small reflection "+frosted)
+        a.engine_remove(e,behind)
+        a.engine_remove(e,middle)
+        a.engine_resize(e,257n,129n)
+        for (const id of [front,back]) check(a.engine_set_mesh(e,id,large),"wide pane")
+        a.engine_position(e,front,0n,0n,3000n)
+        a.engine_position(e,back,-3750n,0n,0n)
+        const right=sheet(large,redPaint,8250n,0n,0n)
+        // The split is at x=2.25 m. At n=1.5 two metres of glass shift
+        // the apparent edge from pixel 187 to 197 (see glass.flex).
+        const edge=()=>{
+            let x=178
+            while(x<208 && pixel(x,64)[2]>pixel(x,64)[0]) x++
+            return x
+        }
+        a.engine_set_material(e,front,a.engine_glass(e,0xffffffn,1000n,0n,2000n))
+        await frame()
+        check(Math.abs(edge()-187)<=1,"index matched edge "+edge())
+        const clear=a.engine_glass(e,0xffffffn,1500n,0n,2000n)
+        a.engine_set_material(e,front,clear)
+        await frame()
+        check(Math.abs(edge()-197)<=1,"refracted edge "+edge())
+        a.engine_set_material(e,front,a.engine_glass(e,0xffffffn,1500n,650n,2000n))
+        await frame()
+        const haze=pixel(196,64)
+        check(haze[0]>155 && haze[2]>155 && !haze[1] && pixel(184,64)[0]<pixel(208,64)[0],
+              "frosted transmission over two objects "+haze)
+        a.engine_remove(e,front)
+        const shell=a.engine_add(e,0n,a.engine_box(e,12000n,12000n,2000n),clear)
+        a.engine_position(e,shell,0n,0n,2000n)
+        const inner=a.engine_add(e,0n,a.engine_box(e,9000n,9000n,1500n),clear)
+        a.engine_position(e,inner,0n,0n,2000n)
+        await frame()
+        check(Math.abs(edge()-197)<=1,"nested glass edge "+edge())
+        save("snell")
+        for (const [ior,x] of [[1000n,189],[2000n,201]]) {
+            check(a.engine_set_material(e,inner,a.engine_glass(e,0xffffffn,ior,0n,1500n)),"change inner medium")
+            await frame()
+            check(Math.abs(edge()-x)<=1,"nested IOR "+ior+" edge "+edge())
+        }
+        for (const id of [shell,inner,back,right]) a.engine_remove(e,id)
+        // The camera is inside a solid. sin(i)=.8 gives a critical IOR of 1.25.
+        a.engine_resize(e,97n,65n)
+        a.engine_camera(e,0n,0n,0n,4000n,0n,-3000n,4000000n,10n,20000n)
+        const box=a.engine_add(e,0n,a.engine_box(e,10000n,5000n,2000n),a.engine_glass(e,0xffffffn,1200n,0n,5n))
+        sheet(large,bluePaint,0n,0n,-1300n)
+        sheet(a.engine_plane(e,1800n,1800n,1n,1n),redPaint,2667n,0n,0n)
+        await frame()
+        const subcritical=pixel(48,32)
+        check(subcritical[2]>220 && subcritical[0]>40,"subcritical transmission "+subcritical)
+        a.engine_set_material(e,box,a.engine_glass(e,0xffffffn,1300n,0n,5n))
+        await frame()
+        colour(231,0,0)
+        check(await host.expose({samples:8}) && a.engine_photo_method(e)===2n,"internal reflection on film")
+        colour(231,0,0)
+        return "WebGPU refraction, Fresnel, total internal reflection, glass shadows, alpha, history, film, recovery and first-person camera passed"
     }
     try {
         const info = host.adapterInfo

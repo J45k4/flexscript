@@ -561,6 +561,9 @@ fn proof_main(argc,argv) {
     // Unlike normal linking, verification also accepts libraries without main.
     // The syntax pass uses the direct native emitter, including its
     // out-of-line storage for global initializers and string literals.
+    // Keep this syntax pass independent of the verifier host. Use the
+    // direct system call profile so no target runtime needs to be linked.
+    program_select("linux-x86_64");
     initialize_output();compile_module_range(0);let call_index=0;
     while call_index<call_count {let site=calls+call_index*32;let index=find(functions,function_count,load64(site),load64(site+8));
         if index<0 {if !ffi_resolve(load64(site),load64(site+8),load64(site+24)) {locate_name(load64(site));fail("undefined function");}}

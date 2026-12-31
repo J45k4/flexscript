@@ -45,8 +45,15 @@ fn move_driver(info,b,c,d,e,f) {
 // Test ordinary release (0), gui_close (1) and gui_quit (2).
 fn move_check(w,event,wait,closing) {
     while gui_poll(event) {}
-    // Two GUITHREADINFO records, command, status, close mode and result.
-    let info=alloc(176);let status=info+152;let result=info+168;
+    // Two GUITHREADINFO records, command, status, close mode, result and
+    // the GUI thread's private input state.
+    let info=alloc(176+256);let status=info+152;let result=info+168;let keys=info+176;
+    // A posted SC_MOVE does not hold VK_LBUTTON. Modal loops that check
+    // GetKeyState would end the drag as soon as the first timer fires.
+    let set_state=move_api("SetKeyboardState");
+    h_assert(info>0 && ffi_call_i32(move_api("GetKeyboardState"),keys,0,0,0,0,0),"read GUI thread key state");
+    let previous=load8(keys+1);store8(keys+1,previous|128);
+    h_assert(ffi_call_i32(set_state,keys,0,0,0,0,0),"hold VK_LBUTTON on the GUI thread");
     let command=0xf010;if wait {command=0xf002;} // SC_MOVE or SC_SIZE + WMSZ_RIGHT
     store64(info+144,command);store64(info+160,closing);
     let worker=thread_start(native_callback(move_driver),info+72);
@@ -72,12 +79,14 @@ fn move_check(w,event,wait,closing) {
         }else if atomic_load32(status)==1 {done=1;}
         if !wait && !done {gui_delay(5);}
     }
+    store8(keys+1,previous);
+    h_assert(ffi_call_i32(set_state,keys,0,0,0,0,0),"restore GUI thread key state");
     h_assert(!thread_join(worker,result) && !load64(result) && !thread_destroy(worker),"entered move loop");
     h_assert(done && !move_active(info),"left move loop");
     if closing {
         h_assert(atomic_load32(status)==2 && elapsed>=0 && elapsed<1000,"close blocked on mouse-up or wait timeout");
     }
-    syscall(11,info,176,0,0,0,0);
+    syscall(11,info,176+256,0,0,0,0);
     if wait {h_assert(frames>=3,"gui_wait stalled during resize");}
     else {h_assert(frames>=3,"gui_poll stalled during move");}
     return 1;

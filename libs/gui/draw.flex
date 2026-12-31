@@ -31,19 +31,20 @@ fn gui__mac_font(family,size,style) {
 fn gui__font_open(family,size,style,codepoint){
     if !gui_init() || !family || size<1 || size>256{return gui__fail("Invalid font family or size");}
     if gui__native{let c=gn_font_context();if !c{return 0;}let font=tf_font_open(c,family,size,style,codepoint);if !font{gui__fail(tf_error);}return font;}
+    let os=platform_os();let driver=platform_font_driver(os);
+    if !driver{return gui__fail("No font backend for this platform");}
     if !gui__ttf{
-        let name="libSDL2_ttf-2.0.so.0";if platform_windows(){name="SDL2_ttf.dll";}
-        let lib=ffi_open(name);if !lib{return gui__fail("SDL2_ttf runtime is required");}
+        let lib=ffi_open(platform_sdl_ttf_loader(os));if !lib{return gui__fail("SDL2_ttf runtime is required");}
         let init=ffi_symbol(lib,"TTF_Init");
         if !init || !ffi_symbol(lib,"TTF_GlyphIsProvided32"){ffi_close(lib);return gui__fail("SDL2_ttf 2.0.18 or newer is required");}
         if ffi_call_i32(init,0,0,0,0,0,0)<0{ffi_close(lib);return gui__sdl_error();}
         gui__ttf=lib;
     }
-    if platform_windows(){return gui__win_font(family,size,style,codepoint);}
-    if platform_macos(){return gui__mac_font(family,size,style);}
+    if driver==PLATFORM_FONT_GDI{return gui__win_font(family,size,style,codepoint);}
+    if driver==PLATFORM_FONT_SYSTEM_FILES{return gui__mac_font(family,size,style);}
     let path=family;let pattern=0;let match=0;let face_index=0;
     if load8(family)!=47{
-        if !gui__fc{gui__fc=ffi_open("libfontconfig.so.1");}if !gui__fc{return gui__fail("Fontconfig runtime is required");}
+        if !gui__fc{gui__fc=ffi_open(platform_fontconfig_loader(os));}if !gui__fc{return gui__fail("Fontconfig runtime is required");}
         pattern=ffi_call(ffi_symbol(gui__fc,"FcNameParse"),family,0,0,0,0,0);
         // Select the real bold face before considering synthetic font styling.
         if style&1{ffi_call_i32(ffi_symbol(gui__fc,"FcPatternAddInteger"),pattern,"weight",200,0,0,0);}
@@ -67,7 +68,7 @@ fn gui_font_close(font){
     if gui__native{return tf_font_close(font);}
     if font {
         ffi_call(gui__font_symbol("TTF_CloseFont"),load64(font),0,0,0,0,0);
-        if platform_windows(){gui__win_font_free(font);}
+        if platform_font_driver(platform_os())==PLATFORM_FONT_GDI{gui__win_font_free(font);}
         else {syscall(11,font,40,0,0,0,0);}
     }
     return 0;
@@ -100,7 +101,12 @@ fn gui_canvas_rgba(window,x,y,w,h,rgba){
     gui__put32(gui__scratch,x);gui__put32(gui__scratch+4,y);gui__put32(gui__scratch+8,w);gui__put32(gui__scratch+12,h);
     gui_metrics_add(0,1);return gui__int("SDL_RenderFillRect",load64(p+8),gui__scratch,0,0,0,0)==0;
 }
-fn gui_texture_close(texture){if gui__native{return gr_texture_free(texture);}if texture{gui__call("SDL_DestroyTexture",texture,0,0,0,0,0);}return 0;}
+fn gui_texture_close(texture){
+    if !texture{return 0;}
+    if gui__native{return gn_texture_close(texture);}
+    if gui__gl_current && !gui_gl_release_current(){return 0;}
+    gui__call("SDL_DestroyTexture",texture,0,0,0,0,0);return 0;
+}
 fn gui_texture_alpha(texture,alpha){if gui__native{if alpha<0 || alpha>255{return gui__fail("Invalid texture opacity");}store64(texture+24,alpha);return 1;}return gui__int("SDL_SetTextureAlphaMod",texture,alpha,0,0,0,0)==0;}
 fn gui_text_area(x,y,w,h){if gui__native{if gui__records && load64(gui__records){let c=load64(gui__records);return wm_rectangle(load64(load64(c+192)+256),x,y,w,h);}return 0;}gui__put32(gui__scratch,x);gui__put32(gui__scratch+4,y);gui__put32(gui__scratch+8,w);gui__put32(gui__scratch+12,h);gui__call("SDL_SetTextInputRect",gui__scratch,0,0,0,0,0);return 0;}
 fn gui_texture_draw(window,texture,x,y,w,h){let p=gui__canvas(window);if !p || !texture{return 0;}if gui__native{gui_metrics_add(1,1);return gr_texture_draw(load64(p+8),texture,x,y,w,h);}gui__put32(gui__scratch,x);gui__put32(gui__scratch+4,y);gui__put32(gui__scratch+8,w);gui__put32(gui__scratch+12,h);gui_metrics_add(1,1);return gui__int("SDL_RenderCopy",load64(p+8),texture,0,gui__scratch,0,0)==0;}

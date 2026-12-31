@@ -13,14 +13,14 @@ fn main(argc,argv) {
     h_add(sources,"libs/render/ui.flex");h_add(sources,"libs/render/sketch.flex");
     h_add(sources,"libs/render/webgpu.flex");h_add(sources,"libs/render/shaders-compiled.flex");
     h_add(sources,"lib/native.flex");h_add(sources,"lib/ffi-words-call.flex");h_add(sources,"libs/math/fixed3.flex");
-    h_add(sources,"lib/platform/host.flex");
+    h_add(sources,"lib/platform/host.flex");h_add(sources,"lib/platform/desktop.flex");h_add(sources,"lib/ffi.flex");
     let files=j_object();let i=0;while i<h_count(sources) {
         let source=h_at(sources,i);let prefix=5;if h_starts(source,"lib/") {prefix=4;}
         let name=h_slice(source+prefix,h_len(source)-prefix);
         let content=h_read(source);let original=h_sha_bytes(content,h_len(content));
         if h_equal(source,"libs/render/scene.flex") {content=h_replace(content,"../../lib/ffi-words.flex","../ffi-words.flex");}
         if h_equal(source,"libs/render/orbit.flex") {content=h_replace(content,"../../lib/f64.flex","../f64.flex");}
-        if h_equal(source,"libs/render/webgpu.flex") {content=h_replace(content,"../../lib/platform/host.flex","../platform/host.flex");}
+        if h_equal(source,"libs/render/webgpu.flex") {content=h_replace(content,"../../lib/platform/","../platform/");}
         let digest=h_sha_bytes(content,h_len(content));let entry=j_object();
         j_set(entry,"upstreamPath",j_string(source));j_set(entry,"upstreamSha256",j_string(original));j_set(entry,"sha256",j_string(digest));j_set(files,name,entry);
         let dest=h_join(target,name);if checking {h_assert(h_equal(digest,h_sha(dest)),h_cat("Renderer snapshot differs: ",name));}

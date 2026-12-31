@@ -465,7 +465,7 @@ fn engine_brush(e,material,stretch) {
                      en_tex_id(e,load64(m+64)),en_tex_id(e,load64(m+72)),load64(m+80),load64(m+88));
 }
 // A negative finish marks a transmissive dielectric. Thickness in mm
-// controls the screen-space ray offset, IOR is in thousandths.
+// sets the optical path at normal incidence. IOR is in thousandths.
 fn engine_glass(e,rgb,ior,roughness,thickness) {
     if ior<1000 || ior>3000 || roughness<0 || roughness>1000 || thickness<1 || thickness>65535 {return 0;}
     return en_surface(e,rgb,92,0,0,1000-roughness,-(thickness+(ior<<16)));

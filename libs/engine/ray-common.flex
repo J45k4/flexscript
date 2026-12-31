@@ -6,6 +6,7 @@ import "lens.flex";
 
 // Eight pixels cover the variance filter, another eight the sensor glow.
 global en_film_guard=16;
+global en_ray_mesh_bytes=40;
 
 fn en_ray_compatible(e) {
     if render_view_proj(e+1024) || !load64(load64(e+64)+320) ||
@@ -23,7 +24,7 @@ fn en_ray_surfaces(e) {
         let active=!(load64(n+56)&ENGINE_HIDDEN);
         if active && load64(n+40) {
             if load64(en_mesh(e,load64(n+40))+32)>=3 {return 0;}
-            if (load64(n+56)&(ENGINE_OVERLAY|ENGINE_SELECTED)) || en_alpha(en_mat(e,load64(n+48))) {return 0;}
+            if load64(n+56)&(ENGINE_OVERLAY|ENGINE_SELECTED) {return 0;}
             any=1;
         }
         if active && load64(n+16) {n=load64(n+16);}else {n=en_after(n,root);}
@@ -112,11 +113,51 @@ fn en_ray_visible(e) {
     }
     return en_defaults(e,load64(p+144));
 }
-fn en_ray_mesh(c,id) {return load64(c+424)+id*32;}
+// The final word caches the reference thickness of an immutable glass mesh
+// in micrometres. Zero means unmeasured, -1 means a single flat sheet.
+fn en_ray_mesh(c,id) {return load64(c+424)+id*en_ray_mesh_bytes;}
 fn en_ray_map(e,c,t) {return load64(c+432)+en_tex_id(e,t)*8;}
+// Measure once per mesh, even when many instances share it. Include the
+// first face's normal so a pane baked at an angle is still a sheet. Work
+// in local coordinates so rotating an instance never changes its density.
+fn en_ray_glass_depth(m,scratch) {
+    let start=load64(m);let end=start+load64(m+8);let p=start;
+    let a=scratch;let b=a+24;let normal=b+24;let found=0;
+    while p<end && !found {
+        let k=0;
+        while k<3 {
+            let v=p+k*4;let x=render_load_f32(v,1000000);
+            store64(a+k*8,render_load_f32(v+32,1000000)-x);
+            store64(b+k*8,render_load_f32(v+64,1000000)-x);k=k+1;
+        }
+        fixed3_normalize(a);fixed3_normalize(b);fixed3_cross(normal,a,b);
+        found=fixed3_normalize(normal);p=p+96;
+    }
+    if !found {return -1;}
+    let nx=load64(normal);let ny=load64(normal+8);let nz=load64(normal+16);
+    let lo=0;let hi=0;p=start;
+    while p<end {
+        let x=render_load_f32(p,1000000);let y=render_load_f32(p+4,1000000);let z=render_load_f32(p+8,1000000);
+        let t=(x*nx+y*ny+z*nz)/1000000;
+        if p==start {lo=t;hi=t;en_vec(a,x,y,z);en_vec(b,x,y,z);}
+        else {
+            lo=en_min(lo,t);hi=en_max(hi,t);
+            en_vec(a,en_min(load64(a),x),en_min(load64(a+8),y),en_min(load64(a+16),z));
+            en_vec(b,en_max(load64(b),x),en_max(load64(b+8),y),en_max(load64(b+16),z));
+        }
+        p=p+32;
+    }
+    let depth=en_min(load64(b)-load64(a),en_min(load64(b+8)-load64(a+8),load64(b+16)-load64(a+16)));
+    if !depth || hi-lo<=8+load64(m+64)/100 {return -1;}
+    return depth;
+}
 fn en_ray_material(e,c,n,out,mesh) {
     let m=en_mat(e,load64(n+48));let finish=load64(m+40);
-    gui__put32(out,load64(en_ray_mesh(c,mesh)));gui__put32(out+4,en_colour(n,m));
+    let ior=0;let thickness=0;
+    if finish<0 {ior=(-finish)>>16;thickness=(-finish)&65535;finish=0;}
+    // AARRGGBB keeps straight opacity independent of per-instance tint.
+    // Word 3 is the texture alpha mode (0 ignore, -1 blend, 1..255 test).
+    gui__put32(out,load64(en_ray_mesh(c,mesh)));gui__put32(out+4,en_colour(n,m)|(load64(m+8)<<24));
     gui__put32(out+8,load64(m+88));gui__put32(out+12,load64(m+80));
     let k=0;
     while k<3 {
@@ -125,11 +166,20 @@ fn en_ray_material(e,c,n,out,mesh) {
     gui__put32(out+28,finish>>32);
     en_f4(out+32,load64(m+24),1000-load64(m+32),finish&65535,(finish>>16)&65535,1000);
     let p=engine_packet(e);let y=0;let mirror=0;
-    if load64(p+240)==load64(n) && load64(n+184)>999990 {
+    if load64(p+240)==load64(n) && !en_alpha(m) && load64(n+184)>999990 {
         y=load64(n+136)+load64(n+224)*load64(p+248)/1000;
         if en_coord(y) && en_eye(e+1024,8)>y {mirror=load64(p+232);}
     }
-    en_f4(out+48,y,mirror,0,0,1000);return 1;
+    // Glass cannot be a planar mirror. Reuse its height word for the
+    // optical path per world metre. Sheets use the declared slab directly.
+    en_f4(out+48,y,mirror,ior,thickness,1000);
+    if ior {
+        // A change of display LOD must not change the absorption coefficient.
+        let shape=load64(n+40);let slot=en_ray_mesh(c,shape)+32;let depth=load64(slot);
+        if !depth {depth=en_ray_glass_depth(en_mesh(e,shape),e+5376);store64(slot,depth);}
+        if depth>0 {render_float(out+48,thickness*1000000,depth*load64(n+224));}
+    }
+    return 1;
 }
 // Both backends assign word offsets to immutable assets. On Vulkan
 // the material table precedes them. WebGPU binds it with the transforms.

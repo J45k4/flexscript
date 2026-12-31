@@ -25,6 +25,42 @@ fn ray_bundle() {
     check_engine(!en_ray_compatible(e),"fixed fast profile remains raster");
     engine_profile(e,ENGINE_ADAPTIVE,16667);engine_interacting(e,1);
     check_engine(en_ray_compatible(e),"an adaptive camera drag preserves ray eligibility");
+    let bytes=engine_buffer(4);vk_u32(bytes,0x80ffffff);
+    let map=engine_texture(e,bytes,1,1);engine_buffer_free(bytes,4);
+    let pane=engine_surface(e,0x8acfdc,42,map,75,280);
+    check_engine(engine_set_material(e,node,pane) && en_ray_compatible(e) && en_ray_surfaces(e),
+                 "scalar alpha allows ray tracing");
+    check_engine(engine_set_material(e,node,engine_cutout(e,pane,-1)) && en_ray_compatible(e) &&
+                 engine_flags(e,node,ENGINE_OVERLAY) && !en_ray_compatible(e),"texture alpha allows rays, overlays require raster");
+    check_engine(engine_flags(e,node,0) && engine_set_material(e,node,engine_glass(e,0x8acfdc,1500,100,10)) &&
+                 en_ray_compatible(e) && !en_ray_film_supported(e),"glass allows rays while software stays pinned");
+    // Both tracers consume this same instance record. The raster fallback
+    // keeps its own opacity, and a glass finish must never become a brush.
+    let c=engine_buffer(896);let record=c+768;let n=en_node(e,node);
+    store64(c+424,c+512);store64(c+432,c+704);
+    en_ray_material(e,c,n,record,load64(n+40));
+    check_engine(!vk_get_u32(record+28) && !load64(record+40) &&
+                 render_load_f32(record+36,1000)==100 && render_load_f32(record+48,1000)==20 &&
+                 render_load_f32(record+56,1000)==1500 && render_load_f32(record+60,1000)==10,
+                 "closed glass packs a density, IOR and nominal thickness");
+    let sheet=engine_plane(e,1200,1200,1,1);engine_set_mesh(e,node,sheet);
+    en_ray_material(e,c,n,record,sheet);
+    check_engine(!vk_get_u32(record+48) && render_load_f32(record+60,1000)==10,
+                 "a planar sheet has no solid interior");
+    // This pane has nonzero extent along all three axes. Its angle is
+    // baked into the vertex positions instead of the instance transform.
+    let v=engine_buffer(96);
+    engine_vertex(v,0,-500,-600,-500,707,0,-707,0,0);
+    engine_vertex(v,1,-500,600,-500,707,0,-707,0,1000);
+    engine_vertex(v,2,500,600,500,707,0,-707,1000,1000);
+    let sloped=engine_mesh(e,v,3);engine_buffer_free(v,96);
+    check_engine(sloped && engine_set_mesh(e,node,sloped) && engine_tint(e,node,0x68b4cc),
+                 "place a sloped glass sheet with instance tint");
+    en_ray_material(e,c,n,record,sloped);
+    check_engine(!vk_get_u32(record+48) && (vk_get_u32(record+4)&0xffffff)==0x68b4cc &&
+                 render_load_f32(record+56,1000)==1500 && render_load_f32(record+60,1000)==10,
+                 "a baked rotation and tint preserve the optical slab");
+    engine_buffer_free(c,896);
     engine_close(e);return 1;
 }
 fn ray_frame(e) {
@@ -47,6 +83,125 @@ fn ray_settle(e) {
     check_engine(!engine_stat(e,ENGINE_DISPATCHES) && !engine_stat(e,ENGINE_UPLOAD_BYTES) &&
                  !engine_stat(e,ENGINE_TRIANGLES) && engine_preview_samples(e)==64,"no work after convergence");
     return 1;
+}
+fn ray_pane(e,mesh,material,x,z) {
+    let id=engine_add(e,0,mesh,material);
+    check_engine(id && engine_rotation(e,id,90000,0,0) && engine_position(e,id,x,0,z),"place a single sheet");
+    return id;
+}
+fn ray_colour(p,r,g,b) {
+    return render__abs(load8(p)-r)<=2 && render__abs(load8(p+1)-g)<=2 &&
+           render__abs(load8(p+2)-b)<=2 && load8(p+3)==255;
+}
+// Unlit primary colours isolate linear coverage from stochastic lighting.
+// The centre ray lies on the shared edge of the two triangles per sheet.
+fn ray_alpha() {
+    let e=engine_create(97,65,16,ENGINE_AUTO);check_engine(e,"create blended scene");
+    engine_effects(e,ENGINE_SHADOW|ENGINE_POST,64,1000);engine_sun(e,1,1,1,0,0);
+    engine_camera(e,0,0,5000,0,0,0,2000000,10,20000);engine_background(e,0);
+    let mesh=engine_plane(e,4000,4000,1,1);
+    let red=engine_surface(e,0xff0000,128,0,1000,0);
+    let green=engine_surface(e,0x00ff00,128,0,1000,0);
+    let front=ray_pane(e,mesh,red,0,1000);
+    let back=ray_pane(e,mesh,engine_surface(e,0x0000ff,255,0,1000,0),0,0);
+    let middle=ray_pane(e,mesh,green,0,500);
+    ray_frame(e);
+    // a=128/255. The linear channels are a, (1-a)*a, (1-a)^2 before tone mapping.
+    check_engine(ray_colour(pixel(e,48,32),205,163,163) && engine_stat(e,ENGINE_AS_BUILDS)==2 &&
+                 engine_pick(e,48,32)==front,"depth ordered blend on a mesh shared with an opaque instance");
+    let photo=engine_buffer(97*65*4);
+    check_engine(photo && en_ray_film_supported(e) && engine_expose(e,photo,8,0,0,0) &&
+                 engine_photo_method(e)==ENGINE_PATH_TRACED && h_equal(engine_photo_method_name(e),"Vulkan path tracing") &&
+                 ray_colour(photo+(32*97+48)*4,205,163,163),"Vulkan film blends the same layers");
+    engine_buffer_free(photo,97*65*4);
+    ray_settle(e);
+    engine_position(e,middle,0,0,1500);ray_frame(e);
+    check_engine(ray_colour(pixel(e,48,32),163,205,163) && engine_preview_samples(e)==1 &&
+                 engine_stat(e,ENGINE_AS_BUILDS)==1 && engine_stat(e,ENGINE_TRANSFORMS)==1 &&
+                 engine_stat(e,ENGINE_DISPATCHES)==6 && engine_stat(e,ENGINE_INSTANCE_BYTES)==64 &&
+                 !engine_stat(e,ENGINE_PRESENT_BYTES) && !engine_stat(e,ENGINE_GEOMETRY_BYTES),
+                 "moving one pane reverses layer order without rebuilding the mesh");
+    engine_flags(e,middle,ENGINE_HIDDEN);
+    let bytes=engine_buffer(4);vk_u32(bytes,0x80ffffff);
+    let tex=engine_texture(e,bytes,1,1);vk_u32(bytes,0x00ffffff);
+    let zero=engine_texture(e,bytes,1,1);engine_buffer_free(bytes,4);
+    let tint=engine_surface(e,0xff0000,128,tex,1000,0);
+    engine_set_material(e,front,tint);ray_frame(e);
+    check_engine(ray_colour(pixel(e,48,32),205,0,204),"mode zero ignores the texture alpha");
+    engine_set_material(e,front,engine_cutout(e,tint,-1));ray_frame(e);
+    check_engine(ray_colour(pixel(e,48,32),164,0,222) && !engine_stat(e,ENGINE_AS_BUILDS) &&
+                 engine_stat(e,ENGINE_INSTANCE_BYTES)==64 && !engine_stat(e,ENGINE_TEXTURE_BYTES),
+                 "texture coverage multiplies scalar opacity with one material edit");
+    engine_set_material(e,front,engine_cutout(e,engine_surface(e,0xff0000,255,zero,1000,0),-1));ray_frame(e);
+    check_engine(ray_colour(pixel(e,48,32),0,0,231) && engine_pick(e,48,32)==back,"a zero texel passes through");
+    engine_set_material(e,front,engine_surface(e,0xff0000,0,0,1000,0));ray_frame(e);
+    check_engine(ray_colour(pixel(e,48,32),0,0,231),"a zero-opacity instance passes through");
+    let ramp=engine_buffer(8);vk_u32(ramp,0x00ffffff);vk_u32(ramp+4,0xffffffff);
+    let gradient=engine_texture(e,ramp,2,1);engine_buffer_free(ramp,8);
+    let fade=engine_surface(e,0xff0000,255,gradient,1000,0);
+    engine_set_material(e,front,engine_cutout(e,fade,-1));ray_frame(e);
+    check_engine(ray_colour(pixel(e,25,32),0,0,231) && ray_colour(pixel(e,48,32),205,0,205) &&
+                 ray_colour(pixel(e,71,32),231,0,0),"bilinear alpha spans transparent, half and solid texels");
+    engine_set_material(e,front,engine_cutout(e,fade,128));ray_frame(e);
+    check_engine(ray_colour(pixel(e,43,32),0,0,231) && ray_colour(pixel(e,53,32),231,0,0),
+                 "returning to cutout mode restores binary coverage");
+    engine_set_material(e,front,red);engine_flags(e,back,ENGINE_HIDDEN);ray_frame(e);
+    check_engine(ray_colour(pixel(e,48,32),205,0,0),"blend over the clear colour");
+    engine_flags(e,back,0);engine_flags(e,middle,0);
+    engine_profile(e,ENGINE_ADAPTIVE,1000000);engine_interacting(e,1);
+    engine_timing(e,2000000);engine_timing(e,2000000);engine_timing(e,2000000);
+    check_engine(engine_fit(e,800,450),"fit the moving preview");ray_frame(e);
+    check_engine(engine_stat(e,ENGINE_RAY_WIDTH)<800 && engine_stat(e,ENGINE_RAY_HEIGHT)<450 &&
+                 ray_colour(pixel(e,400,225),163,205,163),"adaptive lighting keeps the full composite");
+    engine_close(e);return 1;
+}
+// Even at the traversal budget, preserve light from a solid receiver.
+// 64 sheets at opacity 1 leave (254/255)^64 of the blue channel.
+fn ray_alpha_stack() {
+    let e=engine_create(17,17,68,ENGINE_AUTO);check_engine(e,"create deep alpha stack");
+    engine_effects(e,ENGINE_SHADOW|ENGINE_POST,64,1000);engine_sun(e,1,1,1,0,0);
+    let mesh=engine_plane(e,4000,4000,1,1);let red=engine_surface(e,0xff0000,1,0,1000,0);
+    let i=0;
+    while i<64 {ray_pane(e,mesh,red,0,1000+i*10);i=i+1;}
+    ray_pane(e,mesh,engine_surface(e,0x0000ff,255,0,1000,0),0,0);
+    ray_frame(e);
+    check_engine(ray_colour(pixel(e,8,8),155,0,223),"faint layers retain the remaining background energy");
+    ray_pane(e,mesh,engine_surface(e,0x00ff00,254,0,1000,0),0,500);ray_frame(e);
+    check_engine(ray_colour(pixel(e,8,8),155,0,223),"the traversal limit skips extra partial layers and finds the solid hit");
+    engine_close(e);return 1;
+}
+// The camera sees the receiver directly. A diagonal sunlight ray to its
+// centre crosses two black sheets, each at half coverage.
+fn ray_alpha_shadows() {
+    let e=engine_create(97,65,8,ENGINE_AUTO);check_engine(e,"create alpha shadows");
+    engine_effects(e,ENGINE_SHADOW|ENGINE_POST,64,1000);
+    engine_camera(e,0,0,5000,0,0,0,2000000,10,20000);
+    engine_sun(e,-1,0,1,0,1000);engine_sun_colour(e,0xffffff);engine_sun_radius(e,0);
+    ray_pane(e,engine_plane(e,4000,4000,1,1),engine_surface(e,0xffffff,255,0,0,0),0,0);
+    let mesh=engine_plane(e,1200,1200,1,1);let pane=engine_surface(e,0,128,0,1000,0);
+    let a=ray_pane(e,mesh,pane,-1000,1000);let b=ray_pane(e,mesh,pane,-1600,1600);
+    ray_frame(e);let two=load8(pixel(e,48,32));
+    engine_flags(e,b,ENGINE_NO_SHADOW);ray_frame(e);let one=load8(pixel(e,48,32));
+    engine_flags(e,a,ENGINE_NO_SHADOW);ray_frame(e);let none=load8(pixel(e,48,32));
+    check_engine(two>125 && two<150 && one>175 && one<190 && none>210 && none<225,
+                 "partial shadows multiply transmission and respect the shadow mask");
+    engine_flags(e,b,0);engine_set_material(e,b,engine_surface(e,0,255,0,1000,0));ray_frame(e);
+    check_engine(!load8(pixel(e,48,32)),"an opaque sheet still blocks sunlight");
+    // A finite shadow ray ends at the lamp between the two sheets.
+    engine_sun(e,-1,0,1,0,0);
+    check_engine(engine_emitter(e,0,-1300,0,1300,0xffffff,5000,0,200),"place a point lamp");
+    ray_frame(e);let lamp=load8(pixel(e,48,32));
+    engine_flags(e,a,0);ray_frame(e);let partial=load8(pixel(e,48,32));
+    check_engine(lamp>180 && partial>120 && partial<lamp-25,"the nearer pane partially shadows the lamp");
+    engine_flags(e,b,ENGINE_NO_SHADOW);ray_frame(e);
+    check_engine(load8(pixel(e,48,32))==partial,"a blocker beyond the lamp has no effect after a partial hit");
+    engine_set_material(e,a,engine_surface(e,0,0,0,1000,0));ray_frame(e);
+    // A visible non-caster still changes nearby filter taps. A hidden
+    // pane has the same camera coverage as a fully transparent one.
+    let transparent=load8(pixel(e,48,32));engine_flags(e,a,ENGINE_HIDDEN);ray_frame(e);
+    check_engine(transparent>partial+25 && transparent==load8(pixel(e,48,32)),
+                 "zero coverage leaves lamp light unchanged");
+    engine_close(e);return 1;
 }
 fn ray_shadows(e) {
     let top=canopy(e);ceiling_light(e);ray_frame(e);
@@ -169,7 +324,15 @@ fn ray_reflections() {
     let photo=engine_buffer(96*64*4);p=photo+(32*96+48)*4;
     check_engine(photo && engine_expose(e,photo,8,0,0,0) && engine_photo_method(e)==ENGINE_PATH_TRACED &&
                  load8(p)<40 && load8(p+2)>180,"the film includes the reflected light source");
-    engine_buffer_free(photo,96*64*4);engine_flags(e,lamp,ENGINE_HIDDEN);ray_frame(e);p=pixel(e,48,32);
+    engine_buffer_free(photo,96*64*4);
+    let pane=ray_pane(e,engine_plane(e,900,900,1,1),engine_surface(e,0xff0000,128,0,1000,0),0,-2700);
+    engine_position(e,pane,0,1350,-2700);ray_frame(e);
+    // The mirror filter also gathers neighbouring rays at the panel edges.
+    p=pixel(e,48,32);
+    check_engine(!engine_visible(e,pane) && load8(p)>185 && load8(p+1)<15 &&
+                 render__abs(load8(p)-load8(p+2))<12,
+                 "a reflected ray blends an offscreen sheet over its emitter");
+    engine_remove(e,pane);engine_flags(e,lamp,ENGINE_HIDDEN);ray_frame(e);p=pixel(e,48,32);
     check_engine(!load8(p) && !load8(p+1) && !load8(p+2),"hiding a source removes its reflection");
     // Let an interactive backing image adapt to the measured scene cost.
     // Explicit offscreen dimensions must never be reduced to force tracing.
@@ -252,5 +415,5 @@ fn ray_device(window) {
     ray_slots(b);engine_close(b);
     ray_frame(a);check_engine(engine_preview_samples(a)==2,"second scene leaves first history intact");
     engine_close(a);check_engine(vk_device==app && vk_device_name(),"restore the caller's Vulkan device");
-    vk_close();return ray_reflections();
+    vk_close();ray_alpha();ray_alpha_stack();ray_alpha_shadows();ray_glass();return ray_reflections();
 }

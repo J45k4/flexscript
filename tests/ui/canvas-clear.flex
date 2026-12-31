@@ -3,9 +3,9 @@ import "../../libs/gui/draw.flex";
 import "../../scripts/lib/json.flex";
 global cc_out=0;global cc_checks=0;
 fn cc_pixels(window,width,height){
-    let pixels=alloc(width*height*4);h_assert(pixels>0,"Cannot allocate clear capture");let p=gui__record(window);let ok=0;
-    if gui__native{ok=gr_read(load64(p+8),pixels,width*4,width*height*4);}else{ok=gui__int("SDL_RenderReadPixels",load64(p+8),0,0x16762004,pixels,width*4,0)==0;}
-    if !ok{if gui__native{h_assert(0,gr_error);}else{gui__sdl_error();h_assert(0,gui_error);}}return pixels;
+    let bytes=width*height*4;let pixels=alloc(bytes);h_assert(pixels>0,"Cannot allocate clear capture");
+    h_assert(!gui_read_pixels(window,pixels,width*4,bytes-1),"short target readback");
+    h_assert(gui_read_pixels(window,pixels,width*4,bytes),gui_error);return pixels;
 }
 fn cc_expect(window,name,width,height,outside,inside,rectangle){
     let pixels=cc_pixels(window,width,height);h_save_bytes(h_cat3(cc_out,name,".rgba"),pixels,width*height*4,420);let y=0;

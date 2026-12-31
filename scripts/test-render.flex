@@ -23,6 +23,7 @@ fn test_engine(compiler,argc,argv) {
     h_ok(build);
     h_ok(h_args("env",lib,compiler,"examples/render/kitchen.flex","-o","build/render/kitchen"));
     h_ok(h_args("env",lib,compiler,"examples/render/materials.flex","-o","build/render/materials"));
+    h_ok(h_args("env",lib,compiler,"examples/render/glass.flex","-o","build/render/glass"));
     if gpu {h_ok(h_args("build/render/materials","build/render/materials.png","build/render/stock.png",0,0,0));}
     if rays {
         h_ok(h_args("env",lib,compiler,"tests/render/ray-kitchen.flex","-o",h_at(scene,0)));

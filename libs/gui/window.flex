@@ -3,7 +3,7 @@ import "platform.flex";
 import "wait.flex";
 import "presentation.flex";
 import "backends/windows/refresh.flex";
-import "../../lib/platform/host.flex";
+import "../../lib/platform/desktop.flex";
 // All GUI operations belong on the main thread. No SDL headers or linker needed.
 // Private record layout and SDL2 ABI are contained in this module.
 global GUI_RESIZABLE=1;
@@ -30,6 +30,8 @@ global GUI_KEY_RIGHT=79;
 global GUI_KEY_UP_ARROW=82;
 global GUI_KEY_DOWN_ARROW=81;
 global gui_error=0;
+global gui__native=0;
+global gui__backend_selected=0;
 global gui__sdl=0;
 global gui__initialized=0;
 global gui__records=0;
@@ -60,16 +62,37 @@ fn gui__sdl_error() {
     let i=0;while i<1023 && load8(text+i) {store8(gui__scratch+64+i,load8(text+i));i=i+1;}
     store8(gui__scratch+64+i,0);gui_error=gui__scratch+64;return 0;
 }
+fn gui_backend_select(name) {
+    if gui__initialized {return gui__fail("Select the GUI backend before initialization");}
+    if !name {return gui__fail("Unknown GUI backend");}
+    let wayland=wl_equal(name,"wayland");
+    if !wayland && !wl_equal(name,"sdl2") {return gui__fail("Unknown GUI backend");}
+    let driver=platform_window_driver(platform_os(),wayland);
+    if !driver {
+        if wayland {return gui__fail("Wayland is unavailable on this platform. Select sdl2 instead.");}
+        return gui__fail("SDL2 is unavailable on this platform");
+    }
+    gui__native=driver==PLATFORM_WINDOW_WAYLAND;gui__backend_selected=1;return 1;
+}
 fn gui_init() {
     if gui__initialized {return 1;}
-    if !platform_windows() && !gui__backend_selected && !gn_configure(){return 0;}
+    let os=platform_os();
+    if !gui__backend_selected {
+        let name=platform_desktop_getenv(os,"FLEX_GUI_BACKEND");
+        if name && load8(name) && !gui_backend_select(name) {return 0;}
+    }
+    let driver=platform_window_driver(os,gui__native);
+    if !driver {return gui__fail("No window backend for this platform");}
     if !gui__records {
         gui__records=gui__zero(alloc(32*704),32*704);
         gui__raw=alloc(64);gui__scratch=alloc(1088);
     }
-    if gui__native{gui__initialized=1;gui_error=0;return 1;}
-    if platform_windows() {
-        if !gui__sdl {gui__sdl=ffi_open("SDL2.dll");}
+    if driver==PLATFORM_WINDOW_WAYLAND {
+        if load64(gui__records) {return gui__fail("No free slot for the Wayland window");}
+        gui__initialized=1;gui_error=0;return 1;
+    }
+    if !gui__sdl {gui__sdl=ffi_open(platform_sdl_loader(os));}
+    if driver==PLATFORM_WINDOW_WIN32 {
         if !gui__sdl {return gui__fail("Place the x64 SDL2.dll runtime beside the executable");}
         // Flexscript owns the PE entry point and does not link SDL2main.
         gui__call("SDL_SetMainReady",0,0,0,0,0,0);
@@ -77,10 +100,7 @@ fn gui_init() {
             let name=gui__call("SDL_getenv","FLEX_GUI_BACKEND",0,0,0,0,0);
             if name && load8(name) && !gui_backend_select(name) {return 0;}
         }
-    }else {
-        if !gui__sdl {gui__sdl=ffi_open("libSDL2-2.0.so.0");}
-        if !gui__sdl {return gui__fail("SDL2 runtime is required (libSDL2-2.0.so.0)");}
-    }
+    }else if !gui__sdl {return gui__fail("SDL2 runtime is required (libSDL2-2.0.so.0)");}
     gui__call("SDL_GetVersion",gui__scratch,0,0,0,0,0);
     if load8(gui__scratch)!=2 || load8(gui__scratch+1)<26 {return gui__fail("SDL2 2.26 or newer is required");}
     if gui__int("SDL_InitSubSystem",32,0,0,0,0,0)<0 {return gui__sdl_error();}
@@ -130,7 +150,7 @@ fn gui__create(title,width,height,flags,gl) {
     let dispatch=load64(p+656);let shader_scratch=load64(p+672);
     gui__zero(p,704);store64(p+656,dispatch);store64(p+672,shader_scratch);store64(p,native);store64(p+48,generation);
     store64(p+32,gui__call("SDL_GetWindowID",native,0,0,0,0,0));store64(p+648,gl);
-    if platform_windows() && !gw_attach(p) {
+    if platform_window_driver(platform_os(),0)==PLATFORM_WINDOW_WIN32 && !gw_attach(p) {
         gui__call("SDL_DestroyWindow",native,0,0,0,0,0);store64(p,0);
         return gui__fail("Cannot initialize Windows window events");
     }
@@ -138,6 +158,29 @@ fn gui__create(title,width,height,flags,gl) {
     gui__dimensions(p);gui_error=0;return gui__handle(p);
 }
 fn gui_open(title,width,height,flags) {return gui__create(title,width,height,flags,0);}
+// A canvas may own a GL context even on a non-GL window. Detach it
+// through its owner so the next draw will rebind the right context.
+fn gui__release_canvas_gl() {
+    if gui__native {return gn_release_current();}
+    if gui__initialized && gui__call("SDL_GL_GetCurrentContext",0,0,0,0,0,0) {
+        if gui__int("SDL_GL_MakeCurrent",0,0,0,0,0,0)<0 {return gui__sdl_error();}
+        gui__gl_current=0;
+    }
+    return 1;
+}
+// Canvas draws and external device probes can switch contexts on this thread.
+// Invalidate the cached current window before handing control to them.
+fn gui_gl_release_current() {
+    if !gui__gl_current {return gui__release_canvas_gl();}
+    let p=gui__record(gui__gl_current);if !p {return 0;}
+    if load64(p+648)==2 {
+        let st=load64(p);
+        if ffi_call_i32(load64(st+48),load64(st+16),0,0,0,0,0)!=1 {
+            return gui__fail("Headless EGL release failed");
+        }
+    }else if gui__int("SDL_GL_MakeCurrent",0,0,0,0,0,0)<0 {return gui__sdl_error();}
+    gui__gl_current=0;return 1;
+}
 // EGL may return the same display for every surfaceless context. Repeated
 // eglInitialize calls do not give each caller a separate display lifetime.
 fn gui__egl_release_display(egl_lib,dpy,closing) {
@@ -175,6 +218,7 @@ fn gui_close(window) {
     if gui__ime_window==window{gui_text_focus(window,0);gui__ime_clear();gui__ime_window=0;}
     if load64(p+648)==2 {return gui__egl_close(p,window);}
     if gui__native{return gn_close(p);}
+    if load64(p+8) && gui__gl_current && !gui_gl_release_current() {return 0;}
     gd_release(p);
     if gui__relative==window {gui__int("SDL_SetRelativeMouseMode",0,0,0,0,0,0);gui__relative=0;}
     if load64(p+16) {gui__call("SDL_DestroyTexture",load64(p+16),0,0,0,0,0);}

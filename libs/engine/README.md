@@ -112,6 +112,7 @@ proxies. Images may be up to 8,192 pixels on either axis,
 | --- | --- |
 | Linux desktop | Vulkan ray queries when eligible. Raster fallback uses configured RDNA4, OpenGL 4.5 or a software canvas |
 | Linux headless | Vulkan ray queries when eligible. Raster fallback uses configured RDNA4, surfaceless EGL OpenGL 4.5 or CPU RGBA |
+| Windows x64 | Vulkan ray queries when eligible. Raster fallback uses SDL with OpenGL 4.5 through WGL or a software canvas. Offscreen CPU RGBA also works without SDL |
 | Browser | WebGPU compute rays when eligible, WebGPU raster, WebGL 2, then Wasm rasterization and Canvas 2D |
 | Wasm without a presenter | Software RGBA in linear memory |
 
@@ -124,7 +125,7 @@ or buffers are unavailable. `engine_recover(e)` retries native selection
 and reuploads from the retained CPU assets. The browser presenter offers
 `await host.restore()`. Both preserve node IDs and local poses.
 
-To opt into the [RDNA4 preview](../render/raster/README.md), set
+On Linux, to opt into the [RDNA4 preview](../render/raster/README.md), set
 `FLEXSCRIPT_RDNA_KERNELS` to a trusted directory of matching gfx1201
 kernels, or use `engine_open_with_kernels(title,w,h,capacity,backend,dir)`.
 The preview accepts a perspective view, bounded triangle counts and a
@@ -270,8 +271,10 @@ within the declared bound and use the same vertex layout.
 
 ### Interactive ray tracing
 
-On Linux x86-64, `ENGINE_AUTO` looks for a discrete GPU first and then an
-integrated GPU. It needs a Vulkan 1.2 loader and driver with buffer device
+On Linux x86-64 and [Windows x64](../../docs/windows.md#vulkan-ray-tracing),
+`ENGINE_AUTO` looks for a discrete GPU first and then an integrated GPU.
+The loader is `libvulkan.so.1` on Linux and `vulkan-1.dll` on Windows.
+It needs a Vulkan 1.2 driver with buffer device
 addresses, KHR acceleration structures, ray queries, deferred host operations,
 synchronization2 and push descriptors. The SDK ships the compute programs.
 No separate kernel directory, shader compiler or HSA installation is required
@@ -289,10 +292,11 @@ fails. The adapter needs a secure context with WebGPU enabled. Both
 offline viewers embed the shader.
 
 Use a perspective camera, an active mesh, `ENGINE_SHADOW` and `ENGINE_POST`.
-The default adaptive profile and `ENGINE_FULL` allow ray tracing. The fixed
-`ENGINE_BALANCED` and `ENGINE_FAST` profiles, blended transparency or glass,
-selection outlines, technical overlays and orthographic views use raster
-passes. Alpha cutouts and thin, backlit fabric work on both tracers.
+The default adaptive profile and `ENGINE_FULL` allow ray tracing. Both
+tracers support [refractive glass](#refractive-glass), [alpha blending](#alpha-blending),
+cutouts and thin, backlit fabric. The fixed `ENGINE_BALANCED` and
+`ENGINE_FAST` profiles, selection outlines, technical overlays and
+orthographic views use raster passes.
 Explicitly requesting `ENGINE_WEBGPU` pins the WebGPU rasterizer.
 
 Both tracers use the same path depth in motion and at rest. Each path
@@ -679,7 +683,7 @@ maps share one UV set. A snapshot does not replay a rig or animation.
 | `engine_pbr(e,rgb,metal,roughness,coat,emission,texture)` | Metalness, perceptual roughness and clearcoat from 0 to 1,000. Emission up to 16,000. Texture zero for a solid colour |
 | `engine_brush(e,material,stretch)` | Anisotropic GGX for brushed metal. Stretch highlights along U with 1 to 1,000, along V with −1 to −1,000, or reset with 0 |
 | `engine_translucency(e,material,amount)` | Thin diffuse sheets. Amount 0–1,000 mixes in light from the back of a leaf or fabric. Use a non-emissive material without glass |
-| `engine_glass(e,rgb,ior,roughness,thickness)` | Tinted dielectric. IOR in thousandths, e.g. 1,520 for crown glass. Thickness in mm |
+| `engine_glass(e,rgb,ior,roughness,thickness)` | [Refractive glass](#refractive-glass). IOR 1,000–3,000 in thousandths, roughness 0–1,000, optical thickness 1–65,535 mm |
 | `engine_surface(e,rgb,opacity,texture,emission,gloss)` | Opacity 0 to 255. Gloss equals 1,000 minus roughness |
 | `engine_texture(e,rgba,w,h)` | Top-down RGBA8, up to 4,096 per side. Native `engine_decode_texture(e,data,bytes)` accepts encoded image data |
 | `engine_maps(e,material,normal,orm)` | Tangent-space +Y normal and linear red occlusion, green roughness, blue metalness multipliers |
@@ -690,15 +694,97 @@ Variants return new or interned material IDs. Assign them with
 `engine_set_material(e,id,material)`. Use `engine_tint(e,id,rgb)` for a
 per-instance base colour override or −1 to clear it. Instances with
 different scalar properties can share one draw if the mesh, texture
-bindings and pass agree. Transparent objects retain stable back-to-front
-order by centre depth. Intersecting transparent geometry can still need
-separate meshes.
+bindings and pass agree.
+
+### Alpha blending
+
+Use `engine_surface` for constant opacity. To vary coverage across a
+texture, pass straight RGBA pixels and enable its alpha channel with
+`engine_cutout(e,material,-1)`. The engine multiplies the sampled alpha
+by the material opacity. The default mode 0 ignores texture alpha.
+A positive cutoff on a material with opacity 255 gives a binary mask.
+
+```flex
+let pane=engine_surface(e,0x8acfdc,42,0,75,280);
+let decal=engine_cutout(e,engine_surface(e,0xffffff,192,texture,0,180),-1);
+```
+
+In Vulkan and WebGPU previews and photos, camera and reflected rays
+composite surfaces front to back in linear light. Each surface counts
+once per crossing, so a closed box has both an entry and an exit layer.
+Use a single sheet for one pane. Passing through a layer preserves the
+bounce budget. A zero-alpha texel passes the ray through unchanged.
+Sun and lamp shadows transmit the uncovered fraction at each crossing.
+Two half-opaque sheets pass a quarter of the direct light. Set
+`ENGINE_NO_SHADOW` to exclude a pane from shadow rays.
+
+Each straight ray handles up to 64 partially covered surfaces, then
+resolves any remaining light against the nearest solid hit or background.
+During movement the renderer keeps coverage at display resolution and
+shares filtered lighting between pixels with matching layers. It skips
+camera reprojection for mixed pixels and refines them at rest.
+Raster passes sort transparent objects by centre depth, back to front.
+Intersecting transparent geometry can still need separate meshes there.
+
+### Refractive glass
+
+Give an ordinary retained mesh a glass material. With `ENGINE_AUTO`,
+Vulkan on Linux and Windows x64 and WebGPU in the browser use the same
+optics for interactive rays and path-traced photos. Rebuild an existing
+application with the updated SDK to use them.
+
+```flex
+let glass=engine_glass(e,0x8acfdc,1520,50,10);
+let lens=engine_add(e,0,engine_sphere(e,300,64),glass);
+```
+
+The index here is 1.52. At each interface Snell's law gives the new
+direction and the Fresnel equations split the light between reflection
+and transmission. Above the critical angle all light reflects internally.
+Roughness zero gives a polished surface. Increasing it softens reflections
+and blurs the view through the glass. Use index 1,000 for a colour filter
+in air with no bend or reflection.
+
+The RGB colour describes transmission through 100 mm in display space.
+The tracer converts it to linear light and applies Beer–Lambert absorption.
+Doubling the path squares the linear transmission in each channel. White
+glass has no absorption. The last argument calibrates the path in mm.
+
+* **Flat sheet.** A single plane models both faces of a parallel pane.
+  At normal incidence the path is the declared thickness. At an angle the
+  ray travels farther and exits parallel to its original direction, shifted
+  sideways. Both faces and repeated internal reflections contribute.
+* **Closed solid.** Use outward-facing triangles. The path follows the
+  actual entry and exit points. A straight crossing of the shortest local
+  bounding-box dimension corresponds to the declared thickness, even on a
+  scaled instance. For a sphere, use its diameter in mm to match its physical
+  size. Shorter chords near its rim absorb less.
+
+The tracer tracks four nested solids. Each bounce can cross up to 64
+glass or alpha layers, including internal reflections. Separate panes
+can have different colours and indices. Sun, point and area lights cast
+coloured shadows through the layers. Direct shadow rays follow a straight
+segment, so they do not focus light into caustics. Set `ENGINE_NO_SHADOW`
+on a node to exclude it from shadow rays.
+
+Try the [glass study](../../examples/render/glass.flex). The second
+filename requests a refined preview alongside the automatic photo. The
+program prints the method used for each. On devices without a compatible
+tracer, raster glass has the [screen-space limits](#lighting-and-photography)
+described below.
+
+```sh
+FLEXSCRIPT_LIB="$PWD/libs" flexscript examples/render/glass.flex -o build/glass
+build/glass glass.png preview.png
+```
+
+### Surface maps
 
 The GL and WebGPU raster paths generate mip chains for surface maps once at
 upload. LOD uses gradients from before the UV wrap, and averaged normal
 length increases roughness on distant detail. The memory estimate includes
 the whole chain. Texture transfer counters count the original pixels.
-WebGPU rays sample the original surface maps bilinearly and use the
+Vulkan and WebGPU rays sample the original surface maps bilinearly and use the
 prefiltered environment atlas. Each map upload includes its two dimensions.
 Software samples colour bilinearly. At full quality it builds smaller
 levels on first use for distant opaque colour textures and selects a level
@@ -852,7 +938,7 @@ On native Linux, `ENGINE_AUTO` chooses between these methods for a still.
 | `ENGINE_AUTO` (0) for `engine_photo` or `engine_expose` | Choose the best compatible renderer and its recommended count |
 | One sample | Submit one interactive frame, which can be ray traced |
 | 2–7 samples | Fast sampled rasterization |
-| 8–256 samples and a compatible perspective scene | Try Vulkan ray queries first, then the HSA gfx1201 tracer. Both trace up to three bounces below 32 samples and five thereafter |
+| 8–256 samples and a compatible native perspective scene | Try Vulkan ray queries first, then the HSA gfx1201 tracer on Linux. Both trace up to three bounces below 32 samples and five thereafter |
 | No compatible tracer, unsupported scene, insufficient working memory or recoverable device failure | Rasterize the full exposure on the best supporting preview device |
 
 Both tracers require `ENGINE_SHADOW` and `ENGINE_POST`. They use original
@@ -863,11 +949,10 @@ active meshes so offscreen geometry can cast shadows, reflect and return
 light. Their sampling and reconstruction differ, so their images can
 differ even with the same sample count.
 
-Blended materials and refractive glass use the HSA tracer when available.
-For direct light through glass it approximates one tinted pane
-per instance, including reflection losses at both interfaces. Camera
-and bounce rays refract at the surfaces. This approximation does not
-focus transmitted sunlight into caustics. Selection and technical
+Vulkan uses the same [glass model](#refractive-glass) as the preview.
+The Linux HSA tracer refracts camera and bounce rays at the surfaces
+and approximates direct light through glass with one tinted pane per
+instance, including reflection losses at both interfaces. Selection and technical
 overlays and orthographic cameras use rasterization. The HSA path also
 requires meshes with at most 65,535 triangles and coordinates in its
 supported range. Explicit GL and software requests stay on those
@@ -908,7 +993,7 @@ specific count use 2–256. On WebGPU, eligible stills of 8–31 samples use
 three bounces and 32–256 use five. The compute tracer uses the same
 perspective, lighting and material requirements as the WebGPU preview,
 independently of the interactive quality profile. A moving shutter,
-glass, alpha blending, technical overlays and selection use rasterization.
+technical overlays and selection use rasterization.
 
 The WebGPU film borrows compatible immutable meshes, maps and mesh BVHs
 from the preview. It builds its own full-detail instance tree. It stores
@@ -1046,16 +1131,19 @@ From a checkout or unpacked library bundle, run the CPU suite or enable EGL and 
 Wasm tests. The optional Chromium test exercises both graphics APIs using
 SwiftShader, compares presented frames and checks the offline controls.
 On a ray-query GPU add `--rays` for preview and photo tests, including
-reprojection, occlusion, incremental updates, resource recovery, cancellation
-and tile seams. This also runs the [Sunroom benchmark](../../tests/render/ray-kitchen.flex).
+reprojection, occlusion, blended layers, [glass optics](../../tests/render/glass.flex),
+coloured shadows, incremental updates, resource recovery, cancellation
+and tile seams. This also runs the
+[Sunroom benchmark](../../tests/render/ray-kitchen.flex).
 It discards eight warm-up moves and reports the median and 95th percentile
 of 61 timed camera moves, then checks the 64-sample image, idle redraw
-and a single lemon edit. Add `--window` to include presentation. On an HSA
-gfx1201 device, add `--film` to exercise glass and its coloured shadows.
+and a single lemon edit. Add `--window` to include presentation. Use
+`--film` alone to exercise automatic native photography, which can use
+Linux HSA on gfx1201 when Vulkan ray queries are unavailable.
 
 After `--web`, pass `--rays` to the Chromium harness to test the actual
 embedded WGSL module. The orrery module supplies a small test scene for
-shadow, reflection, refit, cancellation and tile checks. The kitchen
+shadow, alpha blending, glass, reflection, refit, cancellation and tile checks. The kitchen
 module measures 61 warmed camera moves per profile, including WebGPU
 completion, and compares the last moving frame and the first stopped
 frame with a settled view at the same pose. It optionally takes a

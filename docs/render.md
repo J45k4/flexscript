@@ -58,8 +58,17 @@ the SDK studio reflections automatically. Use `engine_sun`, `engine_emitter`,
 
 Use `engine_render(e)` to draw the current view. With `ENGINE_AUTO`,
 compatible GPUs trace shadows, reflections and indirect light during
-camera motion. Linux uses Vulkan ray queries. In browsers, WebGPU compute
-shaders traverse acceleration trees built by Flexscript in Wasm.
+camera motion. Linux x86-64 and [Windows x64](windows.md#vulkan-ray-tracing)
+use Vulkan ray queries. In browsers, WebGPU compute shaders traverse
+acceleration trees built by Flexscript in Wasm.
+Both paths support [refractive glass](../libs/engine/README.md#refractive-glass)
+and [alpha blending](../libs/engine/README.md#alpha-blending) in previews
+and photos. Use `engine_glass(e,0x8acfdc,1520,50,10)` for a 10 mm tinted
+pane with index 1.52. The engine handles reflection, refraction, absorption
+and coloured shadows across layers. See the [glass study](../examples/render/glass.flex)
+for curved lenses. For straight-through opacity, use `engine_surface` and
+`engine_cutout(e,material,-1)` to multiply it by texture alpha.
+
 The renderer keeps the same bounce limit and lighting during movement.
 Use `engine_interacting(e,1)` while dragging and clear it on release.
 Adaptive ray previews can sample lighting on a smaller grid while keeping
@@ -362,10 +371,14 @@ embedded sources, run `FLEXSCRIPT=/path/to/flexscript python3 scripts/gen-render
 The suite also compiles and compares the embedded gfx1201 film kernels
 without opening a GPU. Refresh them with
 `FLEXSCRIPT=/path/to/flexscript python3 scripts/gen-engine-film.py`.
-Use `--film` to test native automatic path tracing including glass on a
-compatible Radeon. Add `--rays` for Vulkan hardware ray queries, both
-preview and film, and a 1080p Sunroom camera benchmark. Add `--window`
-to include presentation. The default CPU suite checks the embedded SPIR-V
+Use `--film` to test automatic native photography. It tries Vulkan
+first and can use HSA on a compatible Linux Radeon. Add `--rays` to
+require Vulkan previews and photos, including glass refraction, internal
+reflections, coloured shadows and a 1080p Sunroom camera benchmark. Add `--window`
+to include presentation and verify that offscreen scene pixels reach a
+separate GUI canvas in either window creation order. On Windows, run
+the [PowerShell tests](windows.md#tests)
+with `-Rays` to require Vulkan. The default CPU suite checks the embedded SPIR-V
 bundle and the source checksum. With glslangValidator and spirv-val
 installed, run `python3 scripts/gen-engine-rays.py --check` to compare a
 fresh compilation, or omit `--check` to regenerate the bundle.

@@ -1,12 +1,8 @@
 import "window.flex";
 // Desktop core profile or OpenGL ES. Request the version the renderer needs.
 fn gui__gl_try_open(title,width,height,flags,major,minor,es,samples) {
-    // WGL can unbind the previous context even when a version probe fails.
-    // Force the next dispatch to rebind the owning window on that path too.
-    if gui__gl_current && platform_windows() {
-        if gui__int("SDL_GL_MakeCurrent",0,0,0,0,0,0)<0 {return gui__sdl_error();}
-        gui__gl_current=0;
-    }
+    // A version probe can unbind the previous context even when it fails.
+    if !gui_gl_release_current() {return 0;}
     gui__call("SDL_GL_ResetAttributes",0,0,0,0,0,0);
     let profile=1;if es {profile=4;}
     if gui__int("SDL_GL_SetAttribute",17,major,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",18,minor,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",21,profile,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",5,1,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",6,24,0,0,0,0)<0 || gui__int("SDL_GL_SetAttribute",7,8,0,0,0,0)<0 {return gui__sdl_error();}
@@ -24,6 +20,7 @@ fn gui_gl_open_msaa(title,width,height,flags,major,minor,es,samples) {
     if major<1 || major>9 || minor<0 || minor>9 {return gui__fail("Invalid OpenGL version");}
     if samples<0 || samples>16 {return gui__fail("Invalid MSAA sample count");}
     if !gui_init() {return 0;}
+    if gui__native {return gui__fail("The native canvas backend does not expose SDL GL contexts");}
     let window=gui__gl_try_open(title,width,height,flags,major,minor,es,samples);
     if !window && samples>1 {
         gui_error=0;
@@ -50,18 +47,22 @@ fn gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,ctx,st,msg) {
 fn gui_gl_open_headless(width,height,major,minor) {
     if width<1 || height<1 || width>16384 || height>16384 {return gui__fail("Invalid headless dimensions");}
     if major<1 || major>9 || minor<0 || minor>9 {return gui__fail("Invalid OpenGL version");}
-    // On Windows let SDL own the hidden HWND, device context and WGL context.
+    let os=platform_os();let driver=platform_gl_driver(os,1);
+    // Let SDL own the hidden HWND, device context and WGL context.
     // The regular SDL record then handles current-context changes and cleanup.
-    if platform_windows() {return gui_gl_open("Flexscript offscreen",width,height,GUI_HIDDEN,major,minor,0);}
+    if driver==PLATFORM_GL_WGL {return gui_gl_open("Flexscript offscreen",width,height,GUI_HIDDEN,major,minor,0);}
+    if driver!=PLATFORM_GL_EGL {return gui__fail("Headless OpenGL is unavailable on this platform");}
     if !gui__records {
         gui__records=gui__zero(alloc(32*704),32*704);
         gui__raw=alloc(64);gui__scratch=alloc(1088);
     }
-    let i=0;while i<32 && load64(gui__records+i*704) {i=i+1;}
-    if i==32 {return gui__fail("GUI window limit (32) reached");}
-    let egl_lib=ffi_open("libEGL.so.1");
+    // The single-window Wayland adapter uses slot zero. It can be selected
+    // after an offscreen engine has opened, so allocate from the other end.
+    let i=31;while i>=0 && load64(gui__records+i*704) {i=i-1;}
+    if i<0 || (!i && gui__native) {return gui__fail("GUI window limit reached");}
+    let egl_lib=ffi_open(platform_egl_loader(os));
     if !egl_lib {return gui__fail("EGL runtime is required (libEGL.so.1)");}
-    let gl_lib=ffi_open("libGL.so.1");
+    let gl_lib=ffi_open(platform_gl_loader(os));
     if !gl_lib {ffi_close(egl_lib);return gui__fail("OpenGL runtime is required (libGL.so.1)");}
     let fn_plat=ffi_symbol(egl_lib,"eglGetPlatformDisplay");
     let fn_dpy=ffi_symbol(egl_lib,"eglGetDisplay");
@@ -118,7 +119,7 @@ fn gui_gl_open_headless(width,height,major,minor) {
     if !ctx {
         return gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,0,0,"Cannot create headless OpenGL context");
     }
-    if ffi_call_i32(fn_mc,dpy,surf,surf,ctx,0,0)!=1 {
+    if !gui__release_canvas_gl() || ffi_call_i32(fn_mc,dpy,surf,surf,ctx,0,0)!=1 {
         return gui__egl_fail_cleanup(egl_lib,gl_lib,dpy,surf,ctx,0,"Cannot make headless EGL context current");
     }
     let st=gui__zero(alloc(64),64);
@@ -137,26 +138,15 @@ fn gui_gl_current(window) {
     let p=gui__record(window);if !p {return 0;}
     if !load64(p+24) {return gui__fail("Window has no OpenGL context");}
     if load64(p+648)==2 {
+        if !gui__release_canvas_gl() {return 0;}
         let st=load64(p);
         if ffi_call_i32(load64(st+48),load64(st+16),load64(st+24),load64(st+24),load64(st+32),0,0)!=1 {
             return gui__fail("Headless EGL makeCurrent failed");
         }
         gui__gl_current=window;return 1;
     }
+    if gui__gl_current && gui__gl_current!=window && !gui_gl_release_current() {return 0;}
     if gui__int("SDL_GL_MakeCurrent",load64(p),load64(p+24),0,0,0,0)<0 {return gui__sdl_error();}gui__gl_current=window;return 1;
-}
-// External device discovery can temporarily bind its own context on this
-// thread. Detach first so SDL and the driver agree on the next makeCurrent.
-fn gui_gl_release_current() {
-    if !gui__gl_current {return 1;}
-    let p=gui__record(gui__gl_current);if !p {return 0;}
-    if load64(p+648)==2 {
-        let st=load64(p);
-        if ffi_call_i32(load64(st+48),load64(st+16),0,0,0,0,0)!=1 {
-            return gui__fail("Headless EGL release failed");
-        }
-    }else if gui__int("SDL_GL_MakeCurrent",0,0,0,0,0,0)<0 {return gui__sdl_error();}
-    gui__gl_current=0;return 1;
 }
 fn gui_gl_proc(window,name) {
     if !name {return gui__fail("OpenGL symbol name is null");}if !gui_gl_current(window) {return 0;}

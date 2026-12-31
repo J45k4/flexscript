@@ -130,8 +130,9 @@ jobs:
       - &arm
         name: Install ARM64 tools
         run: bash .github/install-deps.sh qemu-user clang lld
-      - name: Check native PIE layouts, stack guards and the checked runtime
+      - name: Check native target profiles, PIE layouts, stack guards and the checked runtime
         run: |
+          build/tools/test-platforms build/stage2 --report build/platform-tests.json
           build/tools/test-native-elf build/stage2 --report build/native-elf-tests.json
           build/tools/test-native-guard build/stage2 --report build/native-guard-tests.json
           build/tools/test-native-safety build/stage2 --report build/native-safety-tests.json
@@ -372,7 +373,8 @@ jobs:
           build/tools/test-cdp-http --compiler build/stage2
           build/tools/test-libraries build/stage2 --report build/library-tests.json
           build/stage2 scripts/test-render.flex -o build/test-render
-          LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1 build/test-render --compiler build/stage2 --engine-gl --web
+          LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1 xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24 -nolisten tcp' \
+            build/test-render --compiler build/stage2 --engine-gl --window --web
           build/tools/build-monolith --compiler build/stage2
           build/test-monolith-integration build/stage2
           build/test-monolith-integration build/stage2 --source

@@ -4,9 +4,11 @@ On **Windows x64**, [build the native compiler](docs/windows.md) and run
 `./build/flexscript.exe examples/hello.flex -o hello.exe` in PowerShell.
 Windows is the default target there. On Linux, select
 `--target windows-x86_64` to produce the same console executable.
-Windows builds support [graphics](docs/windows.md#graphics),
+Windows builds support [Vulkan ray tracing](docs/windows.md#vulkan-ray-tracing),
 [networking](docs/windows.md#networking) and [threads](docs/windows.md#threads).
 Run `.\scripts\install-windows-graphics.ps1` for the SDL window and font DLLs.
+See [compiler targets and desktop platforms](docs/platforms.md) for the
+host, output format, calling convention and renderer choices.
 
 Use [project commands](docs/projects.md) to build native and WebAssembly
 targets, compile GPU kernels and run tests from a `flexscript.json` file.

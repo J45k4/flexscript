@@ -35,7 +35,8 @@ cp -aL platform/wasm/. "$stage/"
 FLEXSCRIPT_LIB="$stage/libs" flexscript --target wasm32 /path/to/app.flex -o app.wasm
 ```
 
-These modules disable native Wayland callbacks and select CPU geometry.
+These modules omit native Wayland callbacks and the Win32 event pump
+and select CPU geometry.
 A graphics host using `ffi_words_call` must handle the thunk through the
 `ffi_call` import and read the function plus twelve argument words from
 the descriptor. The normal native callback restrictions still apply.

@@ -1,6 +1,8 @@
-// Linux x86-64 Vulkan 1.2 adapter, with hardware ray queries via KHR extensions.
-// Structures use the official 64-bit ABI; no C shim or CUDA toolkit is needed.
+// Vulkan 1.2 compute and ray queries on Linux and Windows x64. Vulkan's
+// fixed-width fields and handles have the same layout on both platforms.
+// The compiler's FFI supplies the host calling convention.
 import "ffi.flex";
+import "platform/desktop.flex";
 global vk_library=0;
 global vk_instance=0;
 global vk_physical=0;
@@ -53,7 +55,10 @@ fn vk_u32(p,v) {let i=0;while i<4 {store8(p+i,v>>(i*8));i=i+1;}return 0;}
 fn vk_get_u32(p) {return load8(p)|(load8(p+1)<<8)|(load8(p+2)<<16)|(load8(p+3)<<24);}
 fn vk_struct(size,kind) {let p=vk_mem(size);vk_u32(p,kind);return p;}
 fn vk_symbol(name) {
-    if !vk_library {vk_library=ffi_open("libvulkan.so.1");}
+    if !vk_library {
+        let loader=platform_vulkan_loader(platform_os());
+        if loader {vk_library=ffi_open(loader);}
+    }
     if !vk_library {vk_status=-10001;vk_error="Vulkan loader unavailable";return 0;}
     let p=ffi_symbol(vk_library,name);if p {return p;}
     let get=ffi_symbol(vk_library,"vkGetDeviceProcAddr");
@@ -265,7 +270,10 @@ fn vk_instance_identity(pointer,acceleration) {
 // and a storage buffer at binding 1. Shader entry point is main.
 // Record: pipeline, pipeline layout, descriptor layout, shader module.
 fn vk_ray_pipeline(spirv,bytes) {return vk_ray_program(spirv,bytes,1);}
-fn vk_ray_program(spirv,bytes,n) {
+fn vk_ray_program(spirv,bytes,n) {return vk_ray_specialize(spirv,bytes,n,-1,0);}
+// Optionally specialize a single 32-bit shader constant at pipeline
+// creation. A negative ID leaves all shader defaults in place.
+fn vk_ray_specialize(spirv,bytes,n,id,constant) {
     if n<1 || n>4 || bytes<20 || bytes%4 || vk_get_u32(spirv)!=0x07230203 {vk_status=-10007;vk_error="Invalid ray program";return 0;}
     let value=vk_mem(8);let bindings=vk_mem(24*(n+1));let i=0;
     while i<=n {
@@ -279,6 +287,12 @@ fn vk_ray_program(spirv,bytes,n) {
     let shader=vk_struct(40,16);store64(shader+24,bytes);store64(shader+32,spirv);
     if vk_call("vkCreateShaderModule",vk_device,shader,0,value,0,0) {return 0;}let sm=vk_keep(4,load64(value));
     let info=vk_struct(96,29);vk_u32(info+24,18);vk_u32(info+44,32);store64(info+48,sm);store64(info+56,"main");store64(info+72,pl);vk_u32(info+88,-1);
+    if id>=0 {
+        let spec=vk_mem(56);let entry=spec+32;let data=spec+48;
+        vk_u32(entry,id);vk_u32(entry+4,0);store64(entry+8,4);vk_u32(data,constant);
+        vk_u32(spec,1);store64(spec+8,entry);store64(spec+16,4);store64(spec+24,data);
+        store64(info+64,spec);
+    }
     if vk_call("vkCreateComputePipelines",vk_device,0,1,info,0,value) {return 0;}let pipeline=vk_keep(5,load64(value));
     let record=vk_mem(40);store64(record+32,n);store64(record,pipeline);store64(record+8,pl);store64(record+16,ds);store64(record+24,sm);return record;
 }

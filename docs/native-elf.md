@@ -38,8 +38,9 @@ load segment. Numeric immediates remain part of the instruction stream.
 Flexscript permits writing to string literals. Each site keeps its own
 writable bytes unless the program explicitly selects shared literals.
 
-The [image builder](../compiler/backends/native-image.flex) collects data
-and references independently of instruction emission. The final pass
+The [shared image builder](../compiler/backends/native-image.flex) collects
+data and references independently of instruction emission. The
+[ELF writer](../compiler/backends/elf-x86_64.flex) requests the final pass that
 patches each four-byte RIP-relative displacement from the end of its
 operand. This also applies to globals, literal pointers, guard references
 and indirect calls. No loader writes to the code pages are needed.

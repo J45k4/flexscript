@@ -11,13 +11,10 @@ fn native_link_record(index,first,last) {
 fn native_link_live(index) {return load64(native_link_records+index*24+16);}
 fn native_link() {
     if native_keep_unused || vm_mode || baremetal_target || frontend_language {return 0;}
-    let main=find(functions,function_count,"main",4);let queue=alloc(function_count*8);
+    let queue=alloc(function_count*8);
     if queue<0 {fail("cannot allocate native reachability queue");}
-    store64(queue,main);store64(native_link_records+main*24+16,1);let read=0;let used=1;
-    if win_target {
-        let init=win_argv_index();store64(queue+8,init);
-        store64(native_link_records+init*24+16,1);used=2;
-    }
+    let used=program_roots(queue);let read=0;let root=0;
+    while root<used {store64(native_link_records+load64(queue+root*8)*24+16,1);root=root+1;}
     while read<used {
         let record=native_link_records+load64(queue+read*8)*24;
         let i=load64(record);let end=load64(record+8);

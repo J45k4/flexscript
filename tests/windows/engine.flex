@@ -1,5 +1,16 @@
 import "engine";
 
+fn check_capture(e,path) {
+    h_assert(engine_capture(e,path),"PNG capture");
+    let data=h_read(path);let size=h_file_size;
+    let ctx=image_context_scalar();let image=image_decode(ctx,data,size);
+    let bytes=engine_width(e)*engine_height(e)*4;
+    h_assert(image && image_width(image)==engine_width(e) && image_height(image)==engine_height(e) &&
+             bytes_common_prefix(image_pixels(image),engine_rgba(e),bytes)==bytes,
+             "saved PNG matches the rendered frame");
+    image_free(image);image_context_free(ctx);return 1;
+}
+
 fn main(argc,argv) {
     let e=engine_create(96,80,4,ENGINE_AUTO);
     h_assert(e && (engine_backend(e)==ENGINE_GL || engine_backend(e)==ENGINE_SOFTWARE),"Windows AUTO device");
@@ -17,7 +28,7 @@ fn main(argc,argv) {
     while i<argc {
         let arg=load64(argv+i*8);
         if h_equal(arg,"--gl") {h_assert(engine_backend(e)==ENGINE_GL,"OpenGL 4.5 required");}
-        else {h_assert(engine_capture(e,arg),"PNG capture");}
+        else {check_capture(e,arg);}
         i=i+1;
     }
     h_assert(engine_load_model(e,0,"tests\\assets\\fixtures\\concave.obj") && engine_count(e)==4,"Windows OBJ sidecar");

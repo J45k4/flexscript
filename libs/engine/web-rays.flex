@@ -10,7 +10,7 @@ import "web-tree.flex";
 // 152 allocation size, 160 temporary BLAS and size, 176 tree, prior tree,
 // 192 boxes, partition pointers, 208 object table and prior tree bytes,
 // 224 stamps, map sizes, 240 object epoch, refit count.
-// 272..1215 see ray-common.flex. 1216 tile origin, extent and crop (u32),
+// 272..1215 see ray-common.flex, 568 blended scene. 1216 tile origin, extent and crop (u32),
 // 1248 scratch object, 2048 tree scratch, 3328 film state and layout.
 fn en_web_op(c,binding,offset,src,bytes) {
     let count=load64(c+8);let p=load64(c)+count*32;
@@ -28,11 +28,11 @@ fn en_web_alloc(e,film) {
     // At most two object updates and two tree nodes per slot, plus
     // mesh/texture uploads and two acceleration buffers.
     let ops=4*slots+meshes+2*textures+2;
-    let bytes=5120+ops*32+meshes*32+textures*16+slots*(128+56+16+128+40);
+    let bytes=5120+ops*32+meshes*en_ray_mesh_bytes+textures*16+slots*(128+56+16+128+40);
     let c=en_alloc(bytes);if !c {return 0;}
     store64(c+152,bytes);store64(c+112,film);store64(c+272,film);
     let p=c+5120;store64(c,p);p=p+ops*32;
-    store64(c+424,p);p=p+meshes*32;store64(c+464,meshes-1);
+    store64(c+424,p);p=p+meshes*en_ray_mesh_bytes;store64(c+464,meshes-1);
     store64(c+432,p);p=p+textures*8;store64(c+472,load64(e+128));
     store64(c+232,p);p=p+textures*8;
     store64(c+176,p);p=p+slots*64;store64(c+184,p);p=p+slots*64;
@@ -93,10 +93,11 @@ fn en_web_assets(e,c,limit) {
 fn en_web_objects(e,c) {
     if !load64(e+152) && load64(c+504) {return 1;}
     let root=load64(e+64);let n=load64(root+16);let count=0;let faces=0;
-    let epoch=load64(c+240)+1;let moved=0;let rebuild=0;let v=c+1248;
+    let epoch=load64(c+240)+1;let moved=0;let rebuild=0;let blend=0;let v=c+1248;
     while n {
         if load64(n+320) && load64(n+40) {
             let id=load64(n);let slot=id&65535;let mesh=load64(n+40);
+            if !blend && en_alpha(en_mat(e,load64(n+48))) {blend=1;}
             let visible=engine_visible(e,id);
             if load64(c+112) {visible=1;}else if visible {mesh=load64(n+328);}
             let mask=2+visible+4*((load64(n+56)&ENGINE_NO_SHADOW)==0);
@@ -140,7 +141,7 @@ fn en_web_objects(e,c) {
         en_tree_top(e,c,count,rebuild);
         if rebuild {store64(c+248,0);}else {store64(c+248,load64(c+248)+1);}
     }
-    store64(c+240,epoch);store64(c+536,count);store64(c+544,faces);return 1;
+    store64(c+568,blend);store64(c+240,epoch);store64(c+536,count);store64(c+544,faces);return 1;
 }
 fn en_web_scene_bytes(c) {
     let bytes=load64(c+32)+load64(c+40)+544;

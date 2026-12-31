@@ -97,7 +97,7 @@ fn frontend_source_accept(blob,size) {
     store64(modules+8,text);store64(modules+16,size-64);store64(modules+48,0);
     frontend_language=0;function_count=0;global_count=0;call_count=0;output_size=0;
     vm_mode=frontend_source_vm || arm64_target || wasm_target || ptx_target || sass_target || hip_target || esp32_target || rv_target;
-    if native_pipeline_ir && !vm_mode && !baremetal_target {
+    if program_source_ir() {
         native_ir_prepare();output=alloc(output_limit);if output<0 {fail("cannot allocate generated native IR");}
     }
     initialize_output();compile_modules();return 0;

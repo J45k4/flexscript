@@ -1,6 +1,7 @@
 // The HSA path is optional. Only probe a kernel bundle explicitly supplied
 // by the host. Never search the current working directory for device code.
 import "../render/rdna.flex";
+import "../../lib/platform/desktop.flex";
 import "software.flex";
 
 global en_hsa_users=0;
@@ -9,6 +10,7 @@ global en_hsa_owned=0;
 // A preview and several cancellable stills can share the same HSA
 // runtime. Leave a runtime opened by the application in its ownership.
 fn en_hsa_acquire() {
+    if !platform_hsa(platform_os()) {return 0;}
     let fresh=!hsa_is_open;
     if !hsa_open() {return 0;}
     if fresh {en_hsa_owned=1;}

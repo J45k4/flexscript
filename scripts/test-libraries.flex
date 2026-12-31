@@ -62,7 +62,13 @@ fn suite(compiler) {
         "let p=engine_group(e,0);let id=engine_add(e,0,engine_box(e,900,900,100),engine_material(e,0xcca455));",
         "let ok=id && engine_fps_attach(engine_fps_create(e),p,1650) && engine_position(e,p,0,-1650,3500) && engine_render(e) && engine_pick(e,32,24)==id && engine_focus_at(e,32,24)==3450;engine_close(e);return !ok;}"));
     tl_compile(sdk,source,t_binary,0);
+    // Cross-compile with only the installed libraries and target runtime.
+    h_ok(h_args(sdk,"--target","windows-x86_64",h_join(share,"tests/windows/rays.flex"),"-o",t_binary));
+    let pe=h_read(t_binary);
+    t_assert(h_file_size>=64 && load8(pe)==77 && load8(pe+1)==90,"installed Windows engine target");
     t_assert(h_exists(h_join(share,"platform/wasm/libs/engine.flex")) &&
+             h_exists(h_join(share,"platform/wasm/libs/gui/backends/windows/refresh.flex")) &&
+             h_exists(h_join(share,"lib/platform/desktop.flex")) && h_exists(h_join(share,"tests/render/desktop.flex")) &&
              h_exists(h_join(share,"libs/engine/fps.flex")) && h_exists(h_join(share,"libs/engine/web-fps.js")) &&
              h_exists(h_join(share,"tests/render/fps.flex")) &&
              h_exists(h_join(share,"libs/engine/film-compiled.flex")) && h_exists(h_join(share,"libs/engine/occlusion.flex")) &&
@@ -70,6 +76,7 @@ fn suite(compiler) {
              h_exists(h_join(share,"libs/engine/rays.flex")) && h_exists(h_join(share,"libs/engine/ray-film.flex")) &&
              h_exists(h_join(share,"scripts/gen-engine-rays.py")) && h_exists(h_join(share,"scripts/gen-engine-film.py")) &&
              h_exists(h_join(share,"tests/render/rays.flex")) && h_exists(h_join(share,"tests/render/ray-kitchen.flex")) &&
+             h_exists(h_join(share,"tests/render/glass.flex")) && h_exists(h_join(share,"examples/render/glass.flex")) &&
              h_exists(h_join(share,"libs/engine/ray-scene.flex")) && h_exists(h_join(share,"lib/vulkan.flex")) &&
              h_exists(h_join(share,"libs/engine/web.js")) && h_exists(h_join(share,"libs/engine/webgl.js")) &&
              h_exists(h_join(share,"libs/engine/passes.js")) &&

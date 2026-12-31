@@ -392,7 +392,7 @@ fn no_emit(start, end, arity) {
                     if kind == 127 || kind == 129 { native_reg_spill(1); }
                     lowering_native(kind);
                     if kind == 127 || kind == 129 { native_reg_spill(0); }
-                } else { ni_call(load64(f), load64(f + 8), count); }
+                } else { x64_call(load64(f), load64(f + 8), count); }
                 no_acc_reg(0);
             }
         } else if op == 17 {

@@ -16,7 +16,7 @@ fn gr_gl(g,index,a,b,c,d,e,f){return ffi_call(load64(g+512+index*8),a,b,c,d,e,f)
 fn gr_words(g,index,count){return ffi_words_call(load64(g+56),load64(g+512+index*8),g+320,count);}
 fn gr_arg(g,index,value){store64(g+320+index*8,value);return 0;}
 fn gr_functions(g){
-    let names="glCreateShader;glShaderSource;glCompileShader;glGetShaderiv;glGetShaderInfoLog;glDeleteShader;glCreateProgram;glAttachShader;glLinkProgram;glGetProgramiv;glGetProgramInfoLog;glDeleteProgram;glUseProgram;glGetUniformLocation;glUniform2i;glUniform1i;glGenVertexArrays;glBindVertexArray;glDeleteVertexArrays;glGenBuffers;glBindBuffer;glBufferData;glDeleteBuffers;glEnableVertexAttribArray;glVertexAttribIPointer;glGenTextures;glBindTexture;glTexParameteri;glTexImage2D;glTexSubImage2D;glDeleteTextures;glActiveTexture;glGenFramebuffers;glBindFramebuffer;glFramebufferTexture2D;glCheckFramebufferStatus;glDeleteFramebuffers;glViewport;glEnable;glDisable;glScissor;glBlendFuncSeparate;glDrawArrays;glClearBufferfv;glPixelStorei;glReadPixels;glGetString;glGetIntegerv;glGetError;";
+    let names="glCreateShader;glShaderSource;glCompileShader;glGetShaderiv;glGetShaderInfoLog;glDeleteShader;glCreateProgram;glAttachShader;glLinkProgram;glGetProgramiv;glGetProgramInfoLog;glDeleteProgram;glUseProgram;glGetUniformLocation;glUniform2i;glUniform1i;glGenVertexArrays;glBindVertexArray;glDeleteVertexArrays;glGenBuffers;glBindBuffer;glBufferData;glDeleteBuffers;glEnableVertexAttribArray;glVertexAttribIPointer;glGenTextures;glBindTexture;glTexParameteri;glTexImage2D;glTexSubImage2D;glDeleteTextures;glActiveTexture;glGenFramebuffers;glBindFramebuffer;glFramebufferTexture2D;glCheckFramebufferStatus;glDeleteFramebuffers;glViewport;glEnable;glDisable;glScissor;glBlendFuncSeparate;glDrawArrays;glClearBufferfv;glPixelStorei;glReadPixels;glGetString;glGetIntegerv;glGetError;glDrawBuffer;glReadBuffer;";
     let at=0;let index=0;while load8(names+at){let n=0;while load8(names+at)!=59{store8(g+1024+n,load8(names+at));n=n+1;at=at+1;}store8(g+1024+n,0);at=at+1;let p=gr_proc(g,g+1024);if !p{return gr_fail("Required OpenGL 3.3 entry point is unavailable");}store64(g+512+index*8,p);index=index+1;}return 1;
 }
 fn gr_shader(g,type,source){
@@ -37,10 +37,27 @@ fn gr_flush(g){
 fn gr_size(g,width,height){
     if width<=0 || height<=0{width=load64(g+144);height=load64(g+152);}if width==load64(g+112) && height==load64(g+120){return 1;}gr_flush(g);store64(g+112,width);store64(g+120,height);return 1;
 }
+// A hidden EGL pbuffer is single buffered. After changing surfaces or
+// restoring a context, GL can select BACK for drawing and FRONT for reads.
+// Keep both operations on the same buffer of the default framebuffer.
+fn gr_surface_buffers(g){
+    let buffer=0x0405;if load64(g+304){buffer=0x0404;}
+    gr_gl(g,49,buffer,0,0,0,0,0);gr_gl(g,50,buffer,0,0,0,0,0);return 1;
+}
+fn gr_release_current(g){
+    if gr_egli(g,"eglMakeCurrent",load64(g+16),0,0,0,0,0)!=1{return gr_fail("Cannot release Wayland EGL context");}
+    return 1;
+}
+fn gr_make_current(g){
+    let surface=load64(g+24);
+    if gr_egli(g,"eglMakeCurrent",load64(g+16),surface,surface,load64(g+32),0,0)!=1{return gr_fail("Cannot restore Wayland EGL context");}
+    if !load64(g+104){gr_surface_buffers(g);}
+    return 1;
+}
 fn gr_target(g,texture){
     if texture && load64(texture+56)!=g{return gr_fail("Texture belongs to another renderer");}let fbo=0;let width=load64(g+128);let height=load64(g+136);
     if texture{fbo=load64(texture+40);if !fbo{return gr_fail("Texture is not a render target");}width=load64(texture+8);height=load64(texture+16);}
-    gr_flush(g);store64(g+104,texture);store64(g+144,width);store64(g+152,height);gr_gl(g,33,0x8d40,fbo,0,0,0,0);gr_gl(g,37,0,0,width,height,0,0);if load64(g+424){gr_gl(g,39,0x0c11,0,0,0,0,0);}store64(g+424,0);if !texture{let client=load64(g+72);width=load64(client+72);height=load64(client+80);}return gr_size(g,width,height);
+    gr_flush(g);store64(g+104,texture);store64(g+144,width);store64(g+152,height);gr_gl(g,33,0x8d40,fbo,0,0,0,0);gr_gl(g,37,0,0,width,height,0,0);if load64(g+424){gr_gl(g,39,0x0c11,0,0,0,0,0);}store64(g+424,0);if !texture{gr_surface_buffers(g);let client=load64(g+72);width=load64(client+72);height=load64(client+80);}return gr_size(g,width,height);
 }
 fn gr_clip(g,x,y,width,height){
     let pw=load64(g+144);let ph=load64(g+152);let vw=load64(g+112);let vh=load64(g+120);

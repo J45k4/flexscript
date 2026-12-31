@@ -1,4 +1,4 @@
-// Native Linux source pipeline: resolved/optimized word IR -> standalone ELF.
+// Native source pipeline: resolved/optimized word IR -> x86-64 program.
 // Opcode 28 is an internal static-address literal (length:offset). It is never
 // serialized as portable FIR or executed by the VM.
 import "native-literals.flex";
@@ -36,12 +36,9 @@ fn ni_arity(op,arg) {
     if arg==3 || arg==4 || arg==8 {return 2;}return 7;
 }
 fn ni_reachable() {
-    let main=find(functions,function_count,"main",4);let queue=alloc(function_count*8);if queue<0 {fail("cannot allocate native IR call graph");}
-    let used=1;let read=0;store64(queue,main);store64(ni_live+main*8,1);
-    if win_target {
-        let init=win_argv_index();store64(queue+8,init);
-        store64(ni_live+init*8,1);used=2;
-    }
+    let queue=alloc(function_count*8);if queue<0 {fail("cannot allocate native IR call graph");}
+    let used=program_roots(queue);let read=0;let root=0;
+    while root<used {store64(ni_live+load64(queue+root*8)*8,1);root=root+1;}
     if native_keep_unused {let i=0;while i<function_count {store64(ni_live+i*8,1);i=i+1;}return 0;}
     while read<used {
         let index=load64(queue+read*8);read=read+1;let pc=load64(ni_entries+index*8);let end=ni_size;
@@ -75,20 +72,9 @@ fn ni_acc_dead(pc,end) {
     let rounds=0;while pc<end && load64(ni_code+pc)==10 && rounds<64 {pc=load64(ni_code+pc+8);rounds=rounds+1;}
     if pc>=end {return 0;}let op=load64(ni_code+pc);return op==1 || op==3 || op==5 || op==28 || op==29;
 }
-fn ni_call(name,n,arity) {
-    // Native lowering reuses the call table allocated by main.
-    if call_count>=source_call_capacity {fail("too many native IR calls");}
-    native_temp_epoch=native_temp_epoch+1;native_reg_spill(1);emit(232);let c=calls+call_count*32;call_count=call_count+1;
-    store64(c,name);store64(c+8,n);store64(c+16,output_size);store64(c+24,arity);emit32(0);
-    if arity {native_stack_drop(arity*8);}native_reg_spill(0);return 0;
-}
 fn ni_builtin(kind) {
     if kind<=6 {return native_builtin(kind);}
-    if win_target {return win_foreign_call(kind);}
-    let name="ffi_open";let count=1;
-    if kind==8 {name="ffi_symbol";count=2;}else if kind==9 {name="ffi_call";count=7;}
-    else if kind==10 {name="ffi_call_i32";count=7;}else if kind==11 {name="ffi_call_u32";count=7;}
-    return ni_call(name,length(name),count);
+    return x64_foreign_call(kind);
 }
 fn ni_literal(arg) {
     return ni_literal_reference(arg);
@@ -104,24 +90,17 @@ fn ni_emit(start,end,arity) {
         else if op==28 {ni_literal(arg);ni_acc_begin=at;}
         else if op==29 {let target=functions+arg*32;native_callback_address(load64(target),load64(target+8));ni_acc_begin=at;}
         else if op==3 || op==4 {native_local(arg,op==4);if op==4 && native_spill_slots<=arg {native_spill_slots=arg+1;}ni_acc_begin=at;}
-        else if op==5 || op==6 {emit(72);if op==5 {emit(139);}else {emit(137);}emit(5);nx_ref(ni_data+arg-16);ni_acc_begin=at;}
+        else if op==5 || op==6 {x64_global(ni_data+arg-16,op==6);ni_acc_begin=at;}
         else if op==2 {
             let r=ni_stack+ni_depth*32;store64(r,output_size);store64(r+8,ni_acc_begin);store64(r+16,native_temp_epoch);store64(r+24,ni_block);ni_depth=ni_depth+1;
             if load8(ni_binary_push+pc/16) {native_expression_push();}else {push_value();}
         }else if op==7 {
             ni_depth=ni_depth-1;let r=ni_stack+ni_depth*32;let pushed=load64(r);let begin=load64(r+8);let same=load64(r+24)==ni_block;
-            if !same || (!native_binary_literal(arg,begin,pushed) && !native_binary_index(arg,pushed) && !native_binary_local(arg,pushed)) {
-                if same && load64(r+16)==native_temp_epoch {store8(output+pushed,73);store8(output+pushed+1,137);store8(output+pushed+2,195);native_binary_cached=1;native_temp_epoch=native_temp_epoch+1;}
-                binary(arg);
-            }ni_acc_begin=begin;
+            x64_binary(arg,begin,pushed,same,load64(r+16));ni_acc_begin=begin;
         }else if op==8 {
             native_spill_mask=ir_live_after(pc);
             let f=functions+arg*32;let count=load64(f+24);ni_depth=ni_depth-count;let kind=lowering_lookup(load64(f),load64(f+8),0);
-            if kind {
-                if kind==127 || kind==129 {native_temp_epoch=native_temp_epoch+1;native_reg_spill(1);}
-                if kind==122 && native_address_site>=0 {output_size=output_size-1;native_address_load(3);}else {lowering_native(kind);}
-                if kind==127 || kind==129 {native_reg_spill(0);}
-            }else {ni_call(load64(f),load64(f+8),count);}ni_acc_begin=at;
+            if kind {x64_lower(kind);}else {x64_call(load64(f),load64(f+8),count);}ni_acc_begin=at;
         }else if op==17 {native_spill_mask=ir_live_after(pc);ni_depth=ni_depth-ni_arity(op,arg);ni_builtin(arg);ni_acc_begin=at;}
         else if op==9 {epilogue();ni_acc_begin=output_size;}
         else if op>=10 && op<=12 {

@@ -7,15 +7,16 @@ import "film.flex";
 import "rays-compiled.flex";
 
 // Ray context (2048 bytes). Offsets 0 and 136 save device and caller state.
-// 272 separate full-resolution film, 280 film resolve, 296 scene scope,
+// 272 separate full-resolution film, 280 film resolve, 288 opaque preview command, 296 scene scope,
 // 336 frame scope, 376 GL presenter,
 // 384 scene, histories, readback and instance buffers, 416 TLAS plan,
 // 424 mesh slots, texture slots, 440 update and draw commands, 456 submit,
 // 464 mesh and texture counts, 480 frame width/height, 496 raster bytes,
 // 504 image and lighting revisions, sequence, 528 instance stamps,
-// 536 active count, triangle count, 552 begin and barrier info,
+// 536 active count, triangle count, 552 begin and barrier info, 568 blended scene,
 // 576 upload scope, 640 previous camera, 704 frame header,
-// 1216 instance staging, 1344 cached uniform block, 1856 compute programs.
+// 1216 instance staging, 1344 cached uniform block, 1856 compute programs,
+// 1904 opaque preview programs sharing the same filters and resolve.
 // Scene buffer: header (512 B), one 64-byte material record per node,
 // packed mesh vertices, then tightly packed RGBA maps prefixed by W and H.
 // All shader offsets are words relative to the end of the header.
@@ -37,6 +38,13 @@ fn en_ray_programs(c) {
             let pipeline=vk_ray_program(p,bytes,3);
             if !pipeline {en_release(raw,en_ray_raw_bytes);return 0;}
             store64(c+1856+(i-first)*8,pipeline);
+            if !first {
+                if i==0 || i==4 {
+                    pipeline=vk_ray_specialize(p,bytes,3,0,0);
+                    if !pipeline {en_release(raw,en_ray_raw_bytes);return 0;}
+                }
+                store64(c+1904+i*8,pipeline);
+            }
         }
         p=p+bytes;i=i+1;
     }
@@ -46,7 +54,7 @@ fn en_ray_programs(c) {
 // another BLAS without uploading vertices. Ignore unreferenced assets.
 fn en_ray_inventory(e,c) {
     store64(c+464,load64(e+112));store64(c+472,load64(e+128));
-    store64(c+424,vk_mem((load64(c+464)+1)*32));store64(c+432,vk_mem((load64(c+472)+1)*8));
+    store64(c+424,vk_mem((load64(c+464)+1)*en_ray_mesh_bytes));store64(c+432,vk_mem((load64(c+472)+1)*8));
     return 512+en_ray_index(e,c,(load64(e)+1)*64);
 }
 // Do not shade from a host-visible mapping. On a discrete GPU a small
@@ -124,11 +132,11 @@ fn en_ray_scene(e,c) {
     if !en_ray_upload(e,c,buf) || !en_ray_geometry(e,c,buf) {return 0;}
     vk_mark(c+336);return 1;
 }
-fn en_ray_record(c,w,h,count) {
+fn en_ray_record(c,w,h,count,programs) {
     let cmd=vk_record(0);if !cmd {return 0;}
     let top=load64(load64(c+416)+40);let i=0;
     while i<count {
-        if vk_ray_record(cmd,load64(c+1856+i*8),top,c+384,(w+7)/8,(h+7)/8,1) {return 0;}
+        if vk_ray_record(cmd,load64(programs+i*8),top,c+384,(w+7)/8,(h+7)/8,1) {return 0;}
         i=i+1;
     }
     if vk_call("vkEndCommandBuffer",cmd,0,0,0,0,0) {return 0;}
@@ -144,10 +152,13 @@ fn en_ray_frame(c,w,h) {
     let work=vk_buffer(n*stride,0x20,0);if !work {return 0;}
     let image=vk_buffer_prefer(n*4,0x20,1,8);if !image {return 0;}
     store64(c+392,work);store64(c+400,image);
-    let cmd=en_ray_record(c,w,h,passes);if !cmd {return 0;}
+    let cmd=en_ray_record(c,w,h,passes,c+1856);if !cmd {return 0;}
     if load64(c+272) {
-        let last=en_ray_record(c,w,h,en_ray_film_passes);if !last {return 0;}
+        let last=en_ray_record(c,w,h,en_ray_film_passes,c+1856);if !last {return 0;}
         store64(c+280,last);
+    }else {
+        let opaque=en_ray_record(c,w,h,passes,c+1904);if !opaque {return 0;}
+        store64(c+288,opaque);
     }
     store64(c+448,cmd);store64(c+456,vk_struct(88,4));
     store64(c+480,w);store64(c+488,h);store64(c+504,0);store64(c+520,0);
@@ -175,7 +186,7 @@ fn en_ray_instances(e,c) {
     if !load64(e+152) && load64(c+504) {return 1;}
     let root=load64(e+64);let n=load64(root+16);let count=0;let triangles=0;
     let buf=load64(c+384);let inst=load64(load64(c+408)+16);
-    let v=c+1216;let dirty=0;
+    let v=c+1216;let dirty=0;let blend=0;
     while n {
         if load64(n+320) && load64(n+40) {
             let id=load64(n);let slot=id&65535;
@@ -183,12 +194,15 @@ fn en_ray_instances(e,c) {
             if load64(c+272) {visible=1;}else if visible {mesh=load64(n+328);}
             let mask=2+visible+4*((load64(n+56)&ENGINE_NO_SHADOW)==0);
             let stamp=load64(c+528)+count*160;
+            if !blend && en_alpha(en_mat(e,load64(n+48))) {blend=1;}
             let revision=load64(n+232);
             if load64(stamp)!=id || load64(stamp+8)!=revision || load64(stamp+16)!=mesh ||
                load64(stamp+24)!=mask || id==load64(engine_packet(e)+240) {
                 en_instance(e,n,v);
                 let m=en_mat(e,load64(n+48));let flags=1;
-                if load64(m+80)>0 {flags=flags|8;}
+                // Force non-opaque candidates per instance, so an alpha
+                // material can share a mesh with an opaque one.
+                if load64(m+80) || load64(m+8)<255 {flags=flags|8;}
                 vk_u32(v+48,slot|(mask<<24));vk_u32(v+52,flags<<24);
                 store64(v+56,load64(en_ray_mesh(c,mesh)+24));
                 if !en_equal(stamp+32,v,64) {
@@ -213,5 +227,5 @@ fn en_ray_instances(e,c) {
     }
     if !count {return 0;}
     if dirty || count!=load64(c+536) {en_inc(e,ENGINE_AS_BUILDS,1);}
-    store64(c+536,count);store64(c+544,triangles);return 1;
+    store64(c+568,blend);store64(c+536,count);store64(c+544,triangles);return 1;
 }

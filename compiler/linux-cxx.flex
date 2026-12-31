@@ -2,8 +2,6 @@
 // cpu-cxx's restricted kernel ABI and its pure-function checks separate.
 // Clang chooses the inlining boundary, including for recursive functions.
 // Store observable words directly so floating-point tags never escape.
-// 1 = Linux x86-64, 2 = macOS via the Darwin adapter.
-global host_cxx_target=0;
 fn lc_function_name(f) {
     // Identifiers in Flexscript source cannot contain line breaks.
     p_text("// ");let i=0;
@@ -72,14 +70,14 @@ fn lc_finish() {
     i=0;while i<function_count {if load64(ni_live+i*8) {cc_function(i);}i=i+1;}
     let main=find(functions,function_count,"main",4);
     p_text("int main(int argc,char **argv){");
-    if host_cxx_target==1 {p_text("_mm_setcsr(0x1f80);");}
+    if program_os==PLATFORM_LINUX {p_text("_mm_setcsr(0x1f80);");}
     p_text("return (int)flex_fn");p_num(main);p_text("(");
     if load64(functions+main*32+24) {p_text("argc,(U)argv");}
     p_text(");}\n");return 0;
 }
 
 fn lc_builtins() {
-    if host_cxx_target==1 {
+    if program_os==PLATFORM_LINUX {
         p_text("#ifndef __linux__\n");
         p_text("#error linux-cxx requires Linux\n");
         p_text("#endif\n");
@@ -90,7 +88,7 @@ fn lc_builtins() {
     p_text("#include <dlfcn.h>\n");
     p_text("using U = uint64_t;\n");
     p_text("\n");
-    if host_cxx_target==2 {p_text("#include \"platform/macos/runtime.hpp\"\n");}
+    if program_os==PLATFORM_MACOS {p_text("#include \"platform/macos/runtime.hpp\"\n");}
     else {lc_linux_abi();}
     p_text("static inline U fs_i32(U f,U a,U b,U c,U d,U e,U g){\n");
     p_text("  return U(int64_t(int32_t(fs_call(f,a,b,c,d,e,g))));\n");
