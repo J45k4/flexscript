@@ -16,6 +16,10 @@ Halli ja Tutka. Molemmissa kaksintaistelijat aloittavat laatikoiden takana.
 Jos käytät Windows-pakettia, pura ZIP-tiedosto samaan kansioon ja käynnistä
 **laituri09.exe**. Pidä SDL2.dll ja SDL2_ttf.dll pelin vieressä.
 
+Linux-paketin ohjelma on `laituri09-linux-x86_64`. Macilla valitse
+`laituri09-macos-aarch64` (Apple Silicon) tai `laituri09-macos-x86_64`
+(Intel). Asenna ensin [tarvittavat kirjastot](#build-from-source).
+
 ## Yksinpeli
 
 Valitse päävalikosta pelimuoto, vaikeustaso ja ase. Aloita painamalla
@@ -165,15 +169,22 @@ build/laituri09
 
 For macOS, generate C++17 with the Linux or Windows compiler. Copy the
 generated file and `platform/macos/runtime.hpp` to the Mac, keeping their
-relative paths. Use Apple Clang and Homebrew from the project root.
-The macOS build uses the software renderer.
+relative paths. Build with Apple Clang from the project root. The macOS
+build uses the software renderer and system fonts.
+
+To run the game, copy `SDL2.framework` and `SDL2_ttf.framework` from the
+[SDL2](https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.dmg)
+and [SDL2_ttf](https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.24.0/SDL2_ttf-2.24.0.dmg)
+disk images into a `Frameworks` directory beside the executable
+(`build/Frameworks` for the commands below). The loader also checks
+`/Library/Frameworks` and the default Homebrew library directories.
 
 ```sh
 # On Linux (use build/flexscript.exe on Windows)
 build/stage2 --target macos-cxx examples/quay/main.flex -o build/quay.cpp
 # On macOS
-brew install sdl2 sdl2_ttf fontconfig freetype
-clang++ -std=c++17 -iquote . -O2 -fno-fast-math -ffp-contract=off build/quay.cpp -o build/laituri09
+clang++ -std=c++17 -iquote . -O2 -fno-fast-math -ffp-contract=off \
+  -Wl,-rpath,@executable_path/Frameworks build/quay.cpp -o build/laituri09
 build/laituri09
 ```
 

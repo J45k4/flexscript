@@ -158,32 +158,45 @@ jobs:
   macos:
     name: macOS C++17 game, software renderer and TCP
     needs: bootstrap
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
       - *checkout
       - *download
       - name: Extract the generated sources
         run: tar -xf "$RUNNER_TEMP/toolchain.tar" build/macos
-      - name: Install SDL and font libraries
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install sdl2 sdl2_ttf fontconfig freetype
-      - name: Build and test the macOS example and loopback peers
-        env:
-          SDL_VIDEODRIVER: dummy
-          SDL_AUDIODRIVER: dummy
+      - name: Run the gameplay and TCP tests
         run: |
           for name in match versus navigation bots fields network quay; do
-            clang++ -std=c++17 -iquote . -O1 -fno-fast-math -ffp-contract=off \
+            clang++ -std=c++17 -iquote . -Wl,-rpath,@executable_path/Frameworks -O1 -fno-fast-math -ffp-contract=off \
               "build/macos/$name.cpp" -o "build/macos/$name"
           done
           for name in match versus navigation bots fields; do
             "build/macos/$name"
           done
           pwsh -File scripts/test-quay-network.ps1 -Program build/macos/network
+      - name: Load the official SDL frameworks and render a frame
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: |
+          mkdir -p build/macos/Frameworks
+          install_framework() {
+            local project=$1 name=$2 version=$3 digest=$4
+            local image="$RUNNER_TEMP/$name.dmg" volume="$RUNNER_TEMP/$name"
+            curl --fail --location --retry 3 --silent --show-error \
+              "https://github.com/libsdl-org/$project/releases/download/release-$version/$name-$version.dmg" -o "$image"
+            echo "$digest  $image" | shasum -a 256 -c -
+            hdiutil attach -readonly -nobrowse -mountpoint "$volume" "$image"
+            ditto "$volume/$name.framework" "build/macos/Frameworks/$name.framework"
+            hdiutil detach "$volume"
+          }
+          install_framework SDL SDL2 2.32.10 4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f
+          install_framework SDL_ttf SDL2_ttf 2.24.0 677404e23a1a5f6efcbe64697471c5161283e4af5a6403dcb92235d7d83805cd
           build/macos/quay --capture build/macos/frame.png
-          test -s build/macos/frame.png
+          file build/macos/frame.png | grep 'PNG image data, 1280 x 720'
+          build/macos/quay --menu --capture build/macos/frame.png
+          file build/macos/frame.png | grep 'PNG image data, 1280 x 720'
 
   proofs:
     name: Flexscript proof engines

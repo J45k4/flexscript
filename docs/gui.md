@@ -354,6 +354,10 @@ font file path or a family name. GDI resolves installed families. Generic
 `sans-serif`, `serif` and `monospace` select Segoe UI, Times New Roman and
 Consolas respectively. Glyph fallback tries Segoe UI Symbol, Segoe UI Emoji
 and Microsoft YaHei. Coverage depends on the installed fonts.
+The experimental [macOS target](linux-cxx.md#generating-a-macos-application)
+accepts absolute font paths or maps generic families to Helvetica, Times
+and Menlo. It also checks the supplemental fonts for Impact. See the
+[SDL framework setup](../examples/quay/README.md#build-from-source).
 Linux uses Fontconfig for family names. The experimental
 `FLEX_GUI_BACKEND=wayland` path uses direct FreeType/HarfBuzz and EGL/OpenGL;
 its remaining restrictions are recorded in [migration progress](sdl-migration-progress.md).

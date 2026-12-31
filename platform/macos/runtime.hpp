@@ -9,6 +9,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,9 +84,10 @@ static int open_flags(int f) {
         (f & 2048 ? O_NONBLOCK : 0) | (f & 0x10000 ? O_DIRECTORY : 0) |
         (f & 0x20000 ? O_NOFOLLOW : 0) | (f & 0x80000 ? O_CLOEXEC : 0);
 }
-static U metadata(U nr,U file,U out) {
+static U metadata(U nr,U file,U out,int dir=AT_FDCWD,int flags=0) {
     struct stat s;
-    int rc = nr==5 ? fstat(file,&s) : nr==6 ? lstat((const char*)file,&s) : stat((const char*)file,&s);
+    int rc = nr==5 ? fstat(file,&s) :
+        fstatat(dir,(const char*)file,&s,nr==6 ? AT_SYMLINK_NOFOLLOW : flags);
     if (rc) return result(rc);
     U data[18] = {};
     data[0]=s.st_dev; data[1]=s.st_ino; data[2]=s.st_nlink;
@@ -263,9 +265,17 @@ static inline U fs_syscall(U nr,U a,U b,U c,U d,U e,U f) {
     case 160:
         if (a==4) return result(setrlimit(RLIMIT_CORE,(rlimit*)b));
         return -38;
+    case 186: {
+        uint64_t id;
+        int rc=pthread_threadid_np(nullptr,&id);
+        return rc ? -linux_error(rc) : id;
+    }
     case 228:
         if (a>1) return -22;
         return result(clock_gettime(a ? CLOCK_MONOTONIC : CLOCK_REALTIME,(timespec*)b));
+    case 262: // newfstatat, including the no-follow check before atomic saves
+        if (d&~U(0x100)) return -22;
+        return metadata(nr,b,c,int(a)==-100 ? AT_FDCWD : int(a),d ? AT_SYMLINK_NOFOLLOW : 0);
     case 318: arc4random_buf((void*)a,b); return b;
     default: return network(nr,a,b,c,d,e,f);
     }
@@ -275,13 +285,21 @@ static inline U fs_open(U name) {
     const char *lib=(const char*)name;
     if (!strcmp(lib,"libc.so.6") || !strcmp(lib,"libm.so.6"))
         return U(dlopen("/usr/lib/libSystem.B.dylib",RTLD_NOW));
-    if (!strcmp(lib,"libSDL2-2.0.so.0")) lib="libSDL2.dylib";
-    else if (!strcmp(lib,"libSDL2_ttf-2.0.so.0")) lib="libSDL2_ttf.dylib";
+    const char *framework=nullptr;
+    if (!strcmp(lib,"libSDL2-2.0.so.0")) { framework="SDL2"; lib="libSDL2.dylib"; }
+    else if (!strcmp(lib,"libSDL2_ttf-2.0.so.0")) { framework="SDL2_ttf"; lib="libSDL2_ttf.dylib"; }
     else if (!strcmp(lib,"libfontconfig.so.1")) lib="libfontconfig.1.dylib";
     else if (!strcmp(lib,"libfreetype.so.6")) lib="libfreetype.6.dylib";
     else if (!strcmp(lib,"libharfbuzz.so.0")) lib="libharfbuzz.0.dylib";
     else return U(dlopen(lib,RTLD_NOW));
     char path[128];
+    if (framework) {
+        const char *roots[]={"@executable_path/Frameworks","/Library/Frameworks"};
+        for (auto root : roots) {
+            snprintf(path,sizeof path,"%s/%s.framework/%s",root,framework,framework);
+            if (auto h=dlopen(path,RTLD_NOW)) return U(h);
+        }
+    }
     const char *prefixes[]={"/opt/homebrew/lib/","/usr/local/lib/"};
     for (auto prefix : prefixes) {
         snprintf(path,sizeof path,"%s%s",prefix,lib);

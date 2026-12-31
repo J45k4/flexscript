@@ -303,6 +303,7 @@ empty environment.
 | --- | --- |
 | `--target linux-x86_64` (default on Linux) | Direct [position-independent x86-64 ELF emission](docs/native-elf.md) with separate code and data pages, a non-executable stack and stack guards. Static programs need no libc. Host addresses and syscalls are unrestricted by the compiler. |
 | `--target windows-x86_64` (default on Windows) | Native [PE32+ executable](docs/windows.md) with UTF-8 arguments, Win64 FFI, file I/O, Winsock, native threads and optional SDL2 graphics. |
+| `--target macos-cxx` | Experimental [C++17 program export](docs/linux-cxx.md#generating-a-macos-application) for Apple Clang on Intel and Apple silicon Macs. |
 | `--native-safety checked` | [Checked Linux x86-64 and ARM64](docs/native-safety.md) memory, shadow stack, callback checks and [seccomp policy](docs/native-seccomp.md). Grant I/O explicitly at compile time. |
 | `--target linux-arm64` | [Static ARM64 Linux PIE](docs/arm64.md) with stack guards, ARM64 syscall numbers and a choice of raw or checked memory for Flexscript. |
 | `flexscript run app.flex` | Trusted VM execution with native pointers, syscalls and FFI, subject to the VM's execution limits. |

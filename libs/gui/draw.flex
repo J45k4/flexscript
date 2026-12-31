@@ -9,6 +9,25 @@ global gui__fc=0;
 global gui__image_decoder=0;
 fn gui__length(text){let n=0;while load8(text+n){n=n+1;}return n;}
 fn gui__font_symbol(name){let p=ffi_symbol(gui__ttf,name);if !p{gui__fail(name);}return p;}
+// The SDL_ttf framework includes its own FreeType. Open the built-in
+// scalable fonts directly, even on Macs with no Fontconfig installation.
+fn gui__mac_font(family,size,style) {
+    let path=family;
+    if load8(path)!=47 {
+        path="/System/Library/Fonts/Helvetica.ttc";
+        if !gui__int("SDL_strcasecmp",family,"monospace",0,0,0,0) {path="/System/Library/Fonts/Menlo.ttc";}
+        if !gui__int("SDL_strcasecmp",family,"serif",0,0,0,0) {path="/System/Library/Fonts/Times.ttc";}
+        if !gui__int("SDL_strcasecmp",family,"Impact",0,0,0,0) {path="/System/Library/Fonts/Supplemental/Impact.ttf";}
+    }
+    let open=gui__font_symbol("TTF_OpenFont");
+    let raw=ffi_call(open,path,size,0,0,0,0);
+    if !raw && load8(family)!=47 {raw=ffi_call(open,"/System/Library/Fonts/SFNS.ttf",size,0,0,0,0);}
+    if !raw {return gui__fail("Cannot open requested font");}
+    let font=alloc(40);
+    if font<=0 {ffi_call(gui__font_symbol("TTF_CloseFont"),raw,0,0,0,0,0);return 0;}
+    store64(font,raw);store64(font+8,1);store64(font+16,1);store64(font+24,size);store64(font+32,size);
+    ffi_call(gui__font_symbol("TTF_SetFontStyle"),raw,style,0,0,0,0);return font;
+}
 fn gui__font_open(family,size,style,codepoint){
     if !gui_init() || !family || size<1 || size>256{return gui__fail("Invalid font family or size");}
     if gui__native{let c=gn_font_context();if !c{return 0;}let font=tf_font_open(c,family,size,style,codepoint);if !font{gui__fail(tf_error);}return font;}
@@ -21,6 +40,7 @@ fn gui__font_open(family,size,style,codepoint){
         gui__ttf=lib;
     }
     if platform_windows(){return gui__win_font(family,size,style,codepoint);}
+    if platform_macos(){return gui__mac_font(family,size,style);}
     let path=family;let pattern=0;let match=0;let face_index=0;
     if load8(family)!=47{
         if !gui__fc{gui__fc=ffi_open("libfontconfig.so.1");}if !gui__fc{return gui__fail("Fontconfig runtime is required");}
