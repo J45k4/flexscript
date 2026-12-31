@@ -17,7 +17,8 @@ fn engine_buffer_free(p,bytes) {en_release(p,bytes);return 0;}
 // 88 resource ops (descriptor*,create), op count, instance capacity
 // 112 post enabled, 120 shadow refresh, 128 active uniform mask
 // Bit 8 selects the common 128-byte light block, bit 9 draws the sky,
-// bit 10 includes the extra 128 bytes of rectangular light axes.
+// bit 10 includes the extra 128 bytes of rectangular light axes,
+// bit 11 updates the four viewport planes (64 bytes at base + 2304).
 // 136 last plan serial, 144 visible count, 152 flags, 160 clear float4*,
 // 168 environment descriptor, 176 opaque copy needed, 184 float colour
 // supported, 192 linear HDR enabled, 200 idle frames, 208 reflector enabled,

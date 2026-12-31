@@ -3,7 +3,7 @@ import "scene.flex";
 // Unit face axes, side extents and two UV triangles per face.
 fn engine_box(e,w,h,d) {
     if !e || w<1 || h<1 || d<1 || w>100000000 || h>100000000 || d>100000000 {return 0;}
-    let v=e+5376;let size=en_vec(e+6560,w,h,d);let face=0;
+    let v=e+5440;let size=en_vec(e+6592,w,h,d);let face=0;
     while face<6 {
         let axis=face/2;let side=1;if face%2 {side= -1;}
         let j=0;

@@ -230,32 +230,47 @@ fn en_probe_source(dst,x,y,image,w,h) {
 }
 // Input is a top-down linear RGB Q16 image, three words per pixel, as
 // returned by asset_hdr_pixels. A null image builds the procedural studio.
-fn engine_environment(e,image,w,h) {
-    if !e || (image && (w<1 || h<1 || w>32767 || h>32767 || w*h>16777216)) {return 0;}
-    let id=load64(e+496);
-    if image || !id {
-        let data=en_alloc(1048576);if !data {return 0;}
-        let y=0;
-        while y<256 {
-            let x=0;
-            while x<512 {
-                let dst=data+(y*512+x)*4;
-                if image {en_probe_source(dst,x,y,image,w,h);}
-                else {en_studio_pixel(dst,x,y);}
-                x=x+1;
-            }
-            y=y+1;
+// Keep the filtered atlas when several scenes use the same lighting.
+// The caller owns it until engine_environment_free, and each scene takes
+// its own immutable copy through the regular texture cache.
+fn engine_environment_bake(image,w,h) {
+    if image && (w<1 || h<1 || w>32767 || h>32767 || w*h>16777216) {return 0;}
+    let data=en_alloc(1048576);if !data {return 0;}
+    let y=0;
+    while y<256 {
+        let x=0;
+        while x<512 {
+            let dst=data+(y*512+x)*4;
+            if image {en_probe_source(dst,x,y,image,w,h);}
+            else {en_studio_pixel(dst,x,y);}
+            x=x+1;
         }
-        id=0;
-        // The atlas already has independently filtered levels.
-        if en_prefilter(data) && en_irradiance(data) {id=en_asset(e,data,1048576,0,512,512,0);}
-        en_release(data,1048576);
-        if !id {return 0;}
-        if !image {store64(e+496,id);}
+        y=y+1;
     }
+    if en_prefilter(data) && en_irradiance(data) {return data;}
+    return engine_environment_free(data);
+}
+fn engine_environment_free(data) {if data {en_release(data,1048576);}return 0;}
+fn en_environment_select(e,id) {
+    if !id {return 0;}
     store64(e+6912,2);
     if load64(engine_packet(e)+168)==en_tex(e,id) {return 1;}
     en_reset_budget(e);store64(engine_packet(e)+168,en_tex(e,id));return en_change(e,4);
+}
+fn engine_environment_apply(e,data) {
+    if !e || !data {return 0;}
+    return en_environment_select(e,en_asset(e,data,1048576,0,512,512,0));
+}
+fn engine_environment(e,image,w,h) {
+    if !e {return 0;}
+    let id=load64(e+496);
+    if image || !id {
+        let data=engine_environment_bake(image,w,h);if !data {return 0;}
+        id=en_asset(e,data,1048576,0,512,512,0);
+        engine_environment_free(data);
+        if !image {store64(e+496,id);}
+    }
+    return en_environment_select(e,id);
 }
 fn engine_studio(e) {return engine_environment(e,0,0,0);}
 // Rotate the lighting and backdrop together. A zero background intensity

@@ -55,16 +55,19 @@ fn en_pose(e,n) {
     let scale=load64(parent+224)*load64(n+112)/1000;
     if scale<1 || scale>1000000 {return 0;}
     store64(n+224,scale);
-    en_rotation(local,load64(n+88),load64(n+96),load64(n+104));
+    let pose=load64(n+392);
+    if !pose {en_rotation(local,load64(n+88),load64(n+96),load64(n+104));}
     let k=0;
     while k<24 {
         let v=en_transform_axis(parent,k,load64(n+64),load64(n+72),load64(n+80));
+        if pose {v=load64(pose+72+k)/1000000;}
         if !en_coord(v) {return 0;}
         store64(n+128+k,v);
         let b=local+k*3;
         let j=0;
         while j<24 {
-            store64(n+152+k*3+j,en_axis(parent+152+j,load64(b),load64(b+8),load64(b+16)));
+            if pose {store64(n+152+k*3+j,load64(pose+j*3+k));}
+            else {store64(n+152+k*3+j,en_axis(parent+152+j,load64(b),load64(b+8),load64(b+16)));}
             j=j+8;
         }
         k=k+8;
@@ -378,7 +381,7 @@ fn en_emitter(e,index,x,y,z,rgb,range,radius,intensity,axes,normal) {
     let light=e+5120+index*32;
     en_f4(light,x,y,z,range,1000);
     en_f4(light+16,(rgb>>16)*intensity,((rgb>>8)&255)*intensity,(rgb&255)*intensity,radius*255,255000);
-    let packet=engine_packet(e);store64(packet+152,load64(packet+152)&255);
+    let packet=engine_packet(e);store64(packet+152,load64(packet+152)& ~256);
     return en_change(e,4);
 }
 fn engine_emitter(e,index,x,y,z,rgb,range,radius,intensity) {

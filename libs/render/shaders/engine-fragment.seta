@@ -11,6 +11,8 @@ shader fragment {
         u0: vec4f, v0: vec4f, u1: vec4f, v1: vec4f,
         u2: vec4f, v2: vec4f, u3: vec4f, v3: vec4f
     }
+    struct Planes { p0: vec4f, p1: vec4f, p2: vec4f, p3: vec4f }
+    uniform planes: Planes binding(16)
     uniform frame: Frame binding(0)
     uniform lights: Emitters binding(15)
     texture base binding(1)
@@ -359,6 +361,9 @@ shader fragment {
         let sy = dpdy(shadow)
         let tx = dpdx(uv)
         let ty = dpdy(uv)
+        // A disabled plane is all zeros. Clip shadows and colour identically.
+        let point = vec4f(world, -1.0)
+        if max(max(dot(point, planes.p0), dot(point, planes.p1)), max(dot(point, planes.p2), dot(point, planes.p3))) > 0.0 { discard }
         // Bias the integer bands away from interpolation roundoff at 0.
         let flags = floor(material.y * 0.5 + 0.125)
         let code = max(0.0, floor(material.w * 0.5 + 0.125))

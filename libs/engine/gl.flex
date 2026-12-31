@@ -1,12 +1,11 @@
 import "../render.flex";
 import "schedule.flex";
+import "memory.flex";
 
-// A device owns all GL names. This adapter exclusively owns the context
-// and keeps no state outside its engine. Device memory stores a program,
+// A device owns all GL names. A viewport can also attach a private resource
+// list to a caller's context. Device memory stores a program,
 // post program, instance buffer, uniform buffer, white fallback texture,
 // fullscreen VAO, shadow target and optional post target.
-fn en_alloc(bytes) {let p=alloc(bytes);if p<=0 {return 0;}return p;}
-fn en_release(p,bytes) {if p && bytes {return syscall(11,p,bytes,0,0,0,0);}return 0;}
 fn en_gl_target(slot,d,w,h,hdr) {
     let t=load64(slot);
     if t && (load64(t+24)!=w || load64(t+32)!=h) {
@@ -31,8 +30,12 @@ fn en_gl_open(e,title) {
     if !window {return 0;}
     let d=render__attach_gl(window);
     if !d {gui_close(window);return 0;}
-    store64(d+40,1);store64(e+40,d);
+    store64(d+40,1);
     if title {store64(e+48,window);}
+    return en_gl_init(e,d);
+}
+fn en_gl_init(e,d) {
+    store64(e+40,d);
     let g=e+10240;
     store64(g,render_program(d,render_shader_glsl(8),render_shader_glsl(9)));
     store64(g+16,render_buffer(d));store64(g+24,render_buffer(d));
@@ -40,7 +43,7 @@ fn en_gl_open(e,title) {
     store64(g+32,render_texture_2d(d,1,1,4,white,4,0,0,0));store64(g+40,render_array(d));
     if !load64(g) || !load64(g+32) || !load64(g+40) ||
        !render_upload(d,load64(g+16),0x8892,load64(e)*80,0,0x88e8) ||
-       !render_upload(d,load64(g+24),0x8a11,9*256,0,0x88e8) ||
+       !render_upload(d,load64(g+24),0x8a11,9*256+64,0,0x88e8) ||
        (render_gl(d,"glGetError",0,0,0,0,0,0)&0xffffffff) {en_gl_close(e);return 0;}
     store64(engine_packet(e)+184,1);render_cull(d,0);render_depth_lequal(d,1);store64(e+24,ENGINE_GL);return 1;
 }
@@ -95,7 +98,15 @@ fn en_gl_sync(e,d,g,p) {
     if load64(p+128)&256 {
         let bytes=128;if load64(p+128)&1024 {bytes=256;}
         render_gl(d,"glNamedBufferSubData",load64(g+24),2048,bytes,e+5120,0,0);
+    }
+    if (load64(p+128)&256) || load64(e+7544) {
         render_gl(d,"glBindBufferRange",0x8a11,15,load64(g+24),2048,256,0);
+    }
+    if load64(p+128)&2048 {
+        render_gl(d,"glNamedBufferSubData",load64(g+24),2304,64,e+5376,0,0);
+    }
+    if (load64(p+128)&2048) || load64(e+7544) {
+        render_gl(d,"glBindBufferRange",0x8a11,16,load64(g+24),2304,64,0);
     }
     let size=load64(p+24);let post=load64(p+112);
     let hdr=load64(p+192);
@@ -111,7 +122,20 @@ fn en_gl_sync(e,d,g,p) {
         en_gl_target(g+56,d,0,0,0);en_gl_target(g+64,d,0,0,0);
         en_gl_target(g+88,d,0,0,0);en_gl_target(g+96,d,0,0,0);store64(g+80,hdr);
     }
-    if !en_gl_target(g+48,d,size,size,0) || !en_gl_target(g+56,d,load64(p),load64(p+8),hdr) ||
+    // Technical views use the host's sample pattern, with a private
+    // backing store so overlays cannot contaminate the next idle frame.
+    // HDR and transmission instead need a directly sampleable texture.
+    let main=load64(p);
+    if load64(e+7544) {
+        store64(d+120,0);
+        if !post && !load64(p+176) && render__msaa_ensure(d,main,load64(p+8)) {
+            main=0;store64(d+120,1);
+        }else if load64(d+80) {
+            render_delete(d,6,load64(d+88));render_delete(d,6,load64(d+96));render_delete(d,5,load64(d+80));
+            render__view_zero(d+80,40);render_trim(d);
+        }
+    }
+    if !en_gl_target(g+48,d,size,size,0) || !en_gl_target(g+56,d,main,load64(p+8),hdr) ||
        !en_gl_target(g+72,d,load64(p)*post,load64(p+8)*post,0) {return 0;}
     let copy=load64(g+64);
     if copy && (!load64(p+176) || load64(copy+24)!=load64(p) || load64(copy+32)!=load64(p+8)) {
@@ -192,6 +216,8 @@ fn en_gl_filter(d,g,program,source,target,glow) {
     render_gl(d,"glDrawArrays",4,0,3,0,0,0);return 1;
 }
 fn en_gl_present(e,d,g,p) {
+    // The host will composite the retained colour and depth, then swap.
+    if load64(e+7544) {return !(render_gl(d,"glGetError",0,0,0,0,0,0)&0xffffffff);}
     if load64(e+48) {
         let w=engine_width(e);let h=engine_height(e);
         let target=load64(g+56);if load64(p+112) {target=load64(g+72);}

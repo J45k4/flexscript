@@ -60,7 +60,9 @@ fn en_instance(e,n,dst) {
         render_float(p,load64(b)*scale,1000000000);
         render_float(p+4,load64(b+24)*scale,1000000000);
         render_float(p+8,load64(b+48)*scale,1000000000);
-        render_float(p+12,load64(n+128+i*8),1000);i=i+1;
+        if load64(n+392) {render_float(p+12,load64(load64(n+392)+72+i*8),1000000000);}
+        else {render_float(p+12,load64(n+128+i*8),1000);}
+        i=i+1;
     }
     let m=en_mat(e,load64(n+48));
     let opacity=load64(m+8);if load64(m+80)>0 {opacity= -load64(m+80);}
@@ -258,7 +260,15 @@ fn en_commands(e,visible,total) {
 fn en_uniform(e,pass,block) {
     let p=engine_packet(e);let v=e+1024;
     en_copy(block,v,64);en_copy(block+64,e+2048,64);
-    en_f4(block+128,en_eye(v,0),en_eye(v,8),en_eye(v,16),0,1000);
+    // Keep the sub-millimetre orbit pivot. en_eye rounds for integer
+    // culling, but every pass sharing this camera needs identical pixels.
+    let axis=0;
+    while axis<24 {
+        let pan=load64(v+112+axis);
+        render_float(block+128+axis/2,load64(v+64+axis)*1000000+pan,1000000000);
+        render_float(block+224+axis/2,pan,1000000000);
+        axis=axis+8;
+    }
     render_float(block+140,engine_backend(e)==ENGINE_WEBGPU,1);
     en_f4(block+144,load64(e+256),load64(e+264),load64(e+272),load64(e+280)*1000,1000000);
     en_f4(block+160,0,0,0,0,1);
@@ -266,6 +276,9 @@ fn en_uniform(e,pass,block) {
     // The full-screen pass uses the panorama's background settings.
     // Only opaque geometry integrates the volume up to its visible depth.
     if pass==ENGINE_POST_PASS {
+        // A borrowed viewport composites with an application's overlays.
+        // A negative (unused here) sun intensity requests a neutral backdrop.
+        if load64(e+7544) {render_float(block+156,-1,1);}
         render_float(block+168,load64(e+6872)*7,1000);
         render_float(block+172,load64(e+6880),1000);
     }
@@ -293,7 +306,7 @@ fn en_uniform(e,pass,block) {
         // Perspective leaves the orthographic scale free for a per-sample shift.
         render_float(block+220,load64(e+7608)*381966%1000000,1000000);
     }
-    en_f4(block+224,load64(v+112)/1000000,load64(v+120)/1000000,load64(v+128)/1000000,load64(v+232),1000);
+    render_float(block+236,load64(v+232),1000);
     en_f4(block+240,load64(v+184),load64(v+192),load64(v+200),0,1000000);
     render_float(block+252,load64(v+240),1000);
     // Perspective never needs explicit near/far in the shader.
@@ -357,6 +370,9 @@ fn en_describe(e) {
         dirty=dirty|256;en_inc(e,ENGINE_UNIFORM_BYTES,128);
         if load64(e+6936) {dirty=dirty|1024;en_inc(e,ENGINE_UNIFORM_BYTES,128);}
     }
+    if load64(p+80) && !(load64(p+152)&2048) {
+        dirty=dirty|2048;en_inc(e,ENGINE_UNIFORM_BYTES,64);
+    }
     store64(p+128,dirty|(sky<<9));store64(p+152,mask|dirty|load64(p+152));return 1;
 }
 fn en_op(p,asset,create) {
@@ -368,14 +384,18 @@ fn en_op(p,asset,create) {
 // working set is pinned. Evict cold buffers before allocating replacements.
 fn en_budget(e) {
     let p=engine_packet(e);let serial=load64(e+160);let table=0;
-    let used=load64(e)*80+9*256+4;
+    let used=load64(e)*80+9*256+64+4;
     let area=engine_width(e)*engine_height(e);
     if load64(e+7600) {
         if engine_backend(e)==ENGINE_GL {used=used+area*16;}
         else {used=used+area*8;}
     }
     // Browser targets use a depth buffer and the canvas colour attachment.
-    if engine_backend(e)==ENGINE_GL {used=used+area*8;}else {used=used+area*4;}
+    if engine_backend(e)==ENGINE_GL {
+        let samples=1;
+        if load64(e+7544) && !load64(p+112) && !load64(p+176) {samples=load64(load64(e+40)+72);}
+        used=used+area*8*samples;
+    }else {used=used+area*4;}
     if load64(p+24) {used=used+load64(p+24)*load64(p+24)*8;}
     if load64(p+112) {
         if engine_backend(e)==ENGINE_GL {used=used+area*8;}

@@ -1,7 +1,7 @@
 // Device and presentation bridge for the retained Flexscript engine. All
 // scene traversal, culling, ordering, LOD and dirty ranges come from Wasm.
 import { webGLDevice } from "./webgl.js"
-import { webGPUDevice } from "./webgpu.js"
+import { webGPUDevice, webGPUViewport } from "./webgpu.js"
 
 const SOFTWARE = 1, WEBGL2 = 3, WEBGPU = 4, UPLOAD_BYTES = 10n
 const decoder = new TextDecoder()
@@ -40,13 +40,15 @@ function submit(api, packet, device, index = 0, samples = 0, reuse = false) {
         if (field(128) & (1 << i)) device.uniform(i, bytes(field(32) + i * 256, 256))
     }
     if (field(128) & 256) device.uniform(8, bytes(field(32) + 2048, field(128) & 1024 ? 256 : 128))
+    if (field(128) & 2048) device.uniform(9, bytes(field(32) + 2304, 64))
     device.begin(w, h, shadow, post, glass, mirror, hdr, field(168), samples)
     let cmd = field(72)
     const end = cmd + field(80) * 40
-    function group(pass) {
+    function group(pass, depthOnly = false) {
         if (cmd === end || read(cmd) !== pass) return
         if (pass === 3 && glass) device.snapshot()
-        device.pass(pass)
+        if (depthOnly) device.opaqueDepth()
+        else device.pass(pass)
         while (cmd < end && read(cmd) === pass) {
             const maps = read(cmd + 16)
             device.draw(read(cmd + 8), maps, read(cmd + 24), read(cmd + 32),
@@ -58,7 +60,9 @@ function submit(api, packet, device, index = 0, samples = 0, reuse = false) {
     if (field(216)) { device.target("mirror", [0, 0, 0, 0]); group(7) }
     device.target("main", clear)
     if (field(128) & 512) device.sky()
-    for (let pass = 1; pass <= 5; ++pass) group(pass)
+    group(1)
+    const opaque = cmd
+    for (let pass = 2; pass <= 5; ++pass) group(pass)
     if (cmd !== end) throw Error("Unknown engine pass order")
     if (samples) device.accumulate(index === 0)
     if (post && (!samples || index + 1 === samples)) {
@@ -66,8 +70,31 @@ function submit(api, packet, device, index = 0, samples = 0, reuse = false) {
         device.filter(11, src, "bright")
         device.filter(12, "bright", "blur")
         device.filter(10, src, "screen", "blur")
+        // A multisampled WebGL canvas cannot receive a depth blit from
+        // the single-sample HDR target. Reuse the opaque batches and VAOs.
+        if (device.opaqueDepth) {
+            cmd = opaque
+            group(2, true)
+        }
     }
     device.end()
+}
+
+// Synchronous adapter for engine_viewport_open. The caller has already
+// selected a device and owns canvas size, input, overlays and presentation.
+export function createEngineViewport(canvas, api, capacity, {gl, webgpu}) {
+    const backend = webgpu ? WEBGPU : WEBGL2
+    const source = id => shader(api, backend, id)
+    const device = webgpu ? webGPUViewport(canvas, source, capacity, webgpu)
+                          : webGLDevice(canvas, source, capacity, gl)
+    return {
+        capabilities: backend | (device.hdr ? 256 : 0),
+        draw(packet) {
+            submit(api, Number(packet), device)
+            return device.depthView
+        },
+        close() { device.close() }
+    }
 }
 
 // Use a private drawing surface. Once an HTMLCanvasElement owns one context

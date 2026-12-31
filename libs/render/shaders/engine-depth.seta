@@ -5,6 +5,8 @@ shader fragment {
         lamp: vec4f, power: vec4f, settings: vec4f, screen: vec4f,
         pan: vec4f, forward: vec4f
     }
+    struct Planes { p0: vec4f, p1: vec4f, p2: vec4f, p3: vec4f }
+    uniform planes: Planes binding(16)
     uniform frame: Frame binding(0)
     texture base binding(1)
     input world: vec3f location(0)
@@ -24,6 +26,9 @@ shader fragment {
     // The ordinary prepass masks its colour writes. Shadows store the
     // orthographic depth as two channels on all three graphics APIs.
     fn main() -> void {
+        // A disabled plane is all zeros. Clip shadows and colour identically.
+        let point = vec4f(world, -1.0)
+        if max(max(dot(point, planes.p0), dot(point, planes.p1)), max(dot(point, planes.p2), dot(point, planes.p3))) > 0.0 { discard }
         if colour.w < 0.0 {
             let wrap = floor(floor(material.y * 0.5 + 0.125) * 0.125)
             let st = vec2f(wrapCoord(uv.x, mod(wrap, 4.0)), wrapCoord(uv.y, floor(wrap * 0.25)))

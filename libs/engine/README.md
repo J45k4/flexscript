@@ -6,6 +6,10 @@ visible objects, picks display detail, batches compatible instances and
 updates the resources for each pass. See the [small working program](../../docs/render.md#building-a-3d-application)
 or the [complete animated scene](../../examples/render/orrery-scene.flex).
 
+For an editor with its own render device, use the
+[embedded viewport](../../docs/render.md#embedding-a-scene-in-an-existing-viewport)
+to share the colour and depth buffers with precision tools and overlays.
+
 ## Run Sunroom
 
 [Sunroom](../../examples/render/kitchen/README.md) is a furnished kitchen.
@@ -323,6 +327,11 @@ To direct the lighting yourself, call `engine_studio(e)` for softboxes
 or `engine_clear_environment(e)` to use only the analytic fill.
 Use `engine_hdr(e,path)` on native for a Radiance panorama or
 `engine_environment(e,image,w,h)` for top-down linear RGB Q16 words.
+If an editor replaces scenes while keeping the same lighting, call
+`engine_environment_bake(image,w,h)` once. Pass three zeros for the built-in
+studio. Apply the filtered atlas with `engine_environment_apply(e,atlas)`.
+Each scene takes its own copy. Release the shared atlas with
+`engine_environment_free(atlas)` after its final use.
 The shared environment atlas stores radiance up to 32 times white. It
 integrates HDR texels before clipping, prefilters seven GGX reflection
 lobes with solid-angle weighted source levels, and uses three spherical

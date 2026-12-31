@@ -196,6 +196,8 @@ shader fragment {
         glow = glow / weight
         let radius = st - vec2f(0.5)
         let falloff = 1.0 - 0.52 * dot(radius, radius)
+        // An editor viewport needs a uniform background behind its tools.
+        if frame.sun.w < 0.0 { falloff = 1.0 }
         let colour = rgb + glow * 0.36
         if hdr { colour = display(shaded + glow * 0.23) }
         pixel = vec4f(colour * falloff, 1.0)

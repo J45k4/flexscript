@@ -10,14 +10,31 @@ export async function webGPUDevice(canvas, source, capacity, options) {
     const ctx = canvas.getContext("webgpu")
     if (!ctx) { device.destroy(); throw Error("WebGPU canvas unavailable") }
     const format = gpu.getPreferredCanvasFormat()
+    // Validate all essential pipelines before AUTO commits to the device.
+    try {
+        device.pushErrorScope("validation")
+        const api = webGPUViewport(canvas, source, capacity, {device, context: ctx, format}, false)
+        const error = await device.popErrorScope()
+        if (error || api.lost) throw Error(error?.message ?? "WebGPU device lost")
+        return api
+    } catch (error) {
+        ctx.unconfigure()
+        device.destroy()
+        throw error
+    }
+}
+
+export function webGPUViewport(canvas, source, capacity, {device, context: ctx, format}, shared = true) {
     const linear = "rgba16float"
     const usage = GPUTextureUsage, buffers = GPUBufferUsage
     const queue = device.queue
     const assets = new Map(), targets = new Map(), groups = new Map(), pipelines = new Map()
     const modules = new Map()
     let lost = false, fault, encoder, pass, screen, dest, env, stage, submitted
-    device.lost.then(() => { lost = true })
-    device.addEventListener("uncapturederror", event => { fault = event.error })
+    if (!shared) {
+        device.lost.then(() => { lost = true })
+        device.addEventListener("uncapturederror", event => { fault = event.error })
+    }
     function color(w, h, fmt, flags, mipLevelCount = 1) {
         if (w > device.limits.maxTextureDimension2D || h > device.limits.maxTextureDimension2D)
             throw Error("WebGPU texture exceeds device limit")
@@ -76,7 +93,7 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         groups.clear()
     }
     const instance = device.createBuffer({size: capacity * 80, usage: buffers.VERTEX | buffers.COPY_DST})
-    const uniform = device.createBuffer({size: 9 * 256, usage: buffers.UNIFORM | buffers.COPY_DST})
+    const uniform = device.createBuffer({size: 9 * 256 + 64, usage: buffers.UNIFORM | buffers.COPY_DST})
     const white = image(1, 1, new Uint8Array([255, 255, 255, 255]))
     const nearest = device.createSampler()
     const smooth = device.createSampler({minFilter: "linear", magFilter: "linear", mipmapFilter: "linear"})
@@ -89,6 +106,7 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         entries.push({binding: binding + 1, visibility: GPUShaderStage.FRAGMENT, sampler: {}})
     }
     entries.push({binding: 15, visibility: GPUShaderStage.FRAGMENT, buffer: {minBindingSize: 256}})
+    entries.push({binding: 16, visibility: GPUShaderStage.FRAGMENT, buffer: {minBindingSize: 64}})
     const layout = device.createBindGroupLayout({entries})
     const pipelineLayout = device.createPipelineLayout({bindGroupLayouts: [layout]})
     function bind(key, offset, textures) {
@@ -96,6 +114,7 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         if (!group) {
             const bindings = [{binding: 0, resource: {buffer: uniform, size: 256}}]
             bindings.push({binding: 15, resource: {buffer: uniform, offset: 2048, size: 256}})
+            bindings.push({binding: 16, resource: {buffer: uniform, offset: 2304, size: 64}})
             for (let i = 0; i < 7; ++i) {
                 const resource = textures[i] ?? white
                 bindings.push({binding: 2 * i + 1, resource: resource.view})
@@ -166,24 +185,16 @@ export async function webGPUDevice(canvas, source, capacity, options) {
     function configure() {
         ctx.configure({device, format, alphaMode: "opaque", usage: usage.RENDER_ATTACHMENT | usage.COPY_SRC})
     }
-    // Fail during selection if either the scene shader or the post-processing
-    // shaders cannot compile on this device. AUTO can still choose WebGL.
-    try {
-        device.pushErrorScope("validation")
+    if (!shared) {
         configure()
         pipeline(2, format)
         pipeline(2, linear)
         for (const id of [10, 11, 12]) pipeline(id, id === 10 ? format : linear)
-        const error = await device.popErrorScope()
-        if (error || fault) throw Error((error ?? fault).message)
-    } catch (error) {
-        ctx.unconfigure()
-        device.destroy()
-        throw error
     }
     return {
         canvas, hdr: true,
         get lost() { return lost || !!fault },
+        get depthView() { return (targets.get("main")?.depth ?? targets.get("depth"))?.view },
         upload(id, data, count, w, h, levels) {
             if (!count) { assets.set(id, image(w, h, data, levels)); return }
             if (data.length > device.limits.maxBufferSize) throw Error("WebGPU mesh exceeds device limit")
@@ -202,7 +213,10 @@ export async function webGPUDevice(canvas, source, capacity, options) {
         uniform(id, data) { queue.writeBuffer(uniform, id * 256, data) },
         begin(w, h, shadow, post, glass, mirror, hdr, environment, samples) {
             if (fault) throw fault
-            if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; configure() }
+            if (canvas.width !== w || canvas.height !== h) {
+                if (shared) throw Error("Viewport size mismatch")
+                canvas.width = w; canvas.height = h; configure()
+            }
             const fmt = hdr ? linear : format
             ensure("shadow", shadow, shadow, format, true)
             ensure("mirror", mirror * Math.ceil(w / 2), Math.ceil(h / 2), linear, true)
@@ -268,6 +282,16 @@ export async function webGPUDevice(canvas, source, capacity, options) {
             queue.submit([encoder.finish()])
             if (fault) throw fault
         },
-        close() { ctx.unconfigure(); device.destroy() }
+        close() {
+            if (!shared) { ctx.unconfigure(); device.destroy(); return }
+            for (const id of assets.keys()) this.retire(id)
+            for (const t of targets.values()) {
+                t.texture.destroy()
+                t.depth?.texture.destroy()
+            }
+            white.texture.destroy()
+            instance.destroy()
+            uniform.destroy()
+        }
     }
 }

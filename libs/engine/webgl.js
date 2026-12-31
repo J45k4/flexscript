@@ -1,7 +1,7 @@
 // WebGL 2 lacks firstInstance. Move the five instance attribute offsets
 // together once per batch. Mesh attributes and immutable geometry stay put.
-export function webGLDevice(canvas, source, capacity) {
-    const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: false })
+export function webGLDevice(canvas, source, capacity, shared) {
+    const gl = shared ?? canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: false })
     if (!gl) throw Error("WebGL 2 unavailable")
     const hdr = !!gl.getExtension("EXT_color_buffer_float")
     let fence, submitted
@@ -29,6 +29,7 @@ export function webGLDevice(canvas, source, capacity) {
         gl.useProgram(p)
         gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "sw_block0"), 0)
         if (id === 9) gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "sw_block15"), 1)
+        if (id === 9 || id === 14) gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "sw_block16"), 2)
         for (const unit of [1, 3, 5, 7, 9, 11, 13]) gl.uniform1i(gl.getUniformLocation(p, "sw_r" + (4000 + unit)), unit)
         programs.set(id, p)
         return p
@@ -86,7 +87,9 @@ export function webGLDevice(canvas, source, capacity) {
     }
     const instance = buffer(array, capacity * 80, gl.DYNAMIC_DRAW)
     const blocks = Array.from({length: 9}, () => buffer(uniform, 256, gl.DYNAMIC_DRAW))
+    blocks.push(buffer(uniform, 64, gl.DYNAMIC_DRAW))
     gl.bindBufferBase(uniform, 1, blocks[8])
+    gl.bindBufferBase(uniform, 2, blocks[9])
     const white = texture(1, 1, new Uint8Array([255, 255, 255, 255]))
     const sample = name => targets.get(name)?.texture ?? white
     const meshProgram = program(9)
@@ -109,6 +112,15 @@ export function webGLDevice(canvas, source, capacity) {
         instances(offset, data) { gl.bindBuffer(array, instance); gl.bufferSubData(array, offset, data) },
         uniform(pass, data) { gl.bindBuffer(uniform, blocks[pass]); gl.bufferSubData(uniform, 0, data) },
         begin(w, h, shadow, post, glass, mirror, floating, env, samples) {
+            if (shared) {
+                if (canvas.width !== w || canvas.height !== h) throw Error("Viewport size mismatch")
+                gl.disable(gl.CULL_FACE)
+                gl.disable(gl.SCISSOR_TEST)
+                gl.depthFunc(gl.LEQUAL)
+                gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
+                gl.bindBufferBase(uniform, 1, blocks[8])
+                gl.bindBufferBase(uniform, 2, blocks[9])
+            }
             if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
             ensure("main", post * w, h, floating, true)
             ensure("copy", glass * w, h, floating, false)
@@ -145,6 +157,10 @@ export function webGLDevice(canvas, source, capacity) {
             if (pass >= 3 && pass <= 5) gl.enable(gl.BLEND)
             else gl.disable(gl.BLEND)
         },
+        opaqueDepth: shared ? () => {
+            api.pass(1)
+            gl.bindBufferBase(uniform, 0, blocks[2])
+        } : null,
         sky() {
             api.pass(6)
             gl.useProgram(program(13))
@@ -188,6 +204,15 @@ export function webGLDevice(canvas, source, capacity) {
             gl.drawArrays(gl.TRIANGLES, 0, 3)
         },
         end() {
+            if (shared) {
+                gl.colorMask(true, true, true, true)
+                gl.depthMask(true)
+                gl.depthFunc(gl.LESS)
+                gl.enable(gl.DEPTH_TEST)
+                gl.disable(gl.BLEND)
+                gl.activeTexture(gl.TEXTURE0)
+                gl.bindVertexArray(null)
+            }
             const error = gl.getError()
             if (error || gl.isContextLost()) throw Error("WebGL frame failed (" + error + ")")
         },
@@ -209,7 +234,7 @@ export function webGLDevice(canvas, source, capacity) {
             for (const b of blocks) gl.deleteBuffer(b)
             gl.deleteBuffer(instance)
             gl.deleteTexture(white)
-            gl.getExtension("WEBGL_lose_context")?.loseContext()
+            if (!shared) gl.getExtension("WEBGL_lose_context")?.loseContext()
         }
     }
     return api

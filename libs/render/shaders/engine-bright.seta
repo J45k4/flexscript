@@ -20,7 +20,11 @@ shader fragment {
         for y in 0..4 {
             for x in 0..4 {
                 let delta = (vec2f(f32(x), f32(y)) - vec2f(1.5)) * frame.screen.xy
-                let rgb = sample_level(source, st + delta, 0.0).xyz
+                let src = sample_level(source, st + delta, 0.0)
+                let rgb = src.xyz
+                // Empty space in the editor is a chosen clear colour, not
+                // a light source. Keep highlights on actual objects.
+                if frame.sun.w < 0.0 and src.w == 0.0 { rgb = vec3f(0.0) }
                 let peak = max(rgb.x, max(rgb.y, rgb.z))
                 let excess = max(0.0, peak - threshold)
                 sum += rgb * (min(excess, 8.0) / max(peak, 0.0001))

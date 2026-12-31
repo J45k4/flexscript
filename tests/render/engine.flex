@@ -1,4 +1,5 @@
 import "../../libs/engine.flex";
+import "../../libs/engine/viewport.flex";
 
 global checks=0;
 global benchmark_gpu=0;
@@ -432,6 +433,66 @@ fn mapped_surfaces(backend) {
     check_engine(first>load8(pixel(e,64,48))+30 && engine_pick(e,64,48)==blue &&
                  engine_stat(e,ENGINE_BATCHES)==1,"alpha sorting within an instanced draw");
     engine_close(e);return 1;
+}
+fn test_viewport() {
+    let d=render_open_headless(160,120,4);
+    check_engine(d && render_begin(d,0,160,120),"open host framebuffer");
+    let e=engine_viewport_open(d,160,120,3);
+    check_engine(e && engine_backend(e)==ENGINE_GL,"borrow native host");
+    engine_profile(e,ENGINE_FULL,16667);
+    engine_effects(e,0,0,1000);
+    let mesh=engine_box(e,500,500,500);let mat=engine_material(e,0xfb5040);
+    let a=engine_add(e,0,mesh,mat);let b=engine_add(e,0,mesh,mat);
+    engine_position(e,b,1000,0,0);
+    check_engine(a && b && engine_viewport_draw(e) && render_finish(d,0),"draw into host");
+    check_engine(engine_stat(e,ENGINE_VISIBLE)==2 && engine_stat(e,ENGINE_GEOMETRY_BYTES)>0 &&
+                 engine_stat(e,ENGINE_INSTANCE_BYTES)==160,"initial geometry and transforms");
+    let pixel=engine_buffer(16);
+    check_engine(render_read_rgb8(d,80,60,1,1,pixel,16) && load8(pixel)>load8(pixel+2),"visible host pixels");
+    check_engine(render_begin(d,0,160,120) && engine_viewport_draw(e) && render_finish(d,0) &&
+                 !engine_stat(e,ENGINE_DRAW_CALLS) && !engine_stat(e,ENGINE_UPLOAD_BYTES) &&
+                 !engine_stat(e,ENGINE_TRANSFORMS),"idle frame reuses retained image");
+    let pose=engine_buffer(96);
+    en_identity(pose);store64(pose+64,-1000000);
+    check_engine(!engine_viewport_pose(e,a,pose),"reject a reflected basis");
+    store64(pose+64,1000000);store64(pose+8,770000);
+    check_engine(!engine_viewport_pose(e,a,pose),"reject shear");
+    en_vec(pose,0,-1000000,0);en_vec(pose+24,1000000,0,0);en_vec(pose+72,375000,0,0);
+    check_engine(engine_viewport_pose(e,a,pose) && !engine_reparent(e,a,b) && !engine_group(e,a),
+                 "rigid solver owns one root leaf");
+    check_engine(render_begin(d,0,160,120) && engine_viewport_draw(e) && render_finish(d,0) &&
+                 engine_stat(e,ENGINE_TRANSFORMS)==1 && engine_stat(e,ENGINE_INSTANCE_BYTES)==80 &&
+                 !engine_stat(e,ENGINE_GEOMETRY_BYTES),"one moving object uploads one transform");
+    let first=load64(load64(engine_packet(e)+56));
+    let row=load64(engine_packet(e)+40)+80*first;
+    check_engine(render_load_f32(row+4,1000)== -1000 && render_load_f32(row+20,1000)==0 &&
+                 render_load_f32(row+12,1000000)==375,"signed rotation and fractional mm offset");
+    check_engine(engine_viewport_pose(e,a,pose) && render_begin(d,0,160,120) && engine_viewport_draw(e) &&
+                 !engine_stat(e,ENGINE_TRANSFORMS) && !engine_stat(e,ENGINE_UPLOAD_BYTES),"identical pose is idle");
+    let atlas=engine_environment_bake(0,0,0);
+    check_engine(atlas && engine_environment_apply(e,atlas) && engine_clear_environment(e) &&
+                 engine_environment_apply(e,atlas) && load64(e+128)==1,"one retained studio texture");
+    engine_environment_free(atlas);
+    engine_effects(e,ENGINE_SHADOW|ENGINE_POST,256,1000);
+    check_engine(render_begin(d,0,160,120) && engine_viewport_draw(e) && render_finish(d,0) &&
+                 !engine_stat(e,ENGINE_GEOMETRY_BYTES) && engine_stat(e,ENGINE_TEXTURE_BYTES)==1048576 &&
+                 engine_stat(e,ENGINE_SHADOW_UPDATES)==1,"relight in place");
+    check_engine(!engine_viewport_clip(e,4,0,0,0,0,0) && !engine_viewport_clip(e,2,1,0,0,0,0),"validate section planes");
+    check_engine(engine_viewport_clip(e,3,1,1000000,0,0,-2000000000) &&
+                 render_begin(d,0,160,120) && engine_viewport_draw(e) && render_finish(d,0) &&
+                 engine_stat(e,ENGINE_SHADOW_UPDATES)==1 && !engine_stat(e,ENGINE_GEOMETRY_BYTES) &&
+                 render_read_rgb8(d,80,60,1,1,pixel,16) && load8(pixel)==16 && load8(pixel+2)==39,
+                 "a section plane cuts geometry and shadows");
+    check_engine(engine_viewport_clip(e,3,0,0,0,0,0) && render_begin(d,0,160,120) && engine_viewport_draw(e) &&
+                 render_finish(d,0) && render_read_rgb8(d,80,60,1,1,pixel,16) && load8(pixel)>load8(pixel+2),
+                 "clearing a plane restores the part");
+    check_engine(engine_viewport_pose(e,a,0) && engine_reparent(e,a,b) && !engine_viewport_pose(e,a,pose),
+                 "release solver pose and restore parenting");
+    engine_buffer_free(pixel,16);engine_buffer_free(pose,96);
+    engine_viewport_close(e);
+    check_engine(render_live(d) && render_begin(d,0,160,120) && render_clear_color(d,12,24,36,255) &&
+                 render_finish(d,0),"the editor still owns its device");
+    render_close(d);return 1;
 }
 fn independent_devices() {
     let a=fixture(48,36,4,ENGINE_GL);let b=fixture(48,36,4,ENGINE_GL);
@@ -1048,7 +1109,7 @@ fn texture_filtering(backend) {
     engine_rotation(e,item,90000,0,0);frame(e);
     let budget=engine_stat(e,ENGINE_GPU_BYTES);
     if backend==ENGINE_GL {
-        check_engine(engine_stat(e,ENGINE_TEXTURE_BYTES)==16384 && budget==128*96*8+4*80+9*256+4+21844+6*32 &&
+        check_engine(engine_stat(e,ENGINE_TEXTURE_BYTES)==16384 && budget==128*96*8+4*80+9*256+64+4+21844+6*32 &&
                      !load64(map+56),"GPU mip allocation and base-only transfer");
     }else {
         check_engine(load64(map+56) && load64(map+64)==6*40+21844-16384 && !budget,
@@ -1138,7 +1199,7 @@ fn main(argc,argv) {
         if h_equal(arg,"--benchmark") {gpu=1;benchmark_gpu=1;}
         i=i+1;
     }
-    if gpu {suite(ENGINE_GL);diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();}
+    if gpu {suite(ENGINE_GL);diffuse_contact();oblique_panel();memory_policy();texture_filtering(ENGINE_GL);independent_devices();test_viewport();}
     if window {window_scene(ENGINE_GL);window_scene(ENGINE_SOFTWARE);}
     h_print(1,h_cat3("retained renderer: ",h_int(checks)," checks passed\n"));return 0;
 }

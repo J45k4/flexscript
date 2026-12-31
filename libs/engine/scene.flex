@@ -17,7 +17,7 @@ import "../render/view.flex";
 // 456 arena bytes, shadow dirty, scene radius, last frame time, window title, studio ID, pending quality+1
 // 512 stats, 768 submission header, 1024 view, 1536 view scratch,
 // 2048 shadow view, 2560 orbit, 3072 per-pass uniforms, 5120 lights,
-// 5248 softbox axes, 5376 shape scratch through 6799,
+// 5248 softbox axes, 5376 viewport planes, 5440 shape scratch through 6799,
 // 6848 projection epoch, 6856 memory-limited quality + 1 (0 unrestricted),
 // 6864 environment yaw, blur, background intensity, 6888 cached image revision,
 // 6896 sun radius (-1 for default), 6904 automatic passes, 6912 probe
@@ -25,8 +25,9 @@ import "../render/view.flex";
 // 6920 software bloom scratch and byte size, 6936 softbox mask,
 // 6944 four outward lamp normals, 7040 haze density and asymmetry,
 // 7056 software camera in light space, 7080 indirect radius, occlusion,
-// 7096 reflected light strength, 7168 scratch.
+// 7096 reflected light strength, 7104 optional viewport poses, 7168 scratch.
 // 7520 kernel directory, 7528 valid frame, 7536 GL readback revision,
+// 7544 borrowed viewport device, 7552 browser submit hook, 7560 host library,
 // 7568 linear clear RGBA,
 // 7600 HDR sample count/index, 7680 four local lights, 7904 tracked
 // camera (node, yaw, pitch, distance, focal, near, far, error), 8000 shutter
@@ -117,7 +118,8 @@ fn en_dimensions(w,h) {
 // 128 world translation, 152 rotation columns, 224 scale, 232 revision
 // 240 own centre/radius, 272 subtree min/max, 320 subtree count
 // 328 chosen mesh, 336 camera depth, 344 sort key, 352 pass, 360 visible
-// 368 projected diameter, 376 subtree no-cull flag, 384 colour override, 392 free link.
+// 368 projected diameter, 376 subtree no-cull flag, 384 colour override,
+// 392 free link when unused or optional absolute viewport pose when live.
 // 400 projection rectangle, 464 signed projection epoch (negative if culled),
 // 472 signed group epoch, 480 pre-occlusion mesh, key, pass, intersects view.
 fn en_node(e,id) {
@@ -154,7 +156,7 @@ fn engine_reparent(e,id,parent) {
     if !e {return 0;}
     let n=en_node(e,id);let p=load64(e+64);
     if parent {p=en_node(e,parent);}
-    if !n || !p {return 0;}
+    if !n || !p || (parent && (load64(n+392) || load64(p+392))) {return 0;}
     if p==load64(n+8) {return 1;}
     let a=p;
     while a {if a==n {return 0;}a=load64(a+8);}
@@ -175,7 +177,7 @@ fn en_tex(e,id) {
 fn engine_add(e,parent,mesh,material) {
     if !e || !load64(e+96) {return 0;}
     let p=load64(e+64);
-    if parent {p=en_node(e,parent);if !p {return 0;}}
+    if parent {p=en_node(e,parent);if !p || load64(p+392) {return 0;}}
     if mesh || material {if !en_mesh(e,mesh) || !en_mat(e,material) {return 0;}}
     let n=load64(e+96);store64(e+96,load64(n+392));
     let id= -load64(n);render__view_zero(n,en_node_bytes);

@@ -60,6 +60,64 @@ For applications that need direct control of custom shaders or passes, the
 [context API](#context-based-application-renderer), [game adapters](game.md#draw-a-scene)
 and [RDNA4 film API](#native-rdna4-scene-engine) remain available.
 
+## Embedding a scene in an existing viewport
+
+An application that already owns a render device can import
+[`engine/viewport.flex`](../libs/engine/viewport.flex). This entry point
+uses the retained scene, material and scheduling APIs with a borrowed GL,
+WebGL 2 or WebGPU device. The host owns the event loop, the camera and
+presentation. Create one scene per viewport and retain it across frames.
+
+```flex
+import "engine/viewport.flex";
+
+fn make_scene(d,w,h) {
+    let e=engine_viewport_open(d,w,h,64);
+    if !e {return 0;}
+    engine_profile(e,ENGINE_FULL,16667);
+    engine_add(e,0,engine_box(e,120,40,80),engine_material(e,0xb67538));
+    return e;
+}
+
+fn draw_scene(d,e,view) {
+    let w=render_view_width(view);let h=render_view_height(view);
+    if !engine_resize(e,w,h) || !engine_view(e,view) {return 0;}
+    if !render_begin(d,0,w,h) || !engine_viewport_draw(e) {return 0;}
+    // Bind application materials here. Both colour and depth are available.
+    return render_finish(d,1);
+}
+```
+
+Use the host's framebuffer dimensions and a view with an orthonormal basis.
+Call `engine_viewport_close(e)` before closing the host device. On a shared
+device, bind the host's shader and uniforms again before drawing overlays.
+The host can change lights and effects in place. Inspect `engine_stat` after
+drawing to check that relighting reuses geometry and an unchanged scene
+uploads no data.
+
+* `engine_viewport_pose(e,id,p)` attaches a rigid solver pose to a root
+  leaf. The scene copies nine row-major rotation coefficients in millionths
+  followed by three translations in nanometres, all signed 64-bit words.
+  This replaces the node's local pose while active. Pass zero for `p`
+  before reparenting or returning to ordinary local transforms.
+* `engine_viewport_clip(e,slot,enabled,nx,ny,nz,dist_nm)` keeps the side
+  where the dot product of the world position and the unit normal is at
+  most the specified distance. Slots 0 through 3 are independent. Normals
+  use millionths and the distance uses nanometres. These planes affect
+  the depth, shadow and colour passes. Apply the same rule to host picks.
+
+In the browser, serve [web.js](../libs/engine/web.js), `webgl.js` and
+`webgpu.js` together. The host exposes a synchronous `engine_viewport`
+function through `libflexscript-viewport.so` in its Wasm FFI table.
+Key the adapter by the packet pointer. For operation 0, construct
+`createEngineViewport(canvas, exports, capacity, {gl, webgpu})` with
+the current WebGL context or WebGPU device, context and format. Return
+`BigInt(adapter.capabilities)`. For operation 1, call `adapter.draw(packet)`
+before the first overlay. WebGPU hosts must load the current colour and
+returned depth view. WebGL hosts must invalidate any cached bindings.
+For operation 2, call `adapter.close()` and discard the entry. Return
+`1n` on success for these last two operations or `0n` on failure.
+
 ## Native RDNA4 scene engine
 
 Use [the RDNA API](../libs/render/path/README.md) for a shared game,
