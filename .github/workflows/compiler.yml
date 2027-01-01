@@ -502,6 +502,10 @@ jobs:
         run: build/tools/test-wasm build/stage2 --report build/wasm-tests.json
       - name: Test the game engine on native and Wasm
         run: build/tools/test-game --compiler build/stage2
+      - name: Test WebRTC data channels in Chromium
+        run: |
+          build/stage2 tests/webrtc/browser.flex -o build/test-webrtc
+          build/test-webrtc build/stage2 google-chrome
       - name: Test frontend extensions across interpreter, JIT, native and WebAssembly
         run: build/tools/test-extensions build/stage2 --report build/extensions-tests.json
       - name: Test large SetaScript function graphs across native, Wasm and VM/JIT

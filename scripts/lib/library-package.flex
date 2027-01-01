@@ -5,7 +5,7 @@ fn lp_bundle(dist,version) {
     let args=h_args("tar","--sort=name","--mtime=@0","--owner=0","--group=0","--numeric-owner");
     h_add(args,"-czf");h_add(args,h_join(dist,name));
     h_add(args,"VERSION");h_add(args,"compiler/transform-sdk.flex");h_add(args,"libs");h_add(args,"lib");h_add(args,"examples/monolith");h_add(args,"docs/monolith.md");
-    h_add(args,"platform/wasm");
+    h_add(args,"platform/wasm");h_add(args,"platform/wasm-host.js");
     h_add(args,"platform/windows");
     h_add(args,"docs/platforms.md");h_add(args,"docs/windows.md");h_add(args,"tests/windows/rays.flex");
     h_add(args,"platform/macos");

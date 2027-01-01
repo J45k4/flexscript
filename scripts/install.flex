@@ -19,6 +19,7 @@ fn main(argc,argv) {
     h_mkdir(h_dir(destination));h_mkdir(share);
     install_copy("libs",h_join(share,"libs"));install_copy("lib",h_join(share,"lib"));
     install_copy("platform/wasm",h_join(share,"platform/wasm"));
+    install_copy("platform/wasm-host.js",h_join(share,"platform/wasm-host.js"));
     install_copy("platform/windows",h_join(share,"platform/windows"));
     h_mkdir(h_join(share,"tests/windows"));
     install_copy("tests/windows/rays.flex",h_join(share,"tests/windows/rays.flex"));
