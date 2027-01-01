@@ -538,7 +538,12 @@ fn en_quality(e,q) {
     store64(e+200,0);store64(e+208,0);return 1;
 }
 fn engine_profile(e,quality,target_us) {
-    if !e || quality< -1 || quality>2 || target_us<100 || target_us>1000000 {return 0;}
+    if !e || quality< -1 || quality>2 || target_us>1000000 {return 0;}
+    // A fixed-quality offscreen GL presenter can pace its own submissions.
+    // Adaptive quality still requires a positive timing budget.
+    if !target_us {
+        if quality==ENGINE_ADAPTIVE || engine_backend(e)!=ENGINE_GL || load64(e+48) {return 0;}
+    }else if target_us<100 {return 0;}
     let before=en_scene_quality(e);
     store64(e+184,quality);store64(e+192,target_us);store64(e+6856,0);
     if quality==ENGINE_ADAPTIVE {quality=ENGINE_FULL;}
