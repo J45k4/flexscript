@@ -396,6 +396,35 @@ fn ray_reflections() {
                  "editing the scene during release discards incompatible lighting");
     engine_close(e);return 1;
 }
+fn ray_deformation() {
+    let e=engine_create(97,65,10,ENGINE_AUTO);check_engine(e,"create deforming scene");
+    engine_effects(e,ENGINE_SHADOW|ENGINE_POST,64,1000);engine_sun(e,1,1,1,0,0);
+    engine_camera(e,0,0,4000,0,0,0,2100000,10,10000);
+    let narrow=en_mesh(e,engine_box(e,200,600,200));let wide=en_mesh(e,engine_box(e,1600,600,200));
+    let mesh=engine_dynamic_mesh(e,load64(narrow),36);
+    let red=engine_surface(e,0xff0000,255,0,1000,0);
+    let left=engine_add(e,0,mesh,red);let right=engine_add(e,0,mesh,red);
+    check_engine(left && right && engine_position(e,left,-550,0,0) && engine_position(e,right,1000,0,0) &&
+        engine_add(e,0,engine_box(e,4000,2000,50),engine_surface(e,0x0000ff,255,0,1000,0)) &&
+        en_ray_surfaces(e),"editable mesh and static background");
+    ray_frame(e);
+    check_engine(load8(pixel(e,48,32)+2)>180 && engine_stat(e,ENGINE_AS_BUILDS)==3,"narrow mesh misses the centre");
+    let bytes=engine_stat(e,ENGINE_GPU_BYTES);
+    check_engine(engine_update_mesh(e,mesh,load64(wide),36),"reshape both instances");
+    ray_frame(e);
+    check_engine(load8(pixel(e,48,32))>180 && engine_stat(e,ENGINE_AS_BUILDS)==2 &&
+        engine_stat(e,ENGINE_GEOMETRY_BYTES)==1152 && !engine_stat(e,ENGINE_INSTANCE_BYTES) &&
+        engine_stat(e,ENGINE_GPU_BYTES)==bytes,"one shared BLAS rebuilt without re-uploading other meshes");
+    check_engine(engine_update_mesh(e,mesh,load64(wide),36),"unchanged mesh");
+    ray_frame(e);
+    check_engine(!engine_stat(e,ENGINE_AS_BUILDS) && !engine_stat(e,ENGINE_GEOMETRY_BYTES) &&
+        engine_preview_samples(e)==2,"identical content preserves accumulation");
+    check_engine(engine_update_mesh(e,mesh,load64(narrow),36),"restore shared shape");
+    ray_frame(e);
+    check_engine(load8(pixel(e,48,32)+2)>180 && engine_stat(e,ENGINE_AS_BUILDS)==2 &&
+        engine_stat(e,ENGINE_GPU_BYTES)==bytes,"retained build plans and memory are reusable");
+    engine_close(e);return 1;
+}
 fn ray_device(window) {
     // Share the adapter with an application and another independent engine.
     let app=vk_ray_auto();check_engine(app,"--rays needs hardware Vulkan ray queries");
@@ -415,5 +444,5 @@ fn ray_device(window) {
     ray_slots(b);engine_close(b);
     ray_frame(a);check_engine(engine_preview_samples(a)==2,"second scene leaves first history intact");
     engine_close(a);check_engine(vk_device==app && vk_device_name(),"restore the caller's Vulkan device");
-    vk_close();ray_alpha();ray_alpha_stack();ray_alpha_shadows();ray_glass();return ray_reflections();
+    vk_close();ray_deformation();ray_alpha();ray_alpha_stack();ray_alpha_shadows();ray_glass();return ray_reflections();
 }

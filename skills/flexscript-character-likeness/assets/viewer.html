@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flexscript · Character studio</title>
+<style>
+:root{color-scheme:light;--ink:#242a29;--text:#555e5c;--paper:#fbfaf7;--fog:#f0efea;--line:#deded8;--accent:#226459;--wash:#e1eee8;--edge:14px;font:14px/1.45 system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}
+body,h1,p,fieldset{margin:0}body{display:flex;flex-direction:column;height:100dvh}
+button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
+button,select{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:8px 11px;background:var(--paper);font-weight:550;transition:background .12s}
+button:hover,select:hover{background:#eeefea}
+button:disabled,select:disabled,input:disabled{opacity:.52;cursor:default}
+button:focus-visible,select:focus-visible,canvas:focus-visible,input:focus-visible{outline:3px solid #649a88;outline-offset:2px}
+button::first-letter{text-transform:uppercase}
+[hidden]{display:none!important}
+header{height:68px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--line)}
+svg{vertical-align:middle;flex-shrink:0}
+.brand{font-weight:650;font-size:17px;letter-spacing:-.7px}
+.divider{height:22px;border-right:1px solid var(--line);margin:0 5px}
+h1{font-size:16px;font-weight:510;letter-spacing:-.45px}
+header .actions{margin-left:auto;display:flex;gap:9px}
+.actions button{font-size:13px;display:inline-flex;align-items:center;gap:8px}
+.primary{color:white;border-color:var(--accent);background:var(--accent)}.primary:hover{background:#174d46}
+main{min-height:0;display:grid;grid-template-columns:1fr 306px;flex:1}
+#stage{min-width:0;min-height:0;display:flex;flex-direction:column;background:#f6ede2;position:relative}
+#surface{flex:1;min-width:0;min-height:0;position:relative}
+canvas{position:absolute;width:100%;height:100%;display:block;object-fit:contain;inset:0}
+canvas{touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+#wipe,#sheetClip{position:absolute;inset:0;overflow:hidden;user-select:none}
+#wipe{--split:50%;touch-action:none}
+#sheetClip{clip-path:inset(0 calc(100% - var(--split)) 0 0);pointer-events:none}
+#original{position:absolute;max-width:none;pointer-events:none}
+#seam{position:absolute;inset-block:0;left:var(--split);width:2px;transform:translateX(-1px);background:#fff;box-shadow:0 0 4px #130d1238;pointer-events:none}
+#seam span{position:absolute;top:88%;left:50%;transform:translate(-50%,-50%);background:var(--ink);border:2px solid white;color:white;width:33px;height:33px;display:grid;place-items:center;border-radius:50%;font-size:18px;line-height:1;letter-spacing:1px}
+#divider{position:absolute;display:block;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:ew-resize}
+#divider:focus-visible + #seam span{outline:3px solid var(--accent)}
+#wipe button{position:absolute;top:12px;padding:5px 11px;font-size:12px;border-radius:7px;background:#fffcf6ef;box-shadow:0 1px 5px #22160413}
+#onlySource{left:12px}#onlyRender{right:12px}
+#wipe button:hover{background:white}
+aside[data-comparing=true] .live,aside[data-comparing=true] [data-view="4"]{display:none}
+#match p{font-size:13px;color:var(--text);margin-top:9px}
+#match p strong{color:var(--ink);font-weight:600}
+#center{width:100%;margin-top:17px}
+#loading{position:absolute;inset:0;display:grid;place-items:center;z-index:2;padding:25px;background:#f5ece1;color:#53473f}
+#loading p{text-align:center;max-width:35ch}
+#loading p:before{content:"";display:block;width:24px;height:24px;border-radius:50%;border:2px solid #d5c9b9;border-top-color:var(--accent);margin:0 auto 14px;animation:rotate .9s linear infinite}
+#loading.error p:before{display:none}
+@keyframes rotate{to{transform:rotate(360deg)}}
+footer{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:48px;color:var(--text);background:var(--paper);border-top:1px solid var(--line);padding:9px 22px;font-size:12px}
+#meter{display:flex;gap:7px;align-items:center;white-space:nowrap;font-variant-numeric:tabular-nums}
+#meter:before{content:"";width:6px;height:6px;border-radius:50%;background:#619889}
+#status{margin-left:auto;text-align:right}
+aside{overflow:auto;overscroll-behavior:contain;border-left:1px solid var(--line);padding:20px 21px 16px}
+.heading,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.heading{margin-bottom:20px}
+.heading strong{font-size:17px;letter-spacing:-.45px}
+#reset{font-size:12px;color:var(--accent);background:transparent;padding:4px;border:0}
+#reset:hover{text-decoration:underline}
+section+section{padding-top:18px;border-top:1px solid var(--line);margin-top:19px}
+h2{font-size:12px;letter-spacing:.025em;font-weight:625;margin:0 0 9px;color:var(--text)}
+.switch{display:flex;flex-wrap:wrap;border-radius:9px;gap:3px;padding:3px;background:var(--fog)}
+.switch button{border:1px solid transparent;flex:1;background:transparent;font-size:13px;padding:6px 5px;color:var(--text);white-space:nowrap}
+.switch button:hover{background:#e5e6e1}
+.switch button[aria-pressed=true]{color:var(--ink);background:white;border-color:#e1e2de;box-shadow:0 1px 3px #0000000c}
+#names{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:9px 0}
+#names button{display:flex;align-items:center;gap:10px;font-size:13px;min-width:0;overflow-wrap:anywhere;line-height:1.6}
+#names span{font-size:11px;font-variant-numeric:tabular-nums;color:#818989;font-weight:450}
+#names button[aria-pressed=true],#compare[aria-pressed=true]{color:var(--accent);border-color:#90b7a9;background:var(--wash)}
+#names button[aria-pressed=true] span{color:inherit}
+.note{font-size:12px;color:var(--text);margin-top:9px;min-height:2.9em}
+label{display:flex;flex-direction:column;gap:5px;margin-top:11px;font-size:13px;font-weight:500}
+output{font-variant-numeric:tabular-nums;color:var(--text);font-size:12px;font-weight:420}
+input[type=range]{width:100%;margin:2px 0 0;height:15px;cursor:ew-resize}
+select{flex:1;min-width:0;font-size:13px}
+#play{min-width:85px;font-size:13px;padding:6px 12px;color:#fff;background:var(--accent);border-color:transparent}
+#play:before{content:"";display:inline-block;margin-right:8px;width:0;height:0;border-left:8px solid;border-top:5px solid transparent;border-bottom:5px solid transparent}
+#play[aria-pressed=true]:before{height:10px;width:3px;border-block:none;border-inline:3px solid}
+#play:hover{background:#194e45}
+#path{margin-top:9px}
+#time{font-variant-numeric:tabular-nums;font-size:12px;color:var(--text);min-width:84px;text-align:right}
+#frame{margin-top:12px}
+#notice{position:absolute;top:15px;left:50%;transform:translateX(-50%);background:var(--ink);font-size:12px;color:white;border-radius:30px;padding:8px 13px;pointer-events:none;max-width:90%;text-align:center}
+@media(min-width:861px) and (max-height:730px){aside{padding:12px 19px}.heading{margin-bottom:9px}section+section{padding-top:11px;margin-top:12px}.note{min-height:auto}header{height:57px}footer{min-height:39px}}
+@media(max-width:860px){header{height:56px;padding:0 15px;gap:8px}.brand,.divider{display:none}main{display:flex;flex-direction:column}#stage{flex:1 1 54%;min-height:220px}aside{flex:0 0 40%;border:0;display:grid;grid-template-columns:1fr 1fr;gap:18px 22px;padding:15px 20px 24px;align-content:start}.heading{grid-column:1/-1;margin:0}section+section{margin:0;padding:0;border:0}footer{padding:7px 15px;min-height:35px;font-size:11px}#status{display:none}}
+@media(max-width:550px){.actions button{padding:7px 9px;font-size:12px}.actions svg{display:none}header .actions{gap:5px}h1{max-width:42vw;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}aside{grid-template-columns:1fr;gap:13px;padding:12px 16px 25px}.heading strong{font-size:15px}.switch button{padding:5px 7px}#names{display:flex;flex-wrap:wrap;gap:5px}#names button{justify-content:center;flex:1;padding:6px 10px}#names span{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+<svg width="26" height="28" viewBox="0 0 26 28" aria-hidden="true"><path fill="#226459" d="M1 7 11 1h14L15 7zm0 9 10-6h10l-10 6zm0 9 10-6v7H1z"/></svg>
+<span class="brand">Flexscript</span><span class="divider"></span><h1 id="title">Character studio</h1>
+<div class="actions">
+<button id="compare" aria-pressed="false" disabled>Compare</button>
+<button id="save" class="primary" disabled><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg><span>Save PNG</span></button>
+</div>
+</header>
+<main>
+<div id="stage">
+<div id="surface">
+<canvas tabindex="0" aria-label="Interactive 3D cast. Drag to turn, scroll to zoom, or use the arrow keys."></canvas>
+<div id="wipe" hidden>
+<div id="sheetClip"><img id="original" alt="Original concept sheet" draggable="false"></div>
+<input type="range" min="0" max="1000" value="500" id="divider" aria-label="Reveal original reference on the left">
+<div id="seam" aria-hidden="true"><span>‹ ›</span></div>
+<button id="onlySource" title="Show the entire source">Source</button>
+<button id="onlyRender" title="Show the entire render">3D render</button>
+</div>
+<div id="loading" role="status"><p>Preparing the characters…</p></div>
+<div id="notice" role="status" hidden></div>
+</div>
+<footer><span id="meter">Flexscript</span><span id="status"></span><button id="play" aria-pressed="false" disabled>Walk</button></footer>
+</div>
+<aside aria-label="Character controls" inert>
+<div class="heading"><strong>Character studio</strong><button id="reset">Reset view</button></div>
+<section>
+<h2>Subject</h2>
+<div class="switch" id="group"><button data-view="0">Full sheet</button><button data-view="4">Cast</button></div>
+<div id="names"></div>
+<div class="switch" id="size"><button data-view="1">Full body</button><button data-view="3">Upper body</button><button data-view="2">Portrait</button></div>
+</section>
+<section id="match" hidden>
+<h2>Front comparison</h2>
+<p>Drag the divider to compare at the same scale. Select a person above to check a closer view.</p>
+<p><strong>Source</strong> shows the original image on the left.</p>
+<p><strong>3D render</strong> shows the fitted character at rest on the right.</p>
+<button id="center">Center divider</button>
+</section>
+<section class="live">
+<h2>Motion</h2>
+<div class="row"><select id="action" aria-label="Motion"><option>Stand</option><option>Idle</option><option>Walk</option><option>Jog</option><option>Wave</option></select><span id="time"></span></div>
+<div class="switch" id="path" role="group" aria-label="Movement" hidden><button id="inPlace">In place</button><button id="travel">Travel</button></div>
+<input type="range" min="0" max="1000" value="0" id="frame" aria-label="Animation time" disabled>
+</section>
+<section class="live">
+<h2>Surface</h2>
+<div class="switch" id="modes"><button>Reference</button><button>Studio</button><button>Clay</button></div>
+<p class="note" id="explain"></p>
+</section>
+<section class="live">
+<h2>Camera &amp; pose</h2>
+<label><span class="row">Turn <output for="turn"></output></span><input id="turn" type="range" min="-180" max="180" value="0"></label>
+<label><span class="row">Tilt <output for="tilt"></output></span><input id="tilt" type="range" min="-24" max="38" value="0"></label>
+<label><span class="row">Zoom <output for="zoom"></output></span><input id="zoom" type="range" min="55" max="260" value="100"></label>
+<label><span class="row">Head turn <output for="gaze"></output></span><input id="gaze" type="range" min="-55" max="55" value="0"></label>
+</section>
+</aside>
+</main>
+<script type="module">
+import { connectEngine } from "@BRIDGE@"
+const config=@CONFIG@
+const $ = selector=>document.querySelector(selector)
+const canvas=$("canvas"),surface=$("#surface"),controls=$("aside")
+const original="@ORIGINAL@"
+const integer = n=>BigInt(Math.round(n))
+const check = (v,reason)=>{if(!v)throw Error(reason);return v}
+const clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
+const solo = ()=>view!==0 && view!==4
+const locomotion = ()=>action===2 || action===3
+const defaultView = ()=>surface.clientWidth<630 || config.actors.length===1 ? 1 : 0
+let api,host,e,scene,handle,bytes,disposed=false,saving=false,progress
+let actor=0,mode=0,view=defaultView(),action=0,ms=0,period=0,running=false,comparing=false
+let inPlaceView=1
+let pending=false,drawing=false,drag=null,editing=false,last=0,priorSize="",noticeTimer,previous
+$("#title").textContent=config.title
+document.title=config.title+" · Flexscript"
+$("#compare").hidden=!original
+$("#sheetClip").style.background=config.matte
+const explain=[
+    "The fitted mesh keeps the light and color from the concept art.",
+    "New lighting and shadows on the textured mesh. Some original shading remains.",
+    "A plain material reveals the shape, seams and joint movement."
+]
+function message(text,stay=false){
+    clearTimeout(noticeTimer)
+    $("#notice").textContent=text
+    $("#notice").hidden=!text
+    if(!stay)noticeTimer=setTimeout(()=>$("#notice").hidden=true,3500)
+}
+function timeline(){
+    $("#time").hidden=!period
+    $("#frame").value=period?ms/period*1000:0
+    if(period){
+        const time=(ms/1000).toFixed(2)+" / "+(period/1000).toFixed(2)+" s"
+        $("#time").textContent=time
+        $("#frame").setAttribute("aria-valuetext",time)
+    }else $("#frame").removeAttribute("aria-valuetext")
+}
+function updateLabels(){
+    for(const input of document.querySelectorAll("label input")) {
+        $("output[for="+input.id+"]").textContent=input.value+(input.id==="zoom"?"%":"°")
+    }
+    for(const el of document.querySelectorAll("[data-view]"))el.setAttribute("aria-pressed",Number(el.dataset.view)===(view===5?1:view))
+    for(const [i,el] of [...$("#names").children].entries())el.setAttribute("aria-pressed",solo()&&actor===i)
+    for(const [i,el] of [...$("#modes").children].entries())el.setAttribute("aria-pressed",mode===i)
+    $("#explain").textContent=explain[mode]
+    $("#action").selectedIndex=action
+    $("#path").hidden=!locomotion()
+    $("#travel").setAttribute("aria-pressed",view===5)
+    $("#inPlace").setAttribute("aria-pressed",view!==5)
+    $("#play").hidden=comparing
+    $("#play").setAttribute("aria-pressed",running)
+    $("#play").textContent=running?"Pause":action?"Play":"Walk"
+    $("#play").title=action?$("#play").textContent+" (Space)":"Start walking (Space)"
+    $("#status").textContent=comparing?"Drag to compare · Escape to return":
+        "Drag to turn · Scroll to zoom · Space to "+(running?"pause":action?"play":"walk")
+    $("#frame").disabled=!action
+    timeline()
+}
+function fitMotion(){
+    if(view===0)view=config.actors.length>1?4:1
+    if(view===2||view===3)view=1
+    if(view!==5){
+        if(+$("#turn").value===0)$("#turn").value=48
+        $("#tilt").value=3
+    }
+    $("#zoom").value=view===4?96:view===5?94:100
+}
+function duration(){
+    period=Number(api.look_period(BigInt(view),BigInt(action)))
+    ms=period?ms%period:0
+    last=0
+}
+function setAction(n,play){
+    action=n;ms=0
+    if(locomotion())fitMotion()
+    else if(view===5){view=1;resetCamera()}
+    duration()
+    running=play&&period>0
+    updateLabels();request()
+}
+function setTravel(active){
+    if(!locomotion()||comparing||active===(view===5))return
+    if(active)inPlaceView=view===4?4:1
+    view=active?5:inPlaceView
+    $("#turn").value=active?0:48
+    $("#tilt").value=active?4:3
+    fitMotion()
+    duration()
+    updateLabels();request()
+}
+function adjust(id,value){
+    const el=$("#"+id)
+    el.value=id==="turn"&&Math.abs(value)>180?((value+180)%360+360)%360-180:clamp(value,+el.min,+el.max)
+    updateLabels();request()
+}
+function resetCamera(){
+    for(const key of ["turn","tilt","gaze","zoom"])$("#"+key).value=key==="zoom"?100:0
+}
+function resize(){
+    const w=surface.clientWidth,h=surface.clientHeight
+    const scale=Math.min(devicePixelRatio||1,2,Math.sqrt((host.backend==="software"?185000:2030000)/Math.max(1,w*h)))
+    const width=Math.max(16,Math.round(w*scale)),height=Math.max(16,Math.round(h*scale))
+    const id=width+"x"+height
+    if(id===priorSize)return
+    check(api.engine_resize(e,BigInt(width),BigInt(height)),"Invalid viewport")
+    priorSize=id
+}
+function draw(interacting){
+    resize()
+    check(api.engine_interacting(e,interacting?1n:0n),"Interaction unavailable")
+    const zoom=10*$("#zoom").value
+    const pose=comparing?[actor,solo()?view:0,0,0,0,zoom,0,0,0]:
+        [actor,view,mode,1000*$("#turn").value,1000*$("#tilt").value,zoom,action,ms,1000*$("#gaze").value]
+    check(api.look_frame(scene,...pose.map(integer)),"Unable to fit this pose")
+    check(host.render(),"Unable to render a frame")
+    const device={webgpu:"WebGPU",webgl2:"WebGL 2",software:"Software"}[host.backend]
+    const method=api.engine_preview_method(e)===3n?"Ray tracing":"Raster"
+    $("#meter").textContent=device+" · "+method+" · "+canvas.width+" × "+canvas.height
+    if(comparing)alignSource()
+    $("#loading").hidden=true
+}
+function request(){
+    if(!host||disposed)return
+    if(saving){progress.abort();return}
+    pending=true
+    if(!drawing){drawing=true;requestAnimationFrame(frame)}
+}
+async function frame(now){
+    if(disposed||saving||document.hidden){drawing=false;return}
+    pending=false
+    try{
+        if(running&&period&&last)ms=(ms+Math.min(now-last,250))%period
+        last=now
+        if(running)timeline()
+        draw(running||drag||editing)
+        await host.settle()
+        if(!disposed&&!saving&&(running||pending||host.refining)){
+            requestAnimationFrame(frame);return
+        }
+    }catch(error){reportError(error)}
+    drawing=false
+}
+function reportError(error){
+    running=false
+    console.error(error)
+    $("#loading").hidden=false
+    $("#loading").classList.add("error")
+    $("#loading p").textContent=error.message
+}
+async function save(){
+    if(saving){progress.abort();return}
+    if(comparing||disposed)return
+    running=false;updateLabels()
+    progress=new AbortController()
+    saving=true
+    $("#save span").textContent="Cancel"
+    $("#play").disabled=$("#compare").disabled=true
+    try{
+        const signal=progress.signal
+        message("Rendering the current pose…",true)
+        draw(false)
+        await host.settle()
+        if(signal.aborted||disposed)return
+        const complete=await host.expose({signal,onProgress:(i,n)=>{
+            if(n)message("Rendering "+i+" / "+n,true)
+        }})
+        if(signal.aborted||disposed)return
+        const file=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))
+        if(signal.aborted||disposed)return
+        check(file,"Could not encode the frame")
+        const link=document.createElement("a")
+        link.href=URL.createObjectURL(file)
+        link.download=(solo()?config.actors[actor]:config.title)+".png"
+        link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+        message(complete?(api.engine_photo_method(e)===2n?"Saved a path-traced photo":"Saved a rendered photo"):"Saved the preview")
+    }catch(error){message(error.message)}
+    finally{
+        if(progress.signal.aborted)message("Canceled")
+        saving=false
+        $("#save span").textContent="Save PNG"
+        $("#play").disabled=$("#compare").disabled=false
+        if(disposed)release()
+        else request()
+    }
+}
+function alignSource(){
+    const [x,y,height]=[0n,1n,2n].map(n=>Number(api.look_registration(scene,n))/1000)
+    const scale=surface.clientHeight/height
+    const [l,r]=solo()?config.bounds[actor]:[0,config.width]
+    Object.assign($("#original").style,{
+        width:config.width*scale+"px",height:config.height*scale+"px",
+        left:(surface.clientWidth/2-x*scale)+"px",top:(surface.clientHeight/2-y*scale)+"px",
+        clipPath:"inset(0 "+(100-100*r/config.width)+"% 0 "+100*l/config.width+"%)"
+    })
+    $("#meter").textContent=solo()?config.actors[actor]+" · Front view":"Full sheet · Front view"
+}
+function split(value){
+    $("#divider").value=value
+    $("#divider").setAttribute("aria-valuetext",Math.round(value/10)+"% source")
+    $("#wipe").style.setProperty("--split",value/10+"%")
+    $("#seam").hidden=value===0||value===1000
+}
+function compare(){
+    if(saving||!original)return
+    comparing=!comparing
+    if(comparing){
+        previous={running,actor,view,zoom:$("#zoom").value}
+        running=false;last=0
+        if(view===4)view=0
+        if(view===5)view=1
+        if(!$("#original").hasAttribute("src"))$("#original").src=original
+        split(500)
+    }else{
+        running=previous.running;last=0
+        view=previous.view;actor=previous.actor;$("#zoom").value=previous.zoom
+    }
+    message("")
+    $("#wipe").hidden=!comparing
+    canvas.inert=comparing
+    controls.dataset.comparing=String(comparing)
+    controls.scrollTop=0
+    $("#match").hidden=!comparing
+    $("#reset").hidden=comparing
+    $(".heading strong").textContent=comparing?"Compare":"Character studio"
+    $("#save").disabled=comparing
+    $("#compare").setAttribute("aria-pressed",comparing)
+    $("#compare").textContent=comparing?"Return to 3D":"Compare"
+    updateLabels();request()
+    if(!comparing)$("#compare").focus()
+}
+function release(){
+    host.close()
+    api.look_free(scene);api.engine_close(e);api.engine_buffer_free(handle,bytes)
+}
+function bind(){
+    for(const [i,name] of config.actors.entries()){
+        const button=document.createElement("button"),num=document.createElement("span")
+        num.textContent=String(i+1).padStart(2,"0")
+        button.append(num,document.createTextNode(name))
+        button.onclick=()=>{
+            actor=i
+            if(view===5)inPlaceView=1
+            if(!solo()){
+                view=1
+                if(comparing||locomotion())$("#zoom").value=100
+                else resetCamera()
+            }
+            updateLabels();request()
+        }
+        $("#names").append(button)
+    }
+    for(const button of document.querySelectorAll("[data-view]"))button.onclick=()=>{
+        const next=Number(button.dataset.view)
+        if(view===5 && next===1)return
+        view=next
+        $("#zoom").value=view===4&&locomotion()?96:100
+        if(!comparing)duration()
+        updateLabels();request()
+    }
+    for(const [i,el] of [...$("#modes").children].entries())el.onclick=()=>{
+        mode=i;updateLabels();request()
+    }
+    $("#reset").onclick=()=>{view=defaultView();actor=0;mode=0;resetCamera();setAction(0,false)}
+    $("#action").onchange=ev=>setAction(ev.target.selectedIndex,true)
+    $("#travel").onclick=()=>setTravel(true)
+    $("#inPlace").onclick=()=>setTravel(false)
+    $("#play").onclick=()=>{
+        if(!action)return setAction(2,true)
+        running=!running;last=0;updateLabels();request()
+    }
+    $("#frame").oninput=()=>{running=false;ms=period*$("#frame").value/1000;updateLabels();request()}
+    for(const el of document.querySelectorAll("label input"))el.oninput=()=>{updateLabels();request()}
+    for(const el of document.querySelectorAll("input[type=range]"))el.onpointerdown=()=>{editing=true}
+    const endEdit=()=>{if(editing){editing=false;request()}}
+    window.addEventListener("pointerup",endEdit)
+    window.addEventListener("pointercancel",endEdit)
+    $("#compare").onclick=compare
+    $("#center").onclick=()=>split(500)
+    $("#onlySource").onclick=()=>split(1000)
+    $("#onlyRender").onclick=()=>split(0)
+    $("#divider").oninput=event=>split(+event.target.value)
+    $("#divider").onpointerdown=event=>{
+        event.preventDefault()
+        event.target.setPointerCapture(event.pointerId)
+        event.target.focus()
+        const move=ev=>{
+            const rect=surface.getBoundingClientRect()
+            split(clamp(Math.round(1000*(ev.clientX-rect.x)/rect.width),0,1000))
+        }
+        event.target.onpointermove=move
+        event.target.onlostpointercapture=()=>{event.target.onpointermove=null}
+        move(event)
+    }
+    $("#save").onclick=save
+    canvas.onpointerdown=event=>{
+        if(event.button!==0||saving)return
+        canvas.setPointerCapture(event.pointerId)
+        drag={id:event.pointerId,x:event.clientX,y:event.clientY,turn:+$("#turn").value,tilt:+$("#tilt").value}
+    }
+    canvas.onpointermove=event=>{
+        if(drag?.id!==event.pointerId)return
+        adjust("turn",drag.turn+(event.clientX-drag.x)*.46)
+        adjust("tilt",drag.tilt+(event.clientY-drag.y)*.17)
+    }
+    canvas.onlostpointercapture=()=>{drag=null;request()}
+    canvas.addEventListener("wheel",ev=>{
+        ev.preventDefault();adjust("zoom",+$("#zoom").value-Math.sign(ev.deltaY)*7)
+    },{passive:false})
+    document.addEventListener("keydown",ev=>{
+        if(comparing){if(ev.key==="Escape")compare();return}
+        if(ev.target.matches("input,select,button")||ev.metaKey||ev.ctrlKey)return
+        if(ev.code==="Space"){ev.preventDefault();$("#play").click()}
+        if(ev.key==="ArrowLeft")adjust("turn",+$("#turn").value-10)
+        if(ev.key==="ArrowRight")adjust("turn",+$("#turn").value+10)
+        if(ev.key==="ArrowUp")adjust("tilt",+$("#tilt").value+4)
+        if(ev.key==="ArrowDown")adjust("tilt",+$("#tilt").value-4)
+        if(ev.code==="KeyR")$("#reset").click()
+    })
+    document.addEventListener("visibilitychange",()=>{last=0;if(!document.hidden&&!saving)request()})
+    const observer=new ResizeObserver(()=>{if(!saving)request()})
+    observer.observe(surface)
+    window.addEventListener("pagehide",ev=>{
+        if(disposed||ev.persisted)return
+        disposed=true;observer.disconnect();progress?.abort()
+        if(!saving)release()
+    })
+    controls.inert=false
+    $("#play").disabled=$("#save").disabled=$("#compare").disabled=false
+    updateLabels()
+}
+async function start(){
+    const [module,cast]=await Promise.all([fetch("@WASM@"),fetch("@CAST@")])
+    const buffer=await new Response(cast.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
+    const {instance}=await WebAssembly.instantiate(await module.arrayBuffer())
+    api=instance.exports
+    e=check(api.main(),"Engine allocation failed")
+    bytes=BigInt(buffer.byteLength)
+    handle=check(api.engine_buffer(bytes),"Not enough memory for this cast")
+    new Uint8Array(api.memory.buffer,Number(handle),Number(bytes)).set(new Uint8Array(buffer))
+    scene=check(api.look_open(e,handle,bytes),"Invalid character asset")
+    host=await connectEngine(canvas,instance,e)
+    bind();request()
+}
+start().catch(reportError)
+</script>
+</body>
+</html>

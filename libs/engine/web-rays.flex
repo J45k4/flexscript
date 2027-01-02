@@ -9,7 +9,7 @@ import "web-tree.flex";
 // 104 submit, 112 film, 120 share live assets, 128 working set, 136 new assets
 // 152 allocation size, 160 temporary BLAS and size, 176 tree, prior tree,
 // 192 boxes, partition pointers, 208 object table and prior tree bytes,
-// 224 stamps, map sizes, 240 object epoch, refit count.
+// 224 stamps, map sizes, 240 object epoch, refit count, 256 dynamic BLAS and size.
 // 272..1215 see ray-common.flex, 568 blended scene. 1216 tile origin, extent and crop (u32),
 // 1248 scratch object, 2048 tree scratch, 3328 film state and layout.
 fn en_web_op(c,binding,offset,src,bytes) {
@@ -26,8 +26,8 @@ fn en_web_alloc(e,film) {
     // en_film_defaults visits the updated world. Reserve its descriptor.
     let textures=load64(e+128)+1+film;
     // At most two object updates and two tree nodes per slot, plus
-    // mesh/texture uploads and two acceleration buffers.
-    let ops=4*slots+meshes+2*textures+2;
+    // vertex and BLAS uploads per mesh, textures and two initial buffers.
+    let ops=4*slots+2*meshes+2*textures+2;
     let bytes=5120+ops*32+meshes*en_ray_mesh_bytes+textures*16+slots*(128+56+16+128+40);
     let c=en_alloc(bytes);if !c {return 0;}
     store64(c+152,bytes);store64(c+112,film);store64(c+272,film);
@@ -46,7 +46,10 @@ fn engine_browser_uploaded(c) {
     store64(c+8,0);store64(c+136,0);return 1;
 }
 fn en_web_free_ray(c) {
-    if c {engine_browser_uploaded(c);en_release(c,load64(c+152));}
+    if c {
+        engine_browser_uploaded(c);en_release(load64(c+256),load64(c+264));
+        en_release(c,load64(c+152));
+    }
     return 0;
 }
 fn en_web_ray_close(e) {
@@ -57,12 +60,24 @@ fn en_web_ray_close(e) {
     }
     store64(e+17264,0);return 0;
 }
+// A photo can precede the next preview. Never let it borrow stale
+// vertices, or mutate the live upload list during a separate capture.
+fn en_web_deform(e,c,check_only) {
+    if !load64(c+256) {return 1;}
+    let i=1;
+    while i<=load64(c+464) {
+        let m=en_mesh(e,i);let slot=en_ray_mesh(c,i);
+        if en_ray_stale(slot,m) && (check_only || !en_tree_deform(e,c,slot,m)) {return 0;}
+        i=i+1;
+    }
+    return 1;
+}
 // Validate the binding sizes before building any mesh. A still may borrow
-// immutable meshes, reference lists and maps. Its instance masks and LODs
+// current meshes, reference lists and maps. Its instance masks and LODs
 // always live in an independent TLAS.
 fn en_web_assets(e,c,limit) {
     let live=load64(e+17168);
-    if load64(c+112) && live && en_ray_known(e,live) {
+    if load64(c+112) && live && en_ray_known(e,live) && en_web_deform(e,live,1) {
         store64(c+120,1);store64(c+424,load64(live+424));store64(c+432,load64(live+432));
         store64(c+16,load64(live+16));store64(c+24,load64(live+24));return 1;
     }
@@ -111,15 +126,15 @@ fn en_web_objects(e,c) {
                 en_instance(e,n,v);
                 gui__put32(v+48,load64(en_ray_mesh(c,mesh)+8));gui__put32(v+52,mask);
                 let scale=load64(n+224);render_float(v+56,1000000,scale*scale);gui__put32(v+60,0);
-                if fresh || !en_equal(obj,v,64) {
-                    if fresh || !en_equal(obj,v,52) {
-                        // LOD changes often keep the same bounds. A new
-                        // mesh root alone needs no scene-tree refit.
-                        en_tree_instance(v+128,n,m);
-                        if fresh || !en_equal(box,v+128,48) {
-                            en_copy(box,v+128,56);moved=moved+1;
-                        }
+                // A deformation can move the bounds without touching
+                // either the transform or the mesh root.
+                if fresh || en_ray_dynamic(m) || !en_equal(obj,v,52) {
+                    en_tree_instance(v+128,n,m);
+                    if fresh || !en_equal(box,v+128,48) {
+                        en_copy(box,v+128,56);moved=moved+1;
                     }
+                }
+                if fresh || !en_equal(obj,v,64) {
                     en_copy(obj,v,64);en_web_op(c,4,slot*128,obj,64);en_inc(e,ENGINE_INSTANCE_BYTES,64);
                 }
                 en_ray_material(e,c,n,v+64,mesh);
@@ -210,7 +225,7 @@ fn en_web_preview(e,prior) {
     let work=samples<=en_preview_limit && (mode!=2 || !load64(e+216));
     store64(c+104,work);
     if work {
-        if !en_web_objects(e,c) {return 0;}
+        if (load64(e+152) && !en_web_deform(e,c,0)) || !en_web_objects(e,c) {return 0;}
         en_ray_header(e,c,samples,mode,grid);en_web_tile(c,0,0,tw,th,0,0,w,h);
         store64(c+504,load64(e+144));store64(c+512,load64(e+17176));store64(e+17200,samples);
         en_stat(e,ENGINE_DISPATCHES,6);en_stat(e,ENGINE_TRIANGLES,load64(c+544));

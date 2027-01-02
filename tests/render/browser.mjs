@@ -2,7 +2,8 @@
 // node tests/render/browser.mjs build/render/orrery.wasm /usr/lib/chromium/chromium
 // node tests/render/browser.mjs build/render/kitchen.wasm /usr/lib/chromium/chromium --compact --photo
 // node tests/render/browser.mjs build/render/impact.wasm /usr/lib/chromium/chromium
-// Add --webgl or --software to exercise the kitchen or impact fallback.
+// node tests/render/browser.mjs build/render/atelier.wasm /usr/lib/chromium/chromium --hardware
+// Add --webgl or --software to exercise the kitchen, impact or atelier fallback.
 // Add --mouse to test pointer lock in Chromium with a real button gesture.
 // Add --programs to run the typed Flexscript fixtures with the bundled bridge.
 // Use --rays for the isolated WebGPU fixtures, --hardware for native Vulkan.
@@ -11,7 +12,8 @@ import {spawn} from "node:child_process"
 import {mkdtempSync, readFileSync, writeFileSync, rmSync} from "node:fs"
 import {dirname, resolve} from "node:path"
 import {pathToFileURL} from "node:url"
-import {page, bridge, wasm, kitchen, impact} from "./page.mjs"
+import {page, bridge, wasm, kitchen, impact, atelier} from "./page.mjs"
+import {exerciseAtelier} from "./web-atelier.mjs"
 import {exerciseRays} from "./web-rays.mjs"
 import {exercisePrograms} from "./web-programs.mjs"
 
@@ -465,7 +467,7 @@ async function impactTest(_photo, fallback) {
     return "Impact detonation, pause, 18 strikes, 30 sleeping bodies and reset passed on " + backend
 }
 
-const fallback = (kitchen || impact) && (process.argv.includes("--software") ? "software" :
+const fallback = (kitchen || impact || atelier) && (process.argv.includes("--software") ? "software" :
     process.argv.includes("--webgl") ? "webgl2" : null)
 const hardware = process.argv.includes("--hardware")
 const rays = process.argv.includes("--rays")
@@ -616,13 +618,20 @@ try {
             process.argv.includes("--compact")]
         await evaluate("(" + exerciseRays.toString() + ")(..." + JSON.stringify(args) + ")")
     } else {
-        await evaluate("(" + (impact ? impactTest : kitchen ? sunroom : offline).toString() + ")(" + photograph + "," + JSON.stringify(fallback) + ")")
+        const test = atelier ? exerciseAtelier : impact ? impactTest : kitchen ? sunroom : offline
+        await evaluate("(" + test.toString() + ")(" + photograph + "," + JSON.stringify(fallback) + ")")
+        if (atelier && process.env.FLEXSCRIPT_ATELIER_EXPORT) {
+            const {result}=await call("Runtime.evaluate",{expression:"window.atelierTestFiles",returnByValue:true})
+            const [source,profile]=result.value
+            writeFileSync(process.env.FLEXSCRIPT_ATELIER_EXPORT+".flex",source)
+            writeFileSync(process.env.FLEXSCRIPT_ATELIER_EXPORT+".human",Buffer.from(profile))
+        }
         if (kitchen && process.argv.includes("--mouse")) await mouseLook()
         if (process.env.FLEXSCRIPT_RENDER_CAPTURE) {
             const {data} = await call("Page.captureScreenshot", {format: "png"})
             writeFileSync(process.env.FLEXSCRIPT_RENDER_CAPTURE, Buffer.from(data, "base64"))
         }
-        if (!kitchen && !impact) await evaluate("(" + exercise.toString() + ")(" + JSON.stringify(wasm) + "," + JSON.stringify(bridge) + ")")
+        if (!kitchen && !impact && !atelier) await evaluate("(" + exercise.toString() + ")(" + JSON.stringify(wasm) + "," + JSON.stringify(bridge) + ")")
     }
 } finally {
     clearTimeout(timer)

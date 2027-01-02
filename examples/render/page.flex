@@ -24,6 +24,10 @@ fn render_bundle(name,wasm,output) {
     host=render_embed(host,"./webgpu.js",render_page_js(gpu));
     host=render_embed(host,"./passes.js",render_page_js(h_read("libs/engine/passes.js")));
     let page=render_embed(h_read(h_cat3("examples/render/",name,".html")),"../../libs/engine/web.js",render_page_js(host));
+    if h_equal(name,"atelier") {
+        let portraits=h_read("examples/render/atelier-cast.webp");
+        page=render_embed(page,"./atelier-cast.webp",render_data_url("data:image/webp;base64,",portraits,h_file_size));
+    }
     let bytes=h_read(wasm);let size=h_file_size;
     h_assert(size>=8 && !load8(bytes) && h_bytes(bytes+1,"asm",3),"expected a Wasm module");
     page=render_embed(page,h_cat3("./",name,".wasm"),render_data_url("data:application/wasm;base64,",bytes,size));

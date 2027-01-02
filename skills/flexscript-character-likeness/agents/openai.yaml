@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flexscript Character Likeness"
+  short_description: "Fit rigged Flexscript characters to concept art"
+  default_prompt: "Use $flexscript-character-likeness to build a textured 3D character from my concept sheet and check its likeness from the source and a second angle."

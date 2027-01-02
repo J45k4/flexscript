@@ -171,6 +171,26 @@ fn en_ray_begin_updates(c) {
     if !cmd {cmd=vk_record(0);store64(c+440,cmd);return cmd;}
     return !vk_call("vkBeginCommandBuffer",cmd,load64(c+552),0,0,0,0);
 }
+// A deformation retains the triangle count and device address. Re-record
+// only affected bottom-level builds, with the original plans and storage.
+// The same scratch buffer serves every BLAS and the subsequent TLAS.
+fn en_ray_deform(e,c) {
+    if !load64(e+152) {return 1;}
+    let cmd=load64(c+440);let barrier=load64(c+560);let i=1;
+    while i<=load64(c+464) {
+        let m=en_mesh(e,i);let slot=en_ray_mesh(c,i);
+        if en_ray_stale(slot,m) {
+            if vk_update(cmd,load64(c+384),512+load64(slot)*4,load64(m),load64(m+8)) ||
+               vk_void("vkCmdPipelineBarrier2KHR",cmd,barrier,0,0,0,0) ||
+               vk_build_record(cmd,load64(slot+8)) ||
+               vk_void("vkCmdPipelineBarrier2KHR",cmd,barrier,0,0,0,0) {return 0;}
+            en_inc(e,ENGINE_GEOMETRY_BYTES,load64(m+8));en_inc(e,ENGINE_AS_BUILDS,1);
+            en_ray_synced(slot,m);
+        }
+        i=i+1;
+    }
+    return 1;
+}
 fn en_ray_end_updates(e,c) {
     let cmd=load64(c+440);
     if engine_stat(e,ENGINE_AS_BUILDS) && (!load64(c+272) || !load64(c+504)) {
@@ -226,6 +246,6 @@ fn en_ray_instances(e,c) {
         if load64(n+320) && load64(n+16) {n=load64(n+16);}else {n=en_after(n,root);}
     }
     if !count {return 0;}
-    if dirty || count!=load64(c+536) {en_inc(e,ENGINE_AS_BUILDS,1);}
+    if dirty || count!=load64(c+536) || engine_stat(e,ENGINE_AS_BUILDS) {en_inc(e,ENGINE_AS_BUILDS,1);}
     store64(c+568,blend);store64(c+536,count);store64(c+544,triangles);return 1;
 }

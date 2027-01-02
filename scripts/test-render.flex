@@ -18,6 +18,10 @@ fn test_engine(compiler,argc,argv) {
         i=i+1;
     }
     h_print(1,h_out(h_ok(args)));
+    let people="build/render/test-human";
+    h_ok(h_args(compiler,"tests/render/human.flex","-o",people,0,0));
+    let profile="build/render/reference.human";
+    h_print(1,h_out(h_ok(h_args(people,"--profile",profile,0,0,0))));
     let lib=h_cat("FLEXSCRIPT_LIB=",h_real("libs"));
     let build=h_args("env",lib,compiler,"examples/render/orrery.flex","-o","build/render/orrery");
     h_ok(build);
@@ -30,6 +34,7 @@ fn test_engine(compiler,argc,argv) {
         h_print(1,h_out(h_ok(scene)));
     }
     h_ok(h_args("env",lib,compiler,"examples/render/impact.flex","-o","build/render/impact"));
+    h_ok(h_args("env",lib,compiler,"examples/render/atelier.flex","-o","build/render/atelier"));
     if web {
         let packer="build/render/orrery-page";
         h_ok(h_args(compiler,"examples/render/orrery-page.flex","-o",packer,0,0));
@@ -43,6 +48,10 @@ fn test_engine(compiler,argc,argv) {
         h_ok(h_args(compiler,"examples/render/impact-page.flex","-o",packer,0,0));
         h_print(1,h_out(h_ok(h_args(packer,"--compiler",compiler,0,0,0))));
         h_print(1,h_out(h_ok(h_args("node","tests/render/impact.mjs","build/render/impact.wasm",0,0,0))));
+        packer="build/render/atelier-page";
+        h_ok(h_args(compiler,"examples/render/atelier-page.flex","-o",packer,0,0));
+        h_print(1,h_out(h_ok(h_args(packer,"--compiler",compiler,0,0,0))));
+        h_print(1,h_out(h_ok(h_args("node","tests/render/atelier.mjs","build/render/atelier.wasm",profile,0,0))));
         h_ok(h_args(compiler,"--target","wasm32","tests/render/programs-web.flex","-o","build/render/programs.wasm"));
         h_print(1,h_out(h_ok(h_args("node","tests/render/programs.mjs","build/render/programs.wasm",0,0,0))));
     }

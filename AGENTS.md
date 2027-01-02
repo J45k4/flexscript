@@ -9,6 +9,11 @@ interaction in the application. Share geometry, parent moving parts to a
 group, and update their local transforms. Let the SDK handle visibility,
 LOD, draw order, instancing, uploads, lighting and device selection.
 
+For adjustable people, add `import "human";` and use the shared
+[character rig](libs/human/README.md). Copy a design with `human_clone`,
+attach once and collect edits into `human_sync` or `human_step`.
+Parent props and cameras to the named hand and eye nodes.
+
 For first-person games use the [shared camera](docs/game.md#attach-a-first-person-camera).
 Attach it once to the local player or a head node with `engine_fps_attach`.
 Keep movement and physics in the game. For a walkthrough, use

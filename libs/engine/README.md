@@ -6,6 +6,9 @@ visible objects, picks display detail, batches compatible instances and
 updates the resources for each pass. See the [small working program](../../docs/render.md#building-a-3d-application)
 or the [complete animated scene](../../examples/render/orrery-scene.flex).
 
+For configurable people, see [human and the Atelier studio](../human/README.md).
+The same profiles, clothes, joints and poses work in native and Wasm scenes.
+
 ## Run Sunroom
 
 [Sunroom](../../examples/render/kitchen/README.md) is a furnished kitchen.
@@ -288,7 +291,7 @@ traversal stack. This runs on ordinary GPU shader cores. It needs no
 hardware ray-query extension. The [adapter](web-rays.js) compiles the
 shader once per device and keeps the image, history and filters on the GPU.
 WebGPU raster remains available if compute compilation or scene fitting
-fails. The adapter needs a secure context with WebGPU enabled. Both
+fails. The adapter needs a secure context with WebGPU enabled. The
 offline viewers embed the shader.
 
 Use a perspective camera, an active mesh, `ENGINE_SHADOW` and `ENGINE_POST`.
@@ -665,6 +668,14 @@ the mesh intact. Identical data causes no upload. OpenGL, WebGL 2 and
 WebGPU reuse resident vertex buffers. Dynamic meshes cannot be linked
 into display LOD chains.
 
+Fixed-topology dynamic meshes also work in automatic ray previews and
+photos. On Vulkan an edit uploads the changed mesh's vertices and rebuilds
+its acceleration structure in place. On WebGPU the engine refits the
+existing mesh tree and uploads the changed vertex and bound data. Both
+update the scene tree even if all instance transforms stayed fixed. A
+shared mesh needs one update regardless of the number of instances.
+Replacing a mesh or adding new assets can still rebuild the scene buffers.
+
 The optional [destruction adapter](destruction.flex) builds rigid fragments
 once and deforms terrain with dynamic tiles. See the [destruction guide
 and Impact example](../game/destruction/README.md) for a complete simulation,
@@ -995,8 +1006,9 @@ perspective, lighting and material requirements as the WebGPU preview,
 independently of the interactive quality profile. A moving shutter,
 technical overlays and selection use rasterization.
 
-The WebGPU film borrows compatible immutable meshes, maps and mesh BVHs
-from the preview. It builds its own full-detail instance tree. It stores
+The WebGPU film borrows compatible meshes, maps and mesh BVHs from the
+preview when their geometry revisions match. It builds its own full-detail
+instance tree. It stores
 linear radiance and variance in 32-bit floats and denoises at three scales
 before bloom and tone mapping. A tile holds at most 524,288 working pixels
 at 48 bytes each, with the same 16-pixel overlap as native. A separate

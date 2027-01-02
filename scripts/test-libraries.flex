@@ -98,6 +98,12 @@ fn suite(compiler) {
              h_exists(h_join(share,"examples/render/impact-page.flex")) &&
              h_exists(h_join(share,"tests/render/impact.mjs")), "bundled destruction example and checks");
     h_compile(sdk,h_join(share,"examples/render/impact.flex"),t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
+    t_assert(h_exists(h_join(share,"libs/human.flex")) && h_exists(h_join(share,"libs/human/ragdoll.flex")) &&
+             h_exists(h_join(share,"libs/human/eyes.flex")) &&
+             h_exists(h_join(share,"examples/render/atelier-cast.webp")) && h_exists(h_join(share,"examples/render/atelier-page.flex")) &&
+             h_exists(h_join(share,"tests/render/human.flex")) && h_exists(h_join(share,"tests/render/atelier.mjs")),
+             "bundled character builder, studio and checks");
+    h_compile(sdk,h_join(share,"examples/render/atelier.flex"),t_binary);h_elf(t_binary,0);t_checks=t_checks+1;
     let location=h_args(sdk,"--print-sdk",0,0,0,0);
     t_assert(h_equal(h_real(h_trim(h_out(h_ok(location)))),h_real(share)),"installed SDK location");
     h_setenv("FLEXSCRIPT_LIB",h_join(prefix,"share/flexscript/libs/"));

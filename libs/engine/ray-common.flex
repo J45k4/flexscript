@@ -6,7 +6,14 @@ import "lens.flex";
 
 // Eight pixels cover the variance filter, another eight the sensor glow.
 global en_film_guard=16;
-global en_ray_mesh_bytes=40;
+// Asset offset, three backend-specific words, glass depth, mesh revision.
+global en_ray_mesh_bytes=48;
+
+fn en_ray_dynamic(m) {return load64(m+32)==3 || load64(m+32)==4;}
+fn en_ray_stale(slot,m) {return load64(slot) && en_ray_dynamic(m) && load64(slot+40)!=load64(m+80);}
+fn en_ray_synced(slot,m) {
+    store64(slot+32,0);store64(slot+40,load64(m+80));return 1;
+}
 
 fn en_ray_compatible(e) {
     if render_view_proj(e+1024) || !load64(load64(e+64)+320) ||
@@ -23,7 +30,7 @@ fn en_ray_surfaces(e) {
     while n {
         let active=!(load64(n+56)&ENGINE_HIDDEN);
         if active && load64(n+40) {
-            if load64(en_mesh(e,load64(n+40))+32)>=3 {return 0;}
+            if load64(en_mesh(e,load64(n+40))+32)>4 {return 0;}
             if load64(n+56)&(ENGINE_OVERLAY|ENGINE_SELECTED) {return 0;}
             any=1;
         }
@@ -113,7 +120,7 @@ fn en_ray_visible(e) {
     }
     return en_defaults(e,load64(p+144));
 }
-// The final word caches the reference thickness of an immutable glass mesh
+// Word 32 caches the reference thickness of a glass mesh
 // in micrometres. Zero means unmeasured, -1 means a single flat sheet.
 fn en_ray_mesh(c,id) {return load64(c+424)+id*en_ray_mesh_bytes;}
 fn en_ray_map(e,c,t) {return load64(c+432)+en_tex_id(e,t)*8;}
@@ -181,7 +188,7 @@ fn en_ray_material(e,c,n,out,mesh) {
     }
     return 1;
 }
-// Both backends assign word offsets to immutable assets. On Vulkan
+// Both backends assign stable word offsets to assets. On Vulkan
 // the material table precedes them. WebGPU binds it with the transforms.
 fn en_ray_index(e,c,bytes) {
     let root=load64(e+64);let n=load64(root+16);
@@ -191,7 +198,8 @@ fn en_ray_index(e,c,bytes) {
         let include=!film || load64(n+320);
         if id && include {
             while id && !load64(en_ray_mesh(c,id)) {
-                let mesh=en_mesh(e,id);store64(en_ray_mesh(c,id),bytes/4);
+                let mesh=en_mesh(e,id);let slot=en_ray_mesh(c,id);store64(slot,bytes/4);
+                if en_ray_dynamic(mesh) {en_ray_synced(slot,mesh);}
                 bytes=bytes+load64(mesh+8);id=load64(mesh+72);
                 if film {id=0;}
             }

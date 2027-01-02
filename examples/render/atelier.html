@@ -1,0 +1,919 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier · Port Seta street cast</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#222823;--muted:#666b65;--faint:#e4e4dc;--paper:#fbfbf7;--inset:#f0f0ea;--accent:#bb4624;--accent-light:#fff0e8;
+  font:14px/1.35 system-ui,sans-serif;letter-spacing:-.012em;color:var(--ink);background:var(--paper)}
+body{margin:0}
+svg{display:block;width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,p{margin:0}
+button,input,select{margin:0;font:inherit;color:inherit;letter-spacing:inherit;accent-color:var(--accent)}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;min-height:36px;border:1px solid transparent;
+  background:transparent;font-size:13px;font-weight:550;padding:7px 12px;border-radius:9px;transition:background .12s,border-color .12s}
+button:hover:enabled{background-color:#242a2210}
+button:active:enabled{transform:translateY(1px)}
+button:disabled{opacity:.33;cursor:default}
+button:focus-visible,canvas:focus-visible,input:focus-visible{outline:2px solid #347996;outline-offset:3px}
+[hidden]{display:none!important}
+.fill{flex:1}
+.row,header,footer,.playback,.cast,.pair,.about,.tabs,.swatches,.view,.stageTools,.scenes{display:flex;align-items:center}
+.row{gap:8px}
+.solid{background:var(--ink);color:white;padding-inline:16px}
+.solid:hover:enabled{background:#444d43}
+.outline{border-color:#d6d7ce;background:var(--paper)}
+.icon{width:36px;padding:0;flex-shrink:0}
+.small{font-size:12px;color:var(--muted)}
+main{max-width:1620px;margin:0 auto;padding:0 clamp(16px,3vw,54px) 18px}
+header{height:82px;gap:9px}
+.brand{height:31px;width:34px;color:var(--accent);stroke-width:0;fill:currentColor}
+h1{font:500 32px/.95 Georgia,serif;letter-spacing:-1.6px}
+.about{margin-left:10px;padding-left:17px;border-left:1px solid #cccdc2;gap:7px;color:var(--muted);font-size:13px}
+#studio{display:grid;grid-template-columns:minmax(0,1fr) clamp(344px,28vw,402px);gap:clamp(22px,3vw,50px)}
+#viewer{min-width:0;display:grid;grid-template-rows:minmax(510px,1fr) auto;gap:16px;min-height:clamp(625px,calc(100dvh - 146px),1030px)}
+.stage{position:relative;overflow:hidden;border-radius:19px;background:#e7dcd0;isolation:isolate}
+canvas{position:absolute;inset:0;display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline-offset:-5px}
+canvas:active{cursor:grabbing}
+.stageTools{position:absolute;top:17px;left:17px;right:17px;gap:8px;pointer-events:none}
+.stageTools>*{pointer-events:auto}
+.glass,.view,.scenes,.zoom{background:#fffef6dc;backdrop-filter:blur(14px);border:1px solid #ffffff94;box-shadow:0 1px 5px #1f2c2711;border-radius:11px}
+.glass:hover:enabled{background:var(--paper)}
+.glass{height:40px;width:40px}
+.view{padding:3px;gap:2px}
+.view button{min-height:32px;font-size:12px;padding:5px 11px;gap:6px;border-radius:8px}
+.view button[aria-pressed=true],.view button[aria-pressed=true]:hover{background:white;box-shadow:0 1px 4px #30352d29;color:#19251c}
+.view svg{width:16px;height:16px}
+.hint,.zoom,.scenes,#status{position:absolute}
+.hint{bottom:18px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:12px;font-weight:500;pointer-events:none}
+.zoom{right:17px;top:50%;transform:translateY(-50%);padding:2px}
+.zoom button{display:flex}
+.scenes{left:17px;bottom:17px;gap:3px;padding:5px 7px}
+.scenes button{min-height:29px;width:29px;padding:2px;border-radius:50%}
+.scenes button[aria-pressed=true]{border-color:#242820}
+.scenes i,.swatches i{width:100%;height:100%;display:block;border-radius:50%;background:var(--color);box-shadow:inset 0 0 0 1px #2222}
+.scenes i{height:23px}
+.scenes svg{width:16px;margin-right:5px}
+#status{bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:9px;max-width:80%;padding:10px 15px;font-size:13px;text-align:center;z-index:3}
+#status:empty{display:none}
+#loading{position:absolute;inset:0;background:#e7dcd0;display:grid;place-content:center;justify-items:center;gap:10px;text-align:center;padding:30px}
+#loading svg{width:45px;height:44px}
+.playback{gap:12px;flex-wrap:wrap}
+#play{border-radius:50%;width:41px;height:41px;padding:0;flex-shrink:0}
+#play svg{stroke-width:1.5;fill:currentColor}
+#poses{display:flex;align-items:center;gap:3px}
+#poses button{border-radius:20px;min-height:34px;padding:5px 12px;font-size:13px}
+#poses button[aria-pressed=true]{background:#e5e7df}
+#scrub{flex:1;min-width:64px}
+#elapsed{font:12px ui-monospace,monospace;color:var(--muted);font-variant-numeric:tabular-nums;min-width:44px}
+#rate{background:transparent;border:0;font-size:12px;color:var(--muted);cursor:pointer}
+aside{min-width:0;display:flex;flex-direction:column;padding:4px 0}
+.pair{justify-content:space-between;gap:8px}
+.pair .row{gap:2px}
+.pair button{padding-inline:7px;gap:5px}
+dialog{background:var(--paper);color:var(--ink);border:1px solid var(--faint);border-radius:16px;width:min(510px,94%);padding:20px;box-shadow:0 12px 64px #16221935}
+dialog::backdrop{background:#172a2c61;backdrop-filter:blur(3px)}
+dialog p{margin:12px 0 16px;color:var(--muted);max-width:48ch}
+dialog .row{flex-wrap:wrap}
+dialog pre{overflow:auto;background:var(--inset);padding:12px 14px;border-radius:10px;font:12px/1.6 ui-monospace,monospace;max-height:340px}
+#duplicate{width:min(360px,94%)}
+#destinations button{flex:1}
+h2{font-size:19px;font-weight:620;letter-spacing:-.035em}
+#shuffle{color:var(--accent);font-weight:620;padding-right:2px}
+.cast{gap:6px;margin:12px 0 22px}
+.cast button{flex:1;justify-content:center;background:#f1f1eb;min-height:48px;padding:5px;border-radius:11px;gap:5px}
+.cast button[aria-pressed=true]{background:#fff;border-color:#393d36;box-shadow:0 1px 3px #242b2112}
+.cast i{background:#ddd url("./atelier-cast.webp") left center / 400% 100% no-repeat;border-radius:50%;width:29px;aspect-ratio:1;display:block}
+.cast button:nth-child(2) i{background-position:33.333% center}
+.cast button:nth-child(3) i{background-position:66.667% center}
+.cast button:nth-child(4) i{background-position:right}
+.tabs{gap:clamp(15px,1.52vw,25px);border-bottom:1px solid var(--faint);margin-bottom:20px}
+.tabs button{font-size:14px;min-height:39px;border:0;border-bottom:2px solid transparent;border-radius:0;padding:0 1px;margin-bottom:-1px;color:var(--muted);font-weight:500}
+.tabs button:hover:enabled{background:none;color:var(--ink)}
+.tabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:640}
+#fields{min-height:418px}
+.outfits button{display:flex;flex-direction:column;gap:5px;padding:8px 3px 6px}
+.outfits button:before{content:"";background:var(--dye);width:29px;height:7px;border-radius:2px}
+.toggle{font-size:13px;border:1px solid var(--faint);justify-content:space-between;margin:3px 0;padding-inline:9px;width:calc(50% - 3px)}
+.toggle:nth-of-type(even){margin-left:6px}
+.toggle i{display:flex;width:23px;border-radius:20px;padding:3px;background:#b8bbb5}
+.toggle i:before{content:"";display:block;width:9px;height:9px;border-radius:50%;background:white}
+.toggle[aria-pressed=true] i{background:var(--ink);justify-content:flex-end}
+.choices.hair{grid-template-columns:repeat(4,1fr)}
+.choices.hair svg{pointer-events:none}
+#fields .choices button{font-size:12px;min-height:35px}
+#fields .choices.hair button{min-height:61px}
+#fields .choices.hair svg{width:26px;height:26px}
+.group-view .zoom{top:auto;bottom:15px;display:flex;transform:none}
+@media(min-width:861px){#studio{align-items:start}#viewer{position:sticky;top:10px;max-height:1050px}}
+@media(min-width:861px) and (max-width:1060px){.view svg{display:none}.cast i{width:24px}.cast button{padding-inline:3px!important}}
+@media(max-width:550px){.view button{padding-inline:5px!important;font-size:11px}.tabs{gap:20px}}
+@media(max-width:470px){
+ .stageTools .icon{width:30px!important}.stageTools{gap:3px!important}
+ .view button{padding-inline:4px!important}.view{gap:0}
+ .cast button{gap:4px!important;font-size:12px!important;padding-inline:3px!important}
+ .group-view .zoom{bottom:8px}
+}
+@media(max-width:385px){.stageTools #wide{display:none}.cast i{width:24px!important}.view button{font-size:10px}}
+@media(max-width:335px){.cast i,.stageTools .fill{display:none}.tabs button{font-size:12px}.view button{padding-inline:3px!important}}
+#fields h3{margin:0 0 9px;color:var(--muted);font-size:11px;letter-spacing:.115em;text-transform:uppercase;font-weight:630}
+#fields h3:not(:first-child){margin-top:20px}
+#fields .proportions{display:flex;align-items:center;justify-content:space-between;grid-column:1/-1;margin-bottom:6px}
+#fields .proportions h3{margin:0}
+#vary{color:var(--ink);font-size:12px;min-height:29px;gap:4px;padding:3px 6px}
+#vary svg{width:15px;height:15px}
+.field{display:grid;grid-template-columns:119px minmax(40px,1fr) 65px;align-items:center;gap:13px;min-height:47px;font-size:13px;font-weight:510}
+.value{display:flex;align-items:baseline;justify-content:flex-end;gap:3px;font-size:12px;font-weight:450;color:var(--muted)}
+.value input{width:46px;padding:4px 0;background:none;color:var(--ink);appearance:textfield;border:0;border-bottom:1px solid transparent;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+.value input:hover,.value input:focus{border-bottom-color:#b3b7aa}
+.value input::-webkit-inner-spin-button,.value input::-webkit-outer-spin-button{appearance:none}
+input[type=range]{appearance:none;display:block;cursor:pointer;height:28px;width:100%;margin:0;background:linear-gradient(to right,var(--accent) 0 var(--at,0%),#dfdfd7 var(--at,0%) 100%) center / 100% 3px no-repeat}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:15px;height:15px;background:#fff;border:1px solid #b1b2aa;box-shadow:0 1px 3px #242b2133;border-radius:50%}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;background:#fff;border:1px solid #b1b2aa;box-shadow:0 1px 3px #242b2133;border-radius:50%}
+input[type=range]:active::-webkit-slider-thumb{border:3px solid var(--accent)}
+#scrub{background-size:100% 4px}
+#scrub:disabled{opacity:.4}
+#scrub::-webkit-slider-thumb{background:var(--accent);border:2px solid #fff}
+.swatches{justify-content:space-between;gap:4px;margin:13px 0 5px}
+.swatches button,.custom{flex:1;max-width:36px;min-height:0;padding:3px;border-radius:50%;aspect-ratio:1;position:relative}
+.swatches button[aria-pressed=true]{border-color:var(--ink)}
+.custom{overflow:hidden;cursor:pointer;border:1px dashed #aaaca1;display:grid;place-items:center}
+.custom:focus-within{outline:2px solid #347996}
+.custom.active{border:1px solid var(--ink);background:var(--color)}
+.custom input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.custom.active svg{color:white;filter:drop-shadow(0 1px 1px #222a)}
+.choices{display:grid;grid-template-columns:repeat(var(--n,3),1fr);gap:7px}
+.choices button{border:1px solid #dbddd3;min-height:41px;font-size:13px;font-weight:500;padding-inline:5px}
+.choices button[aria-pressed=true]{border-color:var(--ink);background:#edeee8;font-weight:600}
+.choices.hair button{flex-direction:column;gap:4px;min-height:75px}
+.choices.hair svg{width:32px;height:34px;stroke-width:1.1}
+.inspector-foot{border-top:1px solid var(--faint);margin-top:auto;padding-top:12px;display:flex;align-items:center;gap:4px}
+#reset{color:var(--muted);padding-left:0}
+footer{justify-content:space-between;gap:13px;margin-top:16px;padding-top:12px;border-top:1px solid var(--faint);color:var(--muted);font-size:12px}
+#meter{padding:0;min-height:24px;color:inherit;font-weight:450;font-size:12px;gap:7px;white-space:normal;text-align:left}
+#meter::before{content:"";width:6px;height:6px;border-radius:50%;background:#60816a;flex:none}
+#stats{position:absolute;left:17px;top:72px;margin:0;padding:14px 16px;font:12px/1.8 ui-monospace,monospace;border-radius:12px;white-space:pre;background:#171e1ce8;color:#f5f6ef;pointer-events:none}
+body.wide #viewer{position:fixed;inset:0;background:var(--paper);z-index:5;grid-template-rows:1fr auto;min-height:0;padding:12px}
+body.wide{overflow:hidden}
+body.wide aside{visibility:hidden}
+@media(min-width:861px) and (max-width:1100px){
+ main{padding-inline:19px}#studio{gap:22px;grid-template-columns:minmax(0,1fr) 327px}
+ .field{grid-template-columns:106px 1fr 62px;gap:9px}.cast button{gap:6px;padding:7px}
+ #poses button{padding-inline:8px}.playback{gap:7px}
+ #rate{display:none}.stageTools{gap:5px;left:12px;right:12px}.view button{padding-inline:7px}
+}
+@media(max-width:860px){
+ main{max-width:710px}header{height:66px}h1{font-size:28px}
+ #studio{display:flex;flex-direction:column;gap:21px}
+ #viewer{gap:12px;min-height:0;grid-template-rows:clamp(380px,58dvh,670px) auto}
+ .field{grid-template-columns:120px 1fr 69px;min-height:44px}
+ #fields{min-height:0;padding-bottom:18px}.tabs{gap:28px}
+ .swatches{justify-content:flex-start;gap:8px}.cast{margin-bottom:14px}
+ .cast button{justify-content:center}footer{margin-top:6px}
+}
+@media(max-width:600px){
+ main{padding-inline:12px}.about,#open span,#source span,.optional,footer>span{display:none}
+ #open,#source{padding-inline:7px}
+ header{gap:5px;height:62px}h1{font-size:26px}.brand{width:26px}
+ .solid{padding-inline:11px}
+ .view,.glass,.zoom,.scenes{border-radius:9px}
+ .stageTools{left:10px;right:10px;top:10px;gap:5px}
+ .stageTools .icon{height:36px;width:36px}.view button{padding-inline:8px;min-height:28px}.view svg{display:none}
+ .zoom{right:9px;padding:0}.zoom .icon{width:32px;min-height:34px}
+ .stage{border-radius:15px}.scenes{left:10px;bottom:10px;padding:3px}.scenes svg{display:none}
+ .playback{gap:6px;justify-content:space-between}#play{width:36px;height:36px}
+ #poses{flex:1;justify-content:space-evenly;gap:0}#poses button{padding-inline:9px;font-size:12px}
+ #scrub{order:4;flex-basis:70%;height:18px}#elapsed{order:5}#rate{max-width:53px}
+ .cast button{font-size:13px;padding:6px;gap:6px;min-height:49px}.cast i{width:32px}
+ .field{grid-template-columns:108px 1fr 63px;gap:10px}
+ .swatches{gap:3px;justify-content:space-between}#stats{font-size:11px;top:55px;left:10px}
+}
+@media(max-width:860px) and (min-height:640px) {
+ body:not(.wide) #viewer{position:sticky;top:0;z-index:2;background:var(--paper);grid-template-rows:clamp(310px,47dvh,520px) auto;padding:6px 0 12px}
+}
+@media(max-width:400px){#rate{display:none}.tabs{justify-content:space-between;gap:0}.view button{padding-inline:6px}.cast i{width:27px}.cast{gap:5px}#poses button{padding-inline:7px}}
+@media(max-width:360px){#save svg,.pair button svg{display:none}header{gap:2px}.view button{padding-inline:5px}.stageTools{gap:3px}.stageTools .icon{width:31px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true">
+<defs>
+<symbol id="mark" viewBox="0 0 32 30"><path d="M0 27 12 3h6L6 27zm12 0L22 7l10 20h-6l-4-9-4 9z"/></symbol>
+<symbol id="saveIcon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+<symbol id="codeIcon" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 4l-4 16"/></symbol>
+<symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2.5 18V6a2 2 0 0 1 2-2H10l2 3h7a2 2 0 0 1 2 2v2M2.5 19l3-8h17l-3 9h-17z"/></symbol>
+<symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="M5 10 9 8h6l4 2m-9-2v6l-2 7m6-13v6l2 7m-6-7h4"/></symbol>
+<symbol id="head" viewBox="0 0 24 24"><circle cx="12" cy="10" r="4.3"/><path d="M6 20q0-5 6-5t6 5M3 8V4h4m10 0h4v4"/></symbol>
+<symbol id="group" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3"/><path d="M7 20v-3a5 5 0 0 1 10 0v3M5 7a2.5 2.5 0 1 0 0 5M2 19v-2q0-2 3-2m14-8a2.5 2.5 0 1 1 0 5m3 7v-2q0-2-3-2"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M3 6h5l1.5-2h5L16 6h5v14H3z"/><circle cx="12" cy="13" r="4"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+<symbol id="shrink" viewBox="0 0 24 24"><path d="M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M2 12h2m16 0h2M12 2v2m0 16v2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+<symbol id="center" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.8"/><path d="M12 3v4m0 10v4M3 12h4m10 0h4"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="go" viewBox="0 0 24 24"><path d="M6.5 4 20 12 6.5 20z"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></symbol>
+<symbol id="dice" viewBox="0 0 24 24"><g transform="rotate(-16 12 12)"><rect x="4" y="4" width="16" height="16" rx="3"/><path stroke-width="2.8" d="M8 8h.1M16 8h.1M8 16h.1m7.9 0h.1M12 12h.1"/></g></symbol>
+<symbol id="undoIcon" viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M3 10h10q7 0 7 6t-7 5"/></symbol>
+<symbol id="resetIcon" viewBox="0 0 24 24"><path d="M3 6v6h6m-6 0a9 9 0 1 1 2.5 6"/></symbol>
+</defs>
+</svg>
+<main>
+<header>
+ <svg class="brand"><use href="#mark"/></svg><h1>Atelier</h1>
+ <div class="about">Port Seta<span> / </span>Street cast</div>
+ <div class="fill"></div>
+ <input type="file" id="file" accept=".human" hidden>
+ <button id="source" title="Use this character in Flexscript" aria-label="Export Flexscript" aria-haspopup="dialog"><svg><use href="#codeIcon"/></svg><span>Code</span></button>
+ <button id="open" title="Open a .human file" aria-label="Open character"><svg><use href="#folder"/></svg><span>Open</span></button>
+ <button id="save" class="solid" aria-label="Save character"><svg><use href="#saveIcon"/></svg>Save character</button>
+</header>
+<div id="studio">
+ <section id="viewer" aria-label="Live character preview">
+  <div class="stage">
+   <canvas tabindex="0" aria-label="Drag to turn the character, or use the arrow keys. Scroll to zoom."></canvas>
+   <div class="stageTools">
+    <div class="view" aria-label="View" role="group">
+     <button aria-pressed="true"><svg><use href="#person"/></svg>Body</button>
+     <button aria-pressed="false"><svg><use href="#head"/></svg>Portrait</button>
+     <button aria-pressed="false" title="All four characters"><svg><use href="#group"/></svg>Lineup</button>
+     <button aria-pressed="false" title="Port Seta cast with the first character from behind">Sheet</button>
+     <button aria-pressed="false" title="Front and back of the selected character">Both sides</button>
+    </div>
+    <div class="fill"></div>
+    <button class="icon glass" id="capture" title="Save PNG" aria-label="Save PNG"><svg><use href="#camera"/></svg></button>
+    <button class="icon glass" id="wide" title="Expand preview" aria-label="Expand preview"><svg><use href="#expand"/></svg></button>
+   </div>
+   <div class="zoom">
+    <button class="icon" aria-label="Zoom in" title="Zoom in" id="closer"><svg><use href="#plus"/></svg></button>
+    <button class="icon" aria-label="Reset camera" title="Reset camera" id="centerView"><svg><use href="#center"/></svg></button>
+    <button class="icon" aria-label="Zoom out" title="Zoom out" id="farther"><svg><use href="#minus"/></svg></button>
+   </div>
+   <div class="scenes" role="group" aria-label="Lighting">
+    <svg><use href="#sun"/></svg>
+    <button style="--color:#ded2bc" aria-label="Daylight" title="Daylight" aria-pressed="true"><i></i></button>
+    <button style="--color:#3f425a" aria-label="Twilight" title="Twilight"><i></i></button>
+    <button style="--color:#df9664" aria-label="Golden hour" title="Golden hour"><i></i></button>
+   </div>
+   <div id="status" role="status"></div>
+   <pre id="stats" hidden></pre>
+   <div id="loading"><svg class="brand"><use href="#mark"/></svg><p>Fitting the first character…</p></div>
+  </div>
+  <div class="playback">
+   <button id="play" class="solid" aria-label="Play animation" title="Play animation (Space)"><svg><use href="#go"/></svg></button>
+   <div id="poses" role="group" aria-label="Motion">
+    <button>Stand</button><button aria-pressed="true">Idle</button><button>Walk</button><button>Jog</button><button>Wave</button>
+   </div>
+   <input type="range" min="0" max="3600" value="0" step="1" id="scrub" aria-label="Animation time">
+   <output id="elapsed" for="scrub">0.00 s</output>
+   <select id="rate" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option><option selected value="1">1×</option><option value="1.5">1.5×</option></select>
+  </div>
+ </section>
+ <aside>
+  <div class="pair"><h2>Characters</h2><div class="row">
+   <button id="duplicateBtn" aria-haspopup="dialog" title="Copy this design into another slot"><svg><use href="#copyIcon"/></svg>Copy to</button>
+   <button id="shuffle" title="Generate a new look for the selected character"><svg><use href="#dice"/></svg>Shuffle</button>
+  </div></div>
+  <div class="cast" role="group" aria-label="Edit character">
+   <button aria-pressed="true"><i></i>Kai</button><button><i></i>Leon</button><button><i></i>Mira</button><button><i></i>June</button>
+  </div>
+  <div class="tabs" role="group" aria-label="Edit">
+   <button aria-pressed="true">Build</button><button>Face</button><button>Hair</button><button>Outfit</button><button>Gear</button>
+  </div>
+  <div id="fields"></div>
+  <div class="inspector-foot">
+   <button id="reset"><svg><use href="#resetIcon"/></svg>Reset character</button>
+   <div class="fill"></div>
+   <button id="undo" class="icon" title="Undo" aria-label="Undo" disabled><svg><use href="#undoIcon"/></svg></button>
+   <button id="redo" class="icon" title="Redo" aria-label="Redo" disabled><svg style="transform:scaleX(-1)"><use href="#undoIcon"/></svg></button>
+  </div>
+ </aside>
+</div>
+<footer><button id="meter" aria-pressed="false" title="Show frame statistics">Starting Flexscript…</button><span>Drag to turn  ·  Scroll to zoom  ·  Space to play</span></footer>
+</main>
+<dialog id="duplicate" aria-labelledby="copyHeading">
+ <div class="pair"><h2 id="copyHeading"></h2><button data-close>Cancel</button></div>
+ <p>Choose a slot to replace. You can undo the copy or edit each character independently.</p>
+ <div class="row" id="destinations"></div>
+</dialog>
+<dialog id="recipe" aria-labelledby="recipeHeading">
+ <div class="pair"><h2 id="recipeHeading">Use in Flexscript</h2><button data-close>Close</button></div>
+ <p id="snippetHelp"></p>
+ <pre tabindex="0"><code id="snippet"></code></pre>
+ <div class="row"><button id="saveSource" class="outline">Download .flex</button>
+ <button id="copySource" class="solid"><svg><use href="#copyIcon"/></svg><span>Copy code</span></button></div>
+</dialog>
+<script type="module">
+import { connectEngine } from "../../libs/engine/web.js"
+
+const $ = selector => document.querySelector(selector)
+const canvas = $("canvas"), stage = $(".stage"), fields = $("#fields")
+const play = $("#play"), scrub = $("#scrub"), meter = $("#meter")
+const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x))
+const integer = n => BigInt(Math.round(n))
+const check = (v,reason) => {if (!v) throw Error(reason); return v}
+const trim = rgb => "#" + rgb.toString(16).padStart(6,"0")
+const setRange = (el,value) => {
+    el.value = value
+    el.style.setProperty("--at", 100 * (el.value-el.min) / Math.max(1,el.max-el.min) + "%")
+}
+const names = ["Kai","Leon","Mira","June"]
+const history = names.map(()=>({past:[],future:[]}))
+const skin = [0xf8d4b8,0xecba92,0xe6a681,0xc98964,0xc8825c,0x985032,0x834326,0x653421,0x4c291e]
+const hair = [0x211920,0x35211e,0x542522,0x874329,0xba7a44,0xd7b481,0xe3d3b3,0x797575,0x48486b]
+const eyes = [0x25191b,0x432622,0x775035,0x93682f,0x465138,0x51746b,0x3c596f,0x7780a0,0x8e8d81]
+const fabric = [0x28324c,0x354f59,0x618476,0xaabbd3,0xece3d6,0xc58a44,0x9b442f,0x733247,0x695989]
+const denim = [0x232327,0x30374a,0x42434b,0x435f82,0x433832,0x425446,0x7d694d,0xc1a586,0xd7c6ab]
+const shoes = [0x232226,0x342f2d,0x9a5837,0xb53225,0x275048,0x365374,0x94897b,0xeaa947,0xede8d3]
+const accent = [0x372b33,0x84554f,0xff7845,0xffd989,0xdbe3be,0xf3ddba,0xffefd2,0x476976,0xbe91ba]
+// A field identifier and its display presentation. The SDK owns the ranges,
+// validation, geometry, skeleton and the actual profile file format.
+const pages = [
+    ["Proportions",[0,"Height","cm"],[1,"Shoulders","cm"],[2,"Hips","cm"],[3,"Leg length","%"],[4,"Arm length","%"],
+     "Shape",[5,"Muscle","%"],[6,"Softness","%"],[7,"Chest","%"]],
+    ["Skin tone",[13,"Skin",skin],"Contours",[38,"Face width","%"],[8,"Jaw width","%"],[9,"Cheeks","%"],[34,"Age lines","%"],
+     "Eyes",[10,"Eye spacing","%"],[39,"Eye opening","%"],[40,"Brow angle","%"],[16,"Iris",eyes],
+     "Nose and mouth",[11,"Nose depth","%"],[41,"Nose width","%"],[42,"Mouth width","%"],[12,"Smile","%"],
+     "Eyewear",[18,"Glasses",["None","Round frames"]]],
+    ["Hairstyle",[14,"Hair",["Short","Waves","Bun","Bob","Curls","Bald","Tousled","Updo"]],"Hair color",[15,"Hair",hair],
+     "Facial hair",[17,"Facial hair",["None","Moustache","Beard","Stubble"]],"Headwear",[26,"Hat",["None","Cap"]],[37,"Cap",denim]],
+    ["Full outfit",[-1,"Outfit",["Courier","Rescue","Patrol","Market"]],
+     "Top",[19,"Top",["Tee","Jacket","Hoodie","Flight","Field shirt","Uniform","Overshirt"]],[22,"Top",fabric],
+     "Trousers",[20,"Trousers",["Jeans","Joggers","Cargo","Workwear","Linen"]],[23,"Trousers",denim],
+     "Footwear",[21,"Shoes",["Sneakers","Boots","High-tops"]],[24,"Shoes",shoes]],
+    ["Carry",[27,"Bag",["None","Sling","Tote"]],"Belt",[29,"Belt",["None","Leather","Duty"]],
+     "Accessories",[28,"Utility vest",null],[30,"Gloves",null],[32,"Watch",null],[33,"Hoops",null],
+     "Back print",[31,"Print",["None","Sunset","Waves"]],"Gear color",[36,"Gear",shoes],
+     "Base layer & tote",[35,"Base layer",accent],"Accent",[25,"Accent",accent]]
+]
+const styles = [
+    "M5 12V8Q5 3 10 3L18 2 17 4Q20 5 19 12L17 8Q12 10 7 8Z",
+    "M5 14Q2 4 9 4Q16 0 19 5L21 12 16 7Q12 11 7 10Z",
+    "M5 14Q3 4 10 5C7 0 17 0 14 5Q21 5 19 14L17 10 12 7 7 10Z",
+    "M3 19 4 9C5 1 17 1 20 9L21 19 16 20 17 10 14 7 7 10 8 20Z",
+    "M5 14Q0 13 3 9Q1 5 6 5Q7 1 11 3Q15 0 17 5Q22 4 21 9Q24 12 19 14L17 10 13 9 10 10 7 9Z",
+    "",
+    "M4 13Q1 8 5 7T10 3Q13 1 16 4L20 3 19 6Q23 9 20 13L16 7Q14 11 8 9L5 12Z",
+    "M4 15Q1 9 7 6Q5 1 11 2Q17 0 16 6Q22 9 20 15L17 8L13 11L11 7L7 11L6 8ZM4 14L3 19M20 14L21 19"
+]
+let api, scene, e, host, actor, memory, size, selected=0, page=0, view=0, action=1, ms=0
+let turn=0, pitch=1100, zoom=1000, playing=false, drag, editing=false, drawing=false, queued=false, exposed=false
+let rate=1, last=0, period=3600, previousSize="", progress, messageTimer, disposed=false
+let refreshers=[]
+const software = () => host.backend==="software"
+const get = field => Number(api.human_get(actor,BigInt(field)))
+const pack = () => {
+    check(api.human_pack(actor,memory,size)===size,"Couldn’t read this character")
+    return new Uint8Array(api.memory.buffer,Number(memory),Number(size)).slice()
+}
+const unpack = bytes => {
+    if (bytes.length>Number(size)) return false
+    new Uint8Array(api.memory.buffer,Number(memory),bytes.length).set(bytes)
+    return !!api.human_unpack(actor,memory,BigInt(bytes.length))
+}
+function message(text,timeout=2600) {
+    clearTimeout(messageTimer)
+    $("#status").textContent=text
+    if (timeout) messageTimer=setTimeout(()=>$("#status").textContent="",timeout)
+}
+function enableHistory() {
+    const {past,future}=history[selected]
+    $("#undo").disabled=!past.length
+    $("#redo").disabled=!future.length
+}
+let ongoing
+function commit() {
+    if (!ongoing) return
+    const {past,future}=history[selected], after=pack()
+    if (ongoing.some((v,i)=>v!==after[i])) {
+        if (past.length===64) past.shift()
+        past.push(ongoing)
+        future.length=0
+    }
+    ongoing=null
+    enableHistory()
+}
+function edit(f) {
+    commit()
+    ongoing=pack()
+    f()
+    commit()
+    refresh()
+}
+function restore(from,to) {
+    commit()
+    const stack=history[selected]
+    if (!stack[from].length) return
+    stack[to].push(pack())
+    unpack(stack[from].pop())
+    refresh()
+}
+function refresh() {
+    for (const fn of refreshers) fn()
+    enableHistory()
+    requestFrame()
+}
+function change(field,value,continuous=false) {
+    if (get(field)===value) return
+    if (!continuous) commit()
+    ongoing??=pack()
+    check(api.human_set(actor,BigInt(field),integer(value)),"Out of range")
+    if (!continuous) commit()
+    refresh()
+}
+function button(label,where,title=label) {
+    const b=document.createElement("button")
+    b.textContent=label
+    b.title=title
+    b.setAttribute("aria-label",title)
+    where.append(b)
+    return b
+}
+function row(name="",tag="div") {
+    const el=document.createElement(tag)
+    el.className=name
+    fields.append(el)
+    return el
+}
+function pressed(el,yes) {el.setAttribute("aria-pressed",String(yes))}
+function slider(id,label,unit) {
+    const lo=Number(api.human_min(BigInt(id))), hi=Number(api.human_max(BigInt(id)))
+    const wrap=row("field"), name=document.createElement("label"), number=document.createElement("label")
+    const bar=document.createElement("input"), value=document.createElement("input")
+    name.textContent=label
+    name.htmlFor=bar.id="slider"+id
+    number.className="value"
+    Object.assign(bar,{type:"range",min:lo,max:hi,step:1})
+    Object.assign(value,{type:"number",min:lo/10,max:hi/10,step:.1})
+    value.setAttribute("aria-label",label+" in "+unit)
+    number.append(value,unit)
+    wrap.append(name,bar,number)
+    bar.oninput=()=>change(id,Number(bar.value),true)
+    bar.onchange=bar.onblur=commit
+    value.onchange=()=>{
+        if (value.value!=="") change(id,clamp(Math.round(Number(value.value)*10),lo,hi))
+        value.value=get(id)/10
+    }
+    value.onkeydown=ev=>{if(ev.key==="Enter") value.blur()}
+    refreshers.push(()=>{
+        const n=get(id)
+        setRange(bar,n)
+        bar.setAttribute("aria-valuetext",n/10+" "+unit)
+        if (document.activeElement!==value) value.value=n/10
+    })
+}
+function swatches(id,name,palette) {
+    const wrap=row("swatches")
+    const buttons=palette.map(rgb=>{
+        const b=button("",wrap,name+" "+trim(rgb))
+        b.append(document.createElement("i"))
+        b.style.setProperty("--color",trim(rgb))
+        b.onclick=()=>change(id,rgb)
+        return b
+    })
+    const more=document.createElement("label"), input=document.createElement("input")
+    more.className="custom"
+    more.title="Choose a custom color"
+    more.innerHTML='<svg><use href="#plus"/></svg>'
+    input.type="color"
+    input.setAttribute("aria-label","Custom "+name.toLowerCase()+" color")
+    more.append(input)
+    wrap.append(more)
+    input.oninput=()=>change(id,parseInt(input.value.slice(1),16),true)
+    input.onchange=input.onblur=commit
+    refreshers.push(()=>{
+        const rgb=get(id)
+        buttons.forEach((b,i)=>pressed(b,rgb===palette[i]))
+        input.value=trim(rgb)
+        more.classList.toggle("active",!palette.includes(rgb))
+        more.style.setProperty("--color",input.value)
+    })
+}
+function choices(id,name,values) {
+    const wrap=row(id===14?"choices hair":"choices")
+    wrap.style.setProperty("--n",values.length===5 ? 3 : Math.min(values.length,4))
+    if (id===-1) {
+        wrap.classList.add("outfits")
+        const dyes=[fabric[1],fabric[6],fabric[0],fabric[5]]
+        values.forEach((text,i)=>{
+            const b=button(text,wrap,"Wear "+text+" outfit")
+            b.style.setProperty("--dye",trim(dyes[i]))
+            b.onclick=()=>edit(()=>check(api.atelier_outfit(actor,BigInt(i)),"Invalid outfit"))
+        })
+        return
+    }
+    const start=Number(api.human_min(BigInt(id)))
+    for (const [i,text] of values.entries()) {
+        const b=button(text,wrap,name+" · "+text)
+        if (id===14) b.insertAdjacentHTML("afterbegin",'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11Q5 4 12 4T19 11L18 17 14 21H10L6 17Z M9 13h.2M15 13h.2M11 17h2"/><path fill="currentColor" d="'+styles[i]+'"/></svg>')
+        b.onclick=()=>change(id,start+i)
+        refreshers.push(()=>pressed(b,get(id)===start+i))
+    }
+}
+function toggle(id,name) {
+    const b=button(name,fields)
+    b.className="toggle"
+    b.append(document.createElement("i"))
+    b.onclick=()=>change(id,1-get(id))
+    refreshers.push(()=>pressed(b,!!get(id)))
+}
+function inspect(which) {
+    commit()
+    page=which
+    fields.replaceChildren()
+    refreshers=[]
+    for (const entry of pages[page]) {
+        if (entry==="Proportions") {
+            const strip=row("proportions")
+            strip.append(document.createElement("h3"))
+            strip.firstChild.textContent=entry
+            const b=button("Vary build",strip,"Slightly change body measurements, keeping the face and outfit")
+            b.id="vary"
+            b.insertAdjacentHTML("afterbegin",'<svg aria-hidden="true"><use href="#dice"/></svg>')
+            b.onclick=()=>edit(()=>{
+                const seed=crypto.getRandomValues(new Uint32Array(1))[0]
+                check(api.human_vary_build(actor,BigInt(seed),125n),"Couldn’t vary build")
+                message("Build variation "+seed)
+            })
+            continue
+        }
+        if (typeof entry==="string") {row("","h3").textContent=entry;continue}
+        const options=entry[2]
+        if (options===null) toggle(entry[0],entry[1])
+        else if (typeof options==="string") slider(...entry)
+        else if (typeof options[0]==="number") swatches(...entry)
+        else choices(...entry)
+    }
+    if (page===1 || page===2) setView(1)
+    else if (view<=1) setView(0)
+    refresh()
+}
+
+function selectGroup(selector,value) {
+    document.querySelectorAll(selector+" button").forEach((b,i)=>pressed(b,i===value))
+}
+function group(selector,fn) {
+    document.querySelectorAll(selector+" button").forEach((b,i)=>b.onclick=()=>{
+        fn(i)
+        selectGroup(selector,i)
+    })
+}
+function timeline() {
+    const t=period ? Math.round(ms)%period : 0
+    setRange(scrub,t)
+    $("#elapsed").textContent=(t/1000).toFixed(2)+" s"
+}
+function playback(active) {
+    playing=active && !!period
+    last=0
+    $("#play use").setAttribute("href",playing?"#stop":"#go")
+    play.setAttribute("aria-label",playing?"Pause animation":"Play animation")
+    play.title=(playing?"Pause":"Play")+" animation (Space)"
+    play.disabled=scrub.disabled=!period
+    requestFrame()
+}
+function setAction(i) {
+    // Walk and Jog are explicit playback requests, including on the CPU.
+    const stride=i===2 || i===3
+    const run=stride || (i!==0 && !software() && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    if (stride) {
+        if (!turn) turn=45000
+        setView(view===1 ? 0 : view===3 ? 2 : view)
+    }
+    action=i
+    period=Number(api.human_period(BigInt(i)))
+    scrub.max=Math.max(1,period)
+    ms=run ? 0 : [0,0,142,120,350][i]
+    check(api.atelier_action(scene,BigInt(i),run?180n:0n),"Invalid action")
+    playback(run)
+    timeline()
+}
+function setView(i) {
+    view=i
+    const narrow=stage.clientWidth<540
+    zoom=i>=2 ? (narrow ? 811 : 910) : (narrow ? 825 : 927)
+    if (i===1) zoom=narrow ? 896 : 999
+    pitch=i===1 ? 2400 : 1100
+    stage.classList.toggle("group-view",i>=2)
+    selectGroup(".view",i)
+    requestFrame()
+}
+function adjustZoom(delta) {
+    zoom=clamp(zoom+delta,600,2200)
+    requestFrame()
+}
+function report() {
+    const stat=n=>Number(api.engine_stat(e,BigInt(n)))
+    const rays=api.engine_preview_method(e)===3n
+    const backend={webgl2:"WebGL 2",webgpu:"WebGPU",software:"Software"}[host.backend]
+    const method=rays ? "Ray tracing" : "Raster"
+    const summary=backend+"  ·  "+method+"  ·  "+canvas.width+" × "+canvas.height
+    if (meter.textContent!==summary) meter.textContent=summary
+    const stats=$("#stats")
+    if (!stats.hidden) {
+        const lines=[["Frame", (stat(12)/1000).toFixed(2)+" ms"],["Triangles",stat(8)],["Transforms",stat(0)],
+            ["Draw calls",stat(7)],["Ray dispatches",stat(32)],["Tree builds",stat(33)],["Lighting grid",stat(35)+" × "+stat(36)],
+            ["GPU memory", (stat(11)/1048576).toFixed(1)+" MiB"],["Geometry",stat(17)+" B"],["Uploads",stat(10)+" B"],["Presentation",stat(34)+" B"]]
+        stats.textContent=lines.map(([k,v])=>k.padEnd(17)+String(v).padStart(12)).join("\n")
+    }
+}
+function resize() {
+    const w=stage.clientWidth, h=stage.clientHeight
+    if (!w || !h) return
+    const maxPixels=software() ? 175000 : 1728000
+    const scale=Math.min(devicePixelRatio||1,2,Math.sqrt(maxPixels/(w*h)))
+    const x=Math.max(16,Math.round(w*scale)), y=Math.max(16,Math.round(h*scale))
+    const key=x+"x"+y
+    if (key===previousSize) return
+    check(api.engine_resize(e,BigInt(x),BigInt(y)),"Invalid viewport")
+    previousSize=key
+}
+function requestFrame() {
+    if (!host || disposed) return
+    if (exposed) {progress.abort();return}
+    queued=true
+    if (!drawing) {drawing=true;requestAnimationFrame(frame)}
+}
+function present(interacting) {
+    resize()
+    check(api.engine_interacting(e,interacting?1n:0n),"Interaction unavailable")
+    check(api.atelier_view(scene,BigInt(view),integer(turn),integer(pitch),integer(zoom)) &&
+          api.atelier_frame(scene,integer(ms)),"Couldn’t fit character")
+    check(host.render(),"Couldn’t present frame")
+}
+async function frame(now) {
+    if (disposed || document.hidden || exposed) {drawing=false;return}
+    queued=false
+    try {
+        if (playing && last) ms+=Math.min(now-last,250)*rate
+        last=now
+        present(playing||drag||editing)
+        $("#loading").hidden=true
+        timeline()
+        report()
+        // Keep only one frame in flight, including during automatic refinement.
+        await host.settle()
+        if (!disposed && !exposed && (playing || queued || host.refining)) {
+            requestAnimationFrame(frame)
+            return
+        }
+    } catch (error) {
+        console.error(error)
+        $("#loading").hidden=true
+        message(error.message,0)
+        playing=false
+    }
+    drawing=false
+}
+function download(blob,name) {
+    const url=URL.createObjectURL(blob)
+    const a=Object.assign(document.createElement("a"),{href:url,download:name})
+    a.click()
+    setTimeout(()=>URL.revokeObjectURL(url),20000)
+}
+function chooseCopy() {
+    commit()
+    const from=actor, targets=$("#destinations")
+    $("#copyHeading").textContent="Copy "+names[selected]+" to…"
+    targets.replaceChildren()
+    for (const [i,name] of names.entries()) if (i!==selected) {
+        const target=button(name,targets)
+        target.className="outline"
+        target.onclick=()=>{
+            $("#duplicate").close()
+            $(".cast").children[i].click()
+            edit(()=>check(api.human_copy(actor,from),"Copy failed"))
+            setView(2)
+            message("Editing "+name+"  ·  Undo to restore")
+        }
+    }
+    $("#duplicate").showModal()
+}
+function showRecipe() {
+    const keys=["HEIGHT","SHOULDERS","HIPS","LEGS","ARMS","MUSCLE","FAT","CHEST",
+        "JAW","CHEEKS","EYES","NOSE","SMILE","SKIN","HAIR","HAIR_COLOUR","IRIS","BEARD","GLASSES",
+        "TOP","BOTTOM","SHOES","TOP_COLOUR","BOTTOM_COLOUR","SHOE_COLOUR","ACCENT",
+        "HAT","BAG","VEST","BELT","GLOVES","PRINT","WATCH","JEWELLERY","AGE","BASE_COLOUR","GEAR_COLOUR","HAT_COLOUR",
+        "FACE_WIDTH","EYE_OPENING","BROW_ANGLE","NOSE_WIDTH","MOUTH_WIDTH"]
+    const stylesByField={
+        14:["HAIR_SHORT","HAIR_WAVES","HAIR_BUN","HAIR_BOB","HAIR_CURLS","HAIR_NONE","HAIR_TOUSLED","HAIR_KNOT"],
+        19:["TEE","JACKET","HOODIE","FLIGHT","FIELD_SHIRT","UNIFORM","OVERSHIRT"],
+        20:["JEANS","JOGGERS","CARGO","WORKWEAR","LINEN"],21:["SNEAKERS","BOOTS","HIGH_TOPS"],
+        26:[0,"CAP"],27:[0,"SLING","TOTE"],28:[0,"UTILITY_VEST"],29:[0,"LEATHER_BELT","DUTY_BELT"],31:[0,"SUNSET","WAVES"]
+    }
+    const line=(key,i)=>{
+        let value=get(i)
+        if (stylesByField[i] && value) value="HUMAN_"+stylesByField[i][value-Number(api.human_min(BigInt(i)))]
+        else if (api.human_max(BigInt(i))===0xffffffn) value="0x"+trim(value).slice(1)
+        return "    human_set(p,HUMAN_"+key+","+value+");"
+    }
+    const name=names[selected].toLowerCase(), create="create_"+name
+    const source=['import "engine";','import "human";',"","fn "+create+"(e) {",
+        "    let p=human_create();","    if !p {return 0;}",...keys.map(line),
+        "    if !human_attach(p,e) {return human_free(p);}","    return p;","}",""].join("\n")
+    $("#snippet").textContent=source
+    $("#snippetHelp").textContent="Import "+name+".flex and call "+create+"(e) with your engine. Use human_free(p) before closing the engine."
+    $("#saveSource").onclick=()=>download(new Blob([source],{type:"text/plain"}),name+".flex")
+    const status=$("#copySource span")
+    status.textContent="Copy code"
+    $("#copySource").onclick=async()=>{
+        try {
+            await navigator.clipboard.writeText(source)
+            status.textContent="Copied"
+        } catch {
+            const range=document.createRange()
+            range.selectNodeContents($("#snippet"))
+            getSelection().removeAllRanges()
+            getSelection().addRange(range)
+            status.textContent="Selected for copying"
+        }
+    }
+    $("#recipe").showModal()
+    $("#recipe pre").scrollTop=0
+}
+async function loadProfile(file) {
+    if (!file) return
+    const slot=selected
+    if (file.size!==Number(size) && file.size!==312 && file.size!==216) return message("Invalid character file")
+    const bytes=new Uint8Array(await file.arrayBuffer())
+    if (disposed || slot!==selected) return
+    edit(()=>message(unpack(bytes)?"Character loaded":"Invalid character file"))
+}
+async function photograph() {
+    if (exposed) {progress.abort();return}
+    playback(false)
+    exposed=true
+    progress=new AbortController()
+    try {
+        // Publish the most recent edits before the engine chooses a still.
+        present(false)
+        message("Rendering photo…  Click the camera to cancel",0)
+        const signal=progress.signal
+        await host.settle()
+        if (disposed || signal.aborted) {message("Photo canceled");return}
+        const finished=await host.expose({signal,onProgress:(i,n)=>{
+            if (n) message("Rendering photo  "+i+" / "+n+"  ·  Click to cancel",0)
+        }})
+        if (disposed || signal.aborted) {message("Photo canceled");return}
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))
+        if (disposed || signal.aborted) {message("Photo canceled");return}
+        if (!blob) throw Error("Image encoding failed")
+        download(blob,(view===3?"Port-Seta":view===2?"Lineup":names[selected])+".png")
+        const traced=finished && api.engine_photo_method(e)===2n
+        message(traced?"Saved a path-traced photo":finished?"Saved a rendered photo":"Saved the current preview")
+    } catch(error) {
+        message(error.message)
+    } finally {
+        exposed=false
+        if (disposed) releaseStudio()
+        else requestFrame()
+    }
+}
+function releaseStudio() {
+    host.close()
+    api.engine_buffer_free(memory,size)
+    api.atelier_free(scene)
+}
+function focusView() {
+    const wide=document.body.classList.toggle("wide")
+    $("#wide use").setAttribute("href",wide?"#shrink":"#expand")
+    $("#wide").setAttribute("aria-label",wide?"Restore editor":"Expand preview")
+    $("#wide").title=wide?"Restore editor":"Expand preview"
+    requestFrame()
+}
+
+function bind() {
+    group(".cast",i=>{
+        commit()
+        selected=i
+        actor=api.atelier_select(scene,BigInt(i))
+        refresh()
+    })
+    group(".tabs",inspect)
+    group(".view",setView)
+    group(".scenes",i=>{
+        check(api.atelier_light(scene,BigInt(i)),"Invalid light")
+        requestFrame()
+    })
+    group("#poses",setAction)
+    $("#reset").onclick=()=>edit(()=>api.atelier_reset(scene))
+    $("#duplicateBtn").onclick=chooseCopy
+    $("#source").onclick=showRecipe
+    for (const b of document.querySelectorAll("[data-close]")) b.onclick=()=>b.closest("dialog").close()
+    $("#shuffle").onclick=()=>edit(()=>{
+        const seed=crypto.getRandomValues(new Uint32Array(1))[0]
+        api.human_seed(actor,BigInt(seed))
+        message("Seed "+seed)
+    })
+    $("#undo").onclick=()=>restore("past","future")
+    $("#redo").onclick=()=>restore("future","past")
+    $("#open").onclick=()=>$("#file").click()
+    $("#file").onchange=event=>{
+        loadProfile(event.target.files[0]).catch(error=>message(error.message))
+        event.target.value=""
+    }
+    $("#save").onclick=()=>download(new Blob([pack()]),names[selected]+".human")
+    $("#capture").onclick=photograph
+    $("#wide").onclick=focusView
+    $("#centerView").onclick=()=>{turn=0;setView(view)}
+    $("#closer").onclick=()=>adjustZoom(120)
+    $("#farther").onclick=()=>adjustZoom(-120)
+    meter.onclick=()=>{
+        const stats=$("#stats")
+        stats.hidden=!stats.hidden
+        pressed(meter,!stats.hidden)
+        report()
+    }
+    play.onclick=()=>playback(!playing)
+    $("#rate").onchange=ev=>{rate=Number(ev.target.value)}
+    scrub.oninput=()=>{
+        playback(false)
+        ms=Number(scrub.value)
+        timeline()
+    }
+    canvas.onpointerdown=ev=>{
+        if (!ev.isPrimary || ev.button!==0) return
+        canvas.setPointerCapture(ev.pointerId)
+        drag={id:ev.pointerId,x:ev.clientX,y:ev.clientY,turn,pitch}
+    }
+    canvas.onpointermove=ev=>{
+        if (!drag || drag.id!==ev.pointerId) return
+        turn=drag.turn+(ev.clientX-drag.x)*320000/canvas.clientWidth
+        pitch=clamp(drag.pitch+(ev.clientY-drag.y)*125,-12000,48000)
+        requestFrame()
+    }
+    canvas.onlostpointercapture=()=>{drag=null;requestFrame()}
+    canvas.onwheel=ev=>{
+        ev.preventDefault()
+        adjustZoom(-clamp(ev.deltaY*(ev.deltaMode?19:1),-120,120))
+    }
+    document.addEventListener("pointerdown",ev=>{
+        if (ev.target.matches("input[type=range]")) editing=true
+    })
+    const release=()=>{if (editing) {editing=false;commit();requestFrame()}}
+    document.addEventListener("pointerup",release)
+    document.addEventListener("pointercancel",release)
+    window.addEventListener("blur",release)
+    document.addEventListener("keydown",ev=>{
+        if (document.querySelector("dialog[open]")) return
+        if (ev.key==="Escape") {
+            if (exposed) progress.abort()
+            else if (document.body.classList.contains("wide")) focusView()
+        }
+        if (ev.target.matches("input,select,textarea")) return
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase()==="z") {
+            ev.preventDefault()
+            $(ev.shiftKey?"#redo":"#undo").click()
+        }
+        if (ev.code==="Space" && !ev.target.matches("button")) {ev.preventDefault();play.click()}
+        if (ev.target===canvas && ev.key.startsWith("Arrow")) {
+            ev.preventDefault()
+            if (ev.key==="ArrowLeft") turn-=10000
+            if (ev.key==="ArrowRight") turn+=10000
+            if (ev.key==="ArrowUp") pitch=clamp(pitch+3000,-12000,48000)
+            if (ev.key==="ArrowDown") pitch=clamp(pitch-3000,-12000,48000)
+            requestFrame()
+        }
+    })
+    document.addEventListener("visibilitychange",()=>{
+        last=0
+        if (!document.hidden) requestFrame()
+    })
+    const observer=new ResizeObserver(requestFrame)
+    observer.observe(stage)
+    window.addEventListener("pagehide",ev=>{
+        if (ev.persisted || disposed) return
+        disposed=true
+        progress?.abort()
+        observer.disconnect()
+        // The outstanding exposure still owns engine and Wasm buffers.
+        if (!exposed) releaseStudio()
+    })
+}
+async function start() {
+    const response=await fetch("./atelier.wasm")
+    const {instance}=await WebAssembly.instantiate(await response.arrayBuffer())
+    api=instance.exports
+    scene=check(api.main(),"Studio allocation failed")
+    e=api.atelier_engine(scene)
+    actor=api.atelier_person(scene)
+    size=api.human_profile_bytes()
+    memory=check(api.engine_buffer(size),"Couldn’t open profile storage")
+    host=await connectEngine(canvas,instance,e)
+    bind()
+    inspect(0)
+    setView(stage.clientWidth>=570 ? 3 : 4)
+    requestFrame()
+}
+start().catch(error=>{
+    console.error(error)
+    $("#loading p").textContent=error.message+" · Use the standalone Atelier page with WebAssembly enabled."
+})
+</script>
+</body>
+</html>

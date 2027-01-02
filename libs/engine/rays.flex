@@ -120,7 +120,7 @@ fn en_ray_draw(e,c,t) {
     if mode==2 {samples=load64(e+17200)+1;}
     let work=samples<=en_preview_limit && (mode!=2 || !load64(e+216));
     if work {
-        if !en_ray_begin_updates(c) || !en_ray_instances(e,c) ||
+        if !en_ray_begin_updates(c) || !en_ray_deform(e,c) || !en_ray_instances(e,c) ||
            !en_ray_header(e,c,samples,mode,grid) || !en_ray_push(e,c) || !en_ray_end_updates(e,c) {return ENGINE_RAY_FAILED;}
     }
     en_stat(e,ENGINE_PLAN_US,en_clock(e)-t);

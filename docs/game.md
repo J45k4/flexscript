@@ -144,6 +144,20 @@ Each emission copies the current XYZ. Turning the barrel leaves earlier sounds i
 
 See the [native and Wasm tests](../tests/game/spatial-audio.flex) for travel time, moving listeners, overlapping sources, cover, loop boundaries, release, clipping and streaming in irregular block sizes.
 
+## Characters with different builds
+
+Use the [human SDK](../libs/human/README.md) with a retained engine scene.
+`human_controller(p)` borrows the character's fitted collision controller.
+After a game tick call `human_drive(p,controller,yaw)` and advance the
+animation with `human_step(p,dt_ms)`. For a held item use the group returned
+by `human_bone(p,HUMAN_RIGHT_HAND)`. To follow the eyes call
+`engine_fps_attach(fps,human_bone(p,HUMAN_EYE_MOUNT),0)`.
+
+The optional [ragdoll bridge](../libs/human/ragdoll.flex) launches from the
+current pose and fits the solver's links to the build. Use
+`human_ragdoll_step` once per physics tick and `human_ragdoll_sample`
+between ticks. See [Falling and standing up](../libs/human/README.md#falling-and-standing-up).
+
 ## Humanoid ragdolls
 
 The [game adapter](../libs/game/ragdoll.flex) and [robotics tools](../libs/robotics/README.md) use the same [rigid-body solver](../libs/physics/README.md). A swept character drives a kinematic pelvis, reserving room to stand up. Ten dynamic links have cylindrical inertia and spherical contact pads. The spine, hips and shoulders have ball joints. The neck, elbows and knees have limited hinges.

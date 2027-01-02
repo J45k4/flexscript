@@ -301,7 +301,7 @@ fn game_rag__scenery(w,r) {
     }
     return 1;
 }
-fn game_rag__simulate(w,r,size) {
+fn game_rag__simulate(w,r,size,links) {
     let world=load64(w+400);let walls=load64(w+752);
     let list=load64(w+408);let props=load64(list);game_ragdoll_clear_props(w);
     let boxes=walls+props;
@@ -319,11 +319,18 @@ fn game_rag__simulate(w,r,size) {
         let point=r+i*24;let parent=game_rag__parent(i);
         let a=game_ph_point(w+704,socket,w+416);
         let b=game_ph_point(w+728,point,w+416);
+        let length=game_rag__length(r,i,size);let radius=game_rag__radius(i,size);
+        let mass=gpu_f32_from_i64(game_rag__mass(i));
+        if links {
+            let link=links+(i-1)*24;
+            length=game_x(link);radius=game_y(link);
+            mass=ph_div(gpu_f32_from_i64(game_z(link)),gpu_f32_from_i64(1000));
+        }
         // A custom pose may place the tip exactly at its socket.
         if game_x(point)==game_x(socket) && game_y(point)==game_y(socket) && game_z(point)==game_z(socket) {
-            store64(b+16,ph_add(load64(a+16),game_ph_metres(game_rag__length(r,i,size))));
+            store64(b+16,ph_add(load64(a+16),game_ph_metres(length)));
         }
-        let id=ph_link_add_raw(world,parent,a,b,game_ph_metres(game_rag__radius(i,size)),gpu_f32_from_i64(game_rag__mass(i)));
+        let id=ph_link_add_raw(world,parent,a,b,game_ph_metres(radius),mass);
         if id!=i {return 0;}
         ph_link_velocity_raw(world,id,a,b,w+440+parent*24,w+440+i*24);
         // Elbows flex toward the front, knees toward the back. The
@@ -426,13 +433,14 @@ fn game_rag__plane(v,socket,axis,side,limit) {
 }
 // Forward kinematics on the solved orientations removes small joint drift.
 // Enforce the rig's anatomical envelope and blend back to its animated pose.
-fn game_rag__pose_links(w,r,size,recover,visual) {
+fn game_rag__pose_links(w,r,size,recover,visual,links) {
     let world=load64(w+400);let axes=w+40;let axis=w+704;
     let first=10;if visual {first=0;}
     let i=1;
     while i<11 {
         let v=r+24*i;let a=game_rag__socket(w,r,i,size);
-        let length=game_rag__length(r,i,size);
+        let length=game_rag__length(r,i,size);let radius=game_rag__radius(i,size);
+        if links {length=game_x(links+(i-1)*24);radius=game_y(links+(i-1)*24);}
         if visual {
             // Predict the free endpoint from the last two samples. The
             // same bone lengths, anatomical planes and wall sweeps apply.
@@ -460,7 +468,7 @@ fn game_rag__pose_links(w,r,size,recover,visual) {
         game_vector(axis,(game_x(v)-game_x(a))*1000,(game_y(v)-game_y(a))*1000,(game_z(v)-game_z(a))*1000);
         if !fixed3_normalize(axis) {game_vector(axis,0,1000000,0);}
         game_ragdoll_offset(v,a,axis,length);
-        game_rag__tip(a,v,length,game_rag__radius(i,size),w,first);
+        game_rag__tip(a,v,length,radius,w,first);
         if i==1 {game_ragdoll_frame(axes,game_ragdoll_yaw(r),r,v);}
         i=i+1;
     }
@@ -486,11 +494,35 @@ fn game_ragdoll_bounds(box,r) {
 // Sweep the full character first, reserving room to get back up. The
 // pelvis settles toward the floor over 13 ticks. The caller chooses when
 // and how strongly to blend the body toward its rest pose (0..1000).
-fn game_ragdoll_step(w,id,recover) {return game_rag__step(w,id,recover,0);}
+fn game_ragdoll_step(w,id,recover) {return game_rag__step(w,id,recover,0,0);}
 // Fixed-step, one-way contact for cosmetic falls. Uses the same rig and
 // sampling API. No motors, recovery or interaction with queued props.
-fn game_ragdoll_step_visual(w,id) {return game_rag__step(w,id,0,1);}
-fn game_rag__step(w,id,recover,visual) {
+fn game_ragdoll_step_visual(w,id) {return game_rag__step(w,id,0,1,0);}
+// Optional measured rig. Ten (length mm, contact radius mm, mass g)
+// vectors in joint order, excluding the pelvis. Borrowed for this tick.
+// Check the reach assumed by the broad phase and conservative hit box.
+fn game_ragdoll_step_fitted(w,id,recover,visual,links) {
+    let r=game_ragdoll(w,id);
+    if !game_ragdoll_character(r) || !links || (visual!=0 && visual!=1) || (visual && recover) {return 0;}
+    let size=game_ragdoll_scale(r);let i=0;
+    while i<10 {
+        let v=links+24*i;let radius=size/9;if i<2 {radius=size/4;}
+        if game_x(v)<1 || game_x(v)>size || game_y(v)<1 || game_y(v)>radius ||
+           game_z(v)<1 || game_z(v)>1000000 {return 0;}
+        i=i+1;
+    }
+    // A fully extended arm can reach the sum of the torso, shoulder
+    // offset, upper arm and forearm. Keep even custom fits inside the
+    // contact search performed by game_rag__nearby before advancing time.
+    i=0;
+    while i<2 {
+        let arm=links+48+i*96;
+        if game_x(links)+load64(r+560)*size/1000+game_x(arm)+game_x(arm+24)+game_y(arm+24)>size*32/10 {return 0;}
+        i=i+1;
+    }
+    return game_rag__step(w,id,recover,visual,links);
+}
+fn game_rag__step(w,id,recover,visual,links) {
     let r=game_ragdoll(w,id);let p=game_ragdoll_character(r);
     if !p || game_ragdoll_age(r)<0 || recover<0 || recover>1000 {return 0;}
     let solids=load64(w+8);let size=game_ragdoll_scale(r);let goal=w+136;
@@ -508,14 +540,14 @@ fn game_rag__step(w,id,recover,visual) {
     game_rag__nearby(w,p,size);
     game_rag__velocities(w,r,p,hip,age==1,visual);
     let ok=0;
-    if visual {ok=game_rag__scenery(w,r);}else {ok=game_rag__simulate(w,r,size);}
+    if visual {ok=game_rag__scenery(w,r);}else {ok=game_rag__simulate(w,r,size,links);}
     if !ok {
         // Keep the controller and last valid pose together on a solver fault.
         game_vector(p,x,y,z);store64(p+48,grounded);return 0;
     }
     store64(r+544,age);game_rag__remember(r);
     game_vector(r,game_x(p),hip,game_z(p));
-    game_rag__pose_links(w,r,size,recover,visual);
+    game_rag__pose_links(w,r,size,recover,visual,links);
     let drag=984;if game_grounded(p) {drag=710;}
     store64(load64(r+888),vx*drag/1000);store64(load64(r+896),vz*drag/1000);store64(p+40,vy);
     return 1;

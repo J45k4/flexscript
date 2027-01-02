@@ -5,7 +5,8 @@ import {basename, dirname, resolve} from "node:path"
 
 export const kitchen = basename(process.argv[2]) === "kitchen.wasm"
 export const impact = basename(process.argv[2]) === "impact.wasm"
-export const page = resolve(dirname(process.argv[2]), impact ? "impact.html" : kitchen ? "sunroom.html" : "meridian.html")
+export const atelier = basename(process.argv[2]) === "atelier.wasm"
+export const page = resolve(dirname(process.argv[2]), atelier ? "atelier.html" : impact ? "impact.html" : kitchen ? "sunroom.html" : "meridian.html")
 const html = readFileSync(page, "utf8")
 export const [, bridge] = html.match(/import \{ connectEngine \} from "(data:text\/javascript;base64,[^"]+)"/) ?? []
 export const [, wasm] = html.match(/data:application\/wasm;base64,([^"]+)/) ?? []

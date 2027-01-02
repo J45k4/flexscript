@@ -334,7 +334,8 @@ fn engine_set_mesh(e,id,mesh) {
 // (3 resident, 4 pending upload), or 5 programmable geometry. 40 bounding sphere
 // (textures use 40/48 for the mip count and total device bytes and
 // 56/64 for lazy software colour levels and their allocation size),
-// 72 coarse mesh ID, 80 threshold, 88 use stamp, 96 resident and tentative pin bits,
+// 72 coarse mesh ID, 80 LOD threshold or dynamic revision, 88 use stamp,
+// 96 resident and tentative pin bits,
 // 104/112 backend handles, 120 inscribed box radius for occlusion.
 fn en_asset(e,src,bytes,count,w,h,mips) {
     let offset=112;let base=load64(e+72);let levels=1;let size=bytes;
@@ -542,6 +543,9 @@ fn engine_update_mesh(e,id,vertices,count) {
     let box=en_measure_mesh(e,vertices,count);if !box {return 0;}
     if load64(e+7136) {en_vol_before_mesh_edit(e,m);}
     en_copy(load64(m),vertices,count*32);en_bound_mesh(m,box);store64(m+32,4);
+    // Dynamic meshes have no LOD link. Use its threshold word for a
+    // geometry revision independent of the raster upload flag.
+    store64(m+80,load64(m+80)+1);
     let passes=engine_pass_packet(e);if passes {store64(ep_geometry(passes,id)+48,1);}
     let i=1;let root=load64(e+64);
     while i<=load64(e) {

@@ -8,6 +8,14 @@ The SDK maintains the world transforms, bounds, visible set, display detail,
 GPU caches, draw order and lighting passes. Applications that share this
 code benefit when they rebuild with an updated SDK.
 
+For people, add `import "human";` and attach each [character](../libs/human/README.md)
+once. `human_clone` copies a design into an independent profile. Change the
+measurements, clothes or colours and call `human_sync`, or advance a motion
+with `human_step`. The rig keeps its attachments as the body changes.
+The [Atelier studio](../libs/human/README.md#try-atelier) lets you compare
+four builds, check both sides of an outfit and export the selected person
+as Flexscript or a profile.
+
 For a mix of ordinary materials and custom effects, call `engine_passes(e)`
 before creating meshes or nodes. Keep `engine_add` and `engine_pbr` for
 opaque surfaces. Use [typed Flexscript functions](flex-pipelines.md#shading-a-material)
@@ -61,6 +69,8 @@ compatible GPUs trace shadows, reflections and indirect light during
 camera motion. Linux x86-64 and [Windows x64](windows.md#vulkan-ray-tracing)
 use Vulkan ray queries. In browsers, WebGPU compute shaders traverse
 acceleration trees built by Flexscript in Wasm.
+Both tracers support fixed-topology edits through `engine_update_mesh`,
+including the flexible sections at a character's elbows, knees and hips.
 Both paths support [refractive glass](../libs/engine/README.md#refractive-glass)
 and [alpha blending](../libs/engine/README.md#alpha-blending) in previews
 and photos. Use `engine_glass(e,0x8acfdc,1520,50,10)` for a 10 mm tinted

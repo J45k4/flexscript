@@ -1,0 +1,131 @@
+// Exercise the exact offline page without a browser or graphics adapter.
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {wasm,page} from "./page.mjs"
+const module=new WebAssembly.Module(Buffer.from(wasm,"base64"))
+assert.deepEqual(WebAssembly.Module.imports(module),[])
+assert(readFileSync(page,"utf8").includes("data:image/webp;base64,"),"portraits embedded")
+const {exports:a}=new WebAssembly.Instance(module)
+const s=a.main(),e=a.atelier_engine(s),p=a.atelier_person(s)
+const word=addr=>new DataView(a.memory.buffer).getBigInt64(Number(addr),true)
+const stat=i=>Number(a.engine_stat(e,BigInt(i)))
+const size=a.human_profile_bytes(),buf=a.engine_buffer(size)
+const pack=actor=>{
+    assert.equal(a.human_pack(actor,buf,size),size)
+    return Buffer.from(new Uint8Array(a.memory.buffer,Number(buf),Number(size)))
+}
+assert(s && e && p && buf && a.atelier_frame(s,0n))
+const original=pack(p),root=a.human_root(p)
+assert.equal(original.length,352)
+assert.deepEqual([...original.subarray(0,8)],[72,85,77,65,78,0,3,0])
+for (const [version,length] of [[1,216],[2,312]]) {
+    const old=Buffer.from(original.subarray(0,length))
+    old[6]=version
+    new Uint8Array(a.memory.buffer,Number(buf),length).set(old)
+    assert(a.human_unpack(p,buf,BigInt(length)) && a.atelier_frame(s,0n))
+    const migrated=pack(p)
+    assert.deepEqual(migrated.subarray(8,length),original.subarray(8,length))
+    for(let i=38n;i<=42n;i++) assert.equal(a.human_get(p,i),500n)
+    assert(a.atelier_reset(s))
+}
+assert(a.human_seed(p,314159n))
+const seeded=pack(p)
+if (process.argv[3]) assert.deepEqual(seeded,readFileSync(process.argv[3]),"native and Wasm profiles must agree")
+assert(a.atelier_reset(s))
+assert(a.human_unpack(p,buf,size))
+assert.deepEqual(pack(p),seeded)
+new DataView(a.memory.buffer).setBigUint64(Number(buf+size-8n),0x1000000n,true)
+assert(!a.human_unpack(p,buf,size))
+assert.deepEqual(pack(p),seeded,"invalid mouth width must not partially apply")
+assert(a.atelier_reset(s) && a.atelier_frame(s,0n))
+assert.deepEqual(pack(p),original)
+assert(a.human_vary_build(p,42n,125n) && a.atelier_frame(s,0n))
+const variation=pack(p)
+assert(!original.equals(variation))
+assert.deepEqual(variation.subarray(72),original.subarray(72),"variation changes only body measurements")
+assert(a.atelier_reset(s) && a.human_vary_build(p,42n,125n))
+assert.deepEqual(pack(p),variation,"repeatable variation")
+assert(a.atelier_reset(s) && a.atelier_frame(s,0n))
+assert(!a.atelier_select(s,4n) && !a.atelier_light(s,-1n) && !a.atelier_view(s,5n,0n,0n,1000n))
+assert(a.atelier_view(s,2n,0n,3500n,1000n) && a.atelier_frame(s,0n))
+const other=a.atelier_select(s,1n)
+assert(other && other!==p && a.human_root(other) && a.human_root(other)!==root)
+assert(!pack(other).equals(original))
+const june=a.atelier_select(s,3n),rear=a.atelier_slot(s,4n)
+assert(june && a.human_root(june) && !a.human_root(rear))
+assert(a.atelier_view(s,3n,9200n,0n,1000n) && a.atelier_frame(s,220n))
+assert.deepEqual(pack(rear),original,"sheet shows the courier from both sides")
+const rearRoot=a.human_root(rear)
+assert(rearRoot && rearRoot!==root && (word(rear+64n)-word(p+64n)+360000n)%360000n===180000n)
+assert(a.atelier_view(s,4n,11000n,0n,1000n) && a.atelier_frame(s,220n))
+assert.deepEqual(pack(rear),pack(june),"turnaround follows the selection")
+assert(a.human_set(june,31n,2n) && a.atelier_frame(s,220n))
+assert.deepEqual(pack(rear),pack(june),"turnaround follows a live edit")
+assert.equal(a.human_root(rear),rearRoot)
+assert.deepEqual(pack(p),original)
+assert(a.atelier_reset(s))
+assert(a.atelier_view(s,1n,27000n,0n,1000n) && a.atelier_frame(s,0n))
+assert.equal(a.atelier_select(s,0n),p)
+assert(a.atelier_view(s,0n,0n,6300n,1000n) && a.atelier_frame(s,0n))
+assert.equal(a.human_root(p),root)
+assert(a.atelier_action(s,2n,0n) && a.engine_interacting(e,1n))
+for (const backend of [3n,4n]) {
+    const tracing=backend===4n
+    assert(a.engine_browser_attach(e,backend,1n))
+    if (tracing) assert(a.engine_browser_tracer(e,134217728n))
+    const frame=t=>{
+        assert(a.atelier_frame(s,t) && a.engine_browser_plan(e))
+        const c=a.engine_browser_rays(e)
+        assert.equal(Boolean(c),tracing)
+        if (c) assert(a.engine_browser_uploaded(c))
+        assert(a.engine_presented(e,550n,200n,0n,0n,0n))
+    }
+    frame(135n)
+    const full=stat(17)
+    assert(full>1000000)
+    frame(192n)
+    assert(stat(0)>0 && stat(17)>0 && stat(17)<full/10,"only edited bands upload")
+    if (tracing) {
+        assert.equal(stat(33),6,"four bends, trouser yoke and scene tree")
+        assert(stat(32)>0)
+    } else assert.equal(stat(17),(4*960+1440)*32)
+    frame(192n)
+    assert.equal(stat(0)+stat(10)+stat(33),0,"paused pose stays resident")
+    assert(a.human_set(p,22n,0x510000n+backend))
+    frame(192n)
+    assert.equal(stat(0)+stat(17),0,"palette edits reuse geometry")
+    assert(stat(10)>0)
+}
+// Drive changing topologies, extreme measurements and colours through the
+// existing rig. Replay the same editing session and check retained storage.
+function edit() {
+    assert(a.atelier_reset(s))
+    for (let outfit=0n;outfit<4n;outfit++) {
+        assert(a.atelier_outfit(p,outfit) && a.atelier_frame(s,0n))
+        assert.deepEqual(pack(p).subarray(8,160),original.subarray(8,160),"wardrobe preserves identity")
+        assert.deepEqual(pack(p).subarray(312),original.subarray(312),"wardrobe preserves face controls")
+        assert.equal(a.human_get(p,34n),274n)
+        // The first resize of a fitted piece takes a private editable copy.
+        assert(a.human_height(p,1940n) && a.atelier_frame(s,0n))
+        assert(a.human_height(p,1810n) && a.atelier_frame(s,0n))
+    }
+    for(let i=0;i<32;i++) {
+        assert(a.human_seed(p,BigInt(i)))
+        if(i%2===0) for(let f=0n;f<13n;f++)
+            assert(a.human_set(p,f,(i*4527361>>Number(f))&1?a.human_min(f):a.human_max(f)))
+        for(let f=38n;f<=42n;f++)
+            assert(a.human_set(p,f,(i>>Number(f-38n))&1?1000n:0n))
+        if(i%3===1) for(let f=26n;f<=34n;f++) assert(a.human_set(p,f,a.human_max(f)))
+        assert(a.human_hair(p,BigInt(i%8)) && a.human_wear(p,10n+BigInt(i%7)))
+        assert(a.atelier_frame(s,BigInt(i*13)))
+        assert.equal(a.human_root(p),root)
+    }
+    return [word(e+112n),word(e+120n),a.engine_count(e),a.memory.buffer.byteLength]
+}
+const first=edit()
+assert.deepEqual(edit(),first,"a second editing session must reuse surfaces, finishes, nodes and memory")
+assert(a.atelier_reset(s) && a.atelier_frame(s,0n) && a.engine_browser_plan(e) && a.engine_browser_rays(e))
+assert.deepEqual(pack(p),original)
+a.engine_buffer_free(buf,size)
+a.atelier_free(s)
+console.log("Atelier: portable profiles, four characters, linked rear view, four outfits, 64 variations, raster and WebGPU ray updates passed")
