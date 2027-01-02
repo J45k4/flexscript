@@ -1095,6 +1095,15 @@ quality levels on the current GPU before switching devices. It remembers
 the affordable level across idle frames. A larger budget or smaller
 working set lets it try the higher levels again.
 
+For an offscreen OpenGL scene with fixed quality, a zero time budget
+opts into external pacing. With `engine_profile(e,ENGINE_FULL,0)` the
+raster preview flushes commands and returns before GPU completion.
+`ENGINE_FRAME_US` then measures CPU submission. Pixel readback still
+waits for the image. A presenter using another shared GL context must
+synchronize rendering and texture reuse in both directions and bound its
+queue. Pass a normal budget such as 16667 to restore blocking submission.
+Adaptive profiles and other backends require a positive budget.
+
 Read `engine_stat(e,field)` after a successful frame. For a raster photo
 the counters describe the last internal sample except for exposure totals.
 `engine_photo_method(e)` reports `ENGINE_PATH_TRACED`,

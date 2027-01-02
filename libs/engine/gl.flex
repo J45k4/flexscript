@@ -241,6 +241,13 @@ fn en_gl_filter(d,g,program,source,target,glow) {
     render_gl(d,"glDrawArrays",4,0,3,0,0,0);return 1;
 }
 fn en_gl_present(e,d,g,p) {
+    // An externally paced offscreen frame stays in the GL command stream.
+    // Readback still synchronizes, and a shared presenter supplies its own
+    // fence after rendering. Keep the usual completion point for photos.
+    if !load64(e+48) && !load64(e+192) && !load64(e+7600) {
+        render_gl(d,"glFlush",0,0,0,0,0,0);
+        return !(render_gl(d,"glGetError",0,0,0,0,0,0)&0xffffffff);
+    }
     if load64(e+48) {
         let w=engine_width(e);let h=engine_height(e);
         let target=load64(g+56);if load64(p+112) {target=load64(g+72);}

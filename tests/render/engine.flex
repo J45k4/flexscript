@@ -278,6 +278,27 @@ fn retained_casters(backend) {
     engine_buffer_free(expected,80);
     engine_close(e);return 1;
 }
+fn external_pacing(backend) {
+    let e=fixture(96,80,4,backend);
+    check_engine(!engine_profile(e,ENGINE_ADAPTIVE,0) && !engine_profile(e,ENGINE_FULL,99) &&
+                 !engine_profile(e,ENGINE_FULL,-1),"invalid frame budgets");
+    if backend!=ENGINE_GL {
+        check_engine(!engine_profile(e,ENGINE_FULL,0),"external pacing requires offscreen GL");
+        engine_close(e);return 1;
+    }
+    let id=engine_add(e,0,engine_box(e,900,900,900),engine_material(e,0xf2a463));
+    engine_camera(e,0,430,3300,0,0,0,8100000,30,20000);frame(e);
+    let bytes=96*80*4;let image=engine_buffer(bytes);
+    check_engine(image && engine_rgba(e),"reference readback");
+    en_copy(image,engine_rgba(e),bytes);
+    check_engine(engine_profile(e,ENGINE_FULL,0) && engine_position(e,id,800,0,0) &&
+                 engine_render(e) && engine_position(e,id,0,0,0) && engine_render(e) &&
+                 engine_rgba(e) && en_equal(image,engine_rgba(e),bytes),"read last queued frame");
+    check_engine(engine_profile(e,ENGINE_FULL,16667) && engine_position(e,id,800,0,0) &&
+                 engine_render(e) && engine_rgba(e) && !en_equal(image,engine_rgba(e),bytes),
+                 "return to synchronous rendering");
+    engine_buffer_free(image,bytes);engine_close(e);return 1;
+}
 fn tracking(backend) {
     let e=fixture(96,80,4,backend);
     let mount=engine_group(e,0);
@@ -1655,6 +1676,7 @@ fn film_device(rays) {
     engine_buffer_free(a,bytes);engine_buffer_free(b,bytes);engine_close(e);return 1;
 }
 fn suite(backend) {
+    external_pacing(backend);
     first_person(backend);tracking(backend);motion(backend);retained_casters(backend);small_casters(backend);
     diffuse_shadows(backend);photo_policy(backend);
     visibility(backend);instancing(backend);articulated(backend);layers(backend);clipping(backend);mapped_surfaces(backend);
